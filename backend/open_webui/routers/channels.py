@@ -1265,7 +1265,9 @@ def _file_name(file: dict) -> str:
 
 
 def _message_files(message) -> list[dict]:
-    files = (getattr(message, 'data', None) or {}).get('files') or []
+    # Slim listings (MessageUserSlimResponse) replace data with a bool saying whether there is any.
+    data = getattr(message, 'data', None)
+    files = (data.get('files') if isinstance(data, dict) else None) or []
     return [file for file in files if isinstance(file, dict) and (file.get('id') or file.get('url'))]
 
 
