@@ -57,8 +57,10 @@ class ReminderData(NotificationData):
 
 class TrackerDueData(NotificationData):
     message: str = Field(min_length=1, max_length=2000)
-    item: str
-    due: str
+    # One item's reminder names it and its due date; a channel digest ("owner_digest") or the weekly "to assign"
+    # reminder ("unassigned") is about many items and has neither.
+    item: str = ''
+    due: str = ''
     kind: str
 
 

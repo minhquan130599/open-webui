@@ -97,9 +97,10 @@ def read_grid(path: str, filename: str, fill_merged: bool = False) -> list[dict]
             return sheets
         except Exception:
             pass  # read below without the merge information
-    import pandas as pd  # .xls / .ods when their engines are installed
+    import pandas as pd  # .xls without merge information, .xlsb (pyxlsb), .ods (odfpy)
 
-    frames = pd.read_excel(path, sheet_name=None, header=None, dtype=object)
+    engine = 'pyxlsb' if lower.endswith('.xlsb') else 'odf' if lower.endswith('.ods') else None
+    frames = pd.read_excel(path, sheet_name=None, header=None, dtype=object, engine=engine)
     return [
         {'name': str(name), 'rows': _trim([[_cell(v) for v in row[:MAX_COLS]] for row in frame.values.tolist()[:MAX_ROWS]]), 'merged': 0}
         for name, frame in frames.items()
@@ -307,6 +308,17 @@ def query(
     if not sheets:
         return {'error': 'File has no sheet'}
     target = sheets[0]
+    wanted = [str(c.get('column', '')) for c in filters or []] + [str(c) for c in columns or []]
+    wanted += [c for c in (sort_by, group_by) if c]
+    if not sheet and wanted and len(sheets) > 1:
+        # No sheet named: the first sheet whose columns hold every column asked for (often not the first one, a
+        # dashboard), so the question is answered instead of failing on "column not found".
+        def has_all(candidate: dict) -> bool:
+            rows = candidate['rows']
+            names, _ = table_rows(rows, (header_row - 1) if header_row else detect_header(rows))
+            return all(resolve_column(names, w) is not None for w in wanted)
+
+        target = next((s for s in sheets if has_all(s)), target)
     if sheet:
         target = next((s for s in sheets if s['name'].lower() == str(sheet).strip().lower()), None)
         if target is None and str(sheet).strip().isdigit() and 1 <= int(sheet) <= len(sheets):

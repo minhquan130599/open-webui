@@ -7,6 +7,7 @@ again need an admin edit session.
 """
 
 import time
+from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -147,11 +148,18 @@ async def rebuild_preview(channel_id: str, token: str = Depends(require_session)
     return result
 
 
+class RebuildForm(BaseModel):
+    reread_files: bool = False
+
+
 @router.post('/api/admin/tracker/channels/{channel_id}/rebuild')
-async def rebuild(channel_id: str, token: str = Depends(require_session)):
+async def rebuild(channel_id: str, form: Optional[RebuildForm] = None, token: str = Depends(require_session)):
     from open_webui.monitoring.server.app import webui
 
-    result = await webui(f'/tracker/channels/{channel_id}/rebuild', method='POST', json_body={})
+    result = await webui(
+        f'/tracker/channels/{channel_id}/rebuild', method='POST',
+        json_body={'reread_files': bool(form and form.reread_files)},
+    )
     if isinstance(result, dict) and result.get('error'):
         raise HTTPException(502, result['error'])
     return result
@@ -438,6 +446,115 @@ def _owner_trace(item: dict) -> list:
     if item.get('chua_giao'):
         out.append({'ten': '—', 'trang_thai': 'chưa giao: nguồn không nêu ai làm', 'tai_khoan': None})
     return out
+
+
+def _key(text: str) -> str:
+    import re
+    import unicodedata
+
+    text = unicodedata.normalize('NFD', text or '').lower().replace('đ', 'd')
+    text = ''.join(ch for ch in text if unicodedata.category(ch) != 'Mn')
+    return re.sub(r'[^a-z0-9]+', ' ', text).strip()
+
+
+async def _review(channel_id: str) -> dict:
+    """A channel's messages and items side by side, for checking the summary by hand: each user message numbered
+    (M1, M2…) with the items it backs, each item with its sources and flags worth a look, and every model answer of
+    the update runs (what the model asked to change, as it wrote it). Built from stored data only, no model call."""
+    import datetime as dt
+
+    from open_webui.monitoring.server.app import rows
+
+    found = await _channel_state(channel_id)
+    state = found['state'] or {}
+    messages = await rows(
+        """SELECT m.id, m.created_at / 1000000 AS created_at, m.content, m.parent_id, u.name AS user_name,
+               (m.meta::jsonb->>'model_id') IS NOT NULL AS ai,
+               (SELECT jsonb_agg(jsonb_build_object('id', f->>'id', 'name', coalesce(f->>'name', f->'file'->>'filename', '')))
+                  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.data::jsonb->'files') = 'array'
+                                                 THEN m.data::jsonb->'files' ELSE '[]'::jsonb END) f) AS files
+           FROM message m LEFT JOIN "user" u ON u.id = m.user_id
+           WHERE m.channel_id = :channel ORDER BY m.created_at LIMIT 2000""",
+        channel=channel_id,
+    )
+    number, file_names, sent_day = {}, {}, {}
+    for m in messages:
+        if not m['ai']:
+            number[m['id']] = f'M{len(number) + 1}'
+        sent_day[m['id']] = dt.datetime.fromtimestamp((m['created_at'] or 0) / 1000).strftime('%Y-%m-%d')
+        for f in m['files'] or []:
+            if f.get('id'):
+                file_names[f['id']] = (f.get('name') or f['id'], number.get(m['id']))
+        m['no'] = number.get(m['id'])
+        m['content'] = (m['content'] or '')[: 600 if m['ai'] else 6000]
+
+    def source(s: str) -> dict:
+        if s.startswith('msg:'):
+            return {'kind': 'msg', 'label': number.get(s[4:], 'tin đã xóa / AI'), 'ref': number.get(s[4:])}
+        if s.startswith('file:'):
+            name, at = file_names.get(s[5:], (s[5:], None))
+            return {'kind': 'file', 'label': name, 'ref': at}
+        if s.startswith('table:') and s.count(':') >= 2:
+            _, sheet, row = s.split(':', 2)
+            return {'kind': 'row', 'label': f'sheet "{sheet}" dòng {row.split("#")[0]}', 'ref': None}
+        return {'kind': 'other', 'label': s, 'ref': None}
+
+    items = state.get('hang_muc') or []
+    names = {}
+    for item in items:
+        names[_key(item.get('ten'))] = names.get(_key(item.get('ten')), 0) + 1
+    out = []
+    for item in items:
+        sources = item.get('nguon') or []
+        flags = []
+        people = [p for p in item.get('phu_trach') or [] if p not in (item.get('ben_ngoai') or []) and p not in (item.get('doi_nhom') or [])]
+        if people and not item.get('phu_trach_ids'):
+            flags.append('chưa gắn tài khoản')
+        if item.get('nhom') == 'Cả nhóm':
+            flags.append('giao cả nhóm')
+        days = [sent_day[s[4:]] for s in sources if s.startswith('msg:') and s[4:] in sent_day]
+        if item.get('han') and days and item['han'] < min(days):
+            flags.append('hạn trước ngày gửi tin')
+        if names.get(_key(item.get('ten')), 0) > 1:
+            flags.append('trùng tên')
+        if not sources:
+            flags.append('không còn nguồn')
+        out.append({**item, 'src': [source(s) for s in sources], 'flags': flags})
+
+    batches = []
+    for r in await rows(
+        """SELECT created_at / 1000000 AS created_at, summary, data::jsonb->'tra_loi_model' AS answers,
+               data::jsonb->'giao_viec' AS counts, data::jsonb->'file_tasks' AS files
+           FROM tracker_item WHERE channel_id = :channel AND source_type = 'message_batch' ORDER BY created_at""",
+        channel=channel_id,
+    ):
+        for answer in r['answers'] or []:
+            if isinstance(answer, dict) and answer.get('tin'):
+                refs = dict(t.split('=', 1) for t in answer['tin'] if '=' in t)
+                answer['so_tin'] = {ref: number.get(mid, 'tin đã xóa') for ref, mid in refs.items()}
+        batches.append(r)
+    return {
+        'channel': found['channel'],
+        'processed_at': found['processed_at'],
+        'messages': messages,
+        'items': out,
+        'waiting': state.get('cho_xac_nhan') or [],
+        'archive': [{'ten': e.get('ten'), 'kind': e.get('archive_kind')} for e in found['archive'] or []],
+        'batches': batches,
+    }
+
+
+@router.get('/api/tracker/channels/{channel_id}/review')
+async def channel_review_reveal(channel_id: str, request: Request):
+    from open_webui.monitoring.server.app import check_reveal
+
+    check_reveal(request, f'tracker review {channel_id}')
+    return await _review(channel_id)
+
+
+@router.get('/api/admin/tracker/channels/{channel_id}/review')
+async def channel_review_admin(channel_id: str, token: str = Depends(require_session)):
+    return await _review(channel_id)
 
 
 @router.get('/api/tracker/channels/{channel_id}/items')

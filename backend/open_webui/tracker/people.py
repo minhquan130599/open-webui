@@ -35,6 +35,19 @@ def _name_key(name: str) -> list[str]:
     return tokens
 
 
+def same_words(tokens: list[str], person: Person) -> bool:
+    """Every word of a name of two words or more is in the person's full name, in any order: "Tiến Vũ" is
+    "Vũ Việt Tiến" (given name first, as people often write it)."""
+    return len(tokens) >= 2 and set(tokens) <= set(_name_key(person.name))
+
+
+def exact_person(name: str, people: list[Person]) -> Optional[Person]:
+    """The one person whose full name (without department) is this name, or None."""
+    key = ' '.join(_name_key(name))
+    found = [p for p in people if key and ' '.join(_name_key(p.name)) == key]
+    return found[0] if len(found) == 1 else None
+
+
 def match_person(name: str, people: list[Person]) -> Optional[str]:
     """User id for an owner name, or None when nobody or more than one person matches."""
     tokens = _name_key(name)
@@ -55,20 +68,50 @@ def match_person(name: str, people: list[Person]) -> Optional[str]:
 
     compact = key.replace(' ', '')
     by_email = [p for p in people if p.email and normalize_key(p.email.split('@')[0]).replace(' ', '') == compact]
-    return by_email[0].id if len(by_email) == 1 else None
+    if by_email:
+        return by_email[0].id if len(by_email) == 1 else None
+    reordered = [p for p in people if same_words(tokens, p)]
+    return reordered[0].id if len(reordered) == 1 else None
 
 
-async def channel_people(channel) -> list[Person]:
-    """People who can own work in a channel: its members, its owner and everyone who has posted in it."""
-    from open_webui.tracker.models import Trackers
-
-    ids = set(await Trackers.get_author_ids(channel.id))
-    if channel.user_id:
-        ids.add(channel.user_id)
+async def channel_member_ids(channel) -> set[str]:
+    """The accounts in a channel: its member list, the people and groups it is shared with, and its owner. Empty for
+    a channel open to everyone that keeps no member list."""
+    ids = {channel.user_id} if channel.user_id else set()
     try:
         ids.update(m.user_id for m in await Channels.get_members_by_channel_id(channel.id) if m.user_id)
     except Exception:
         pass  # channel types without a member list
+    try:
+        from open_webui.models.access_grants import has_public_read_access_grant
+        from open_webui.models.groups import Groups
+
+        grants = getattr(channel, 'access_grants', None) or []
+        if grants and not has_public_read_access_grant(grants):
+            group_ids = []
+            for grant in grants:
+                if grant.permission != 'read':
+                    continue
+                if grant.principal_type == 'user' and grant.principal_id != '*':
+                    ids.add(grant.principal_id)
+                elif grant.principal_type == 'group':
+                    group_ids.append(grant.principal_id)
+            if group_ids:
+                for user_ids in (await Groups.get_group_user_ids_by_ids(group_ids, include_inherited=True)).values():
+                    ids.update(user_ids)
+    except Exception:
+        pass
+    return ids
+
+
+async def channel_people(channel) -> list[Person]:
+    """People who can own work in a channel: its members only (never someone else in the company). A channel open to
+    everyone without a member list falls back to the people who posted in it."""
+    from open_webui.tracker.models import Trackers
+
+    ids = await channel_member_ids(channel)
+    if len(ids - {channel.user_id}) == 0:
+        ids |= set(await Trackers.get_author_ids(channel.id))
     if not ids:
         return []
     return [
@@ -87,10 +130,18 @@ async def channel_roles(channel) -> tuple[list[str], set[str]]:
     return [m.user_id for m in active], {m.user_id for m in active if getattr(m, 'role', None) == 'manager'}
 
 
-def link_owners(state: ProjectState, people: list[Person], aliases: Optional[dict] = None) -> None:
-    """Fill phu_trach_ids from phu_trach for every open item; a channel alias ("Duy" -> an account) wins."""
+def link_owners(state: ProjectState, people: list[Person], aliases: Optional[dict] = None) -> bool:
+    """Fill phu_trach_ids from phu_trach for every open item; a channel alias ("Duy" -> an account) wins. An owner
+    marked outside the company or as a team whose name is exactly the full name of a channel member is that member
+    (a file reading may mark a colleague as outside). Returns True when anything changed."""
     aliases = aliases or {}
+    changed = False
     for item in state.hang_muc:
+        for name in [*item.ben_ngoai, *item.doi_nhom]:
+            if name in item.phu_trach and exact_person(name, people):
+                item.ben_ngoai = [n for n in item.ben_ngoai if n != name]
+                item.doi_nhom = [n for n in item.doi_nhom if n != name]
+                changed = True
         ids = []
         for name in item.phu_trach:
             if name in item.ben_ngoai or name in item.doi_nhom:
@@ -98,4 +149,21 @@ def link_owners(state: ProjectState, people: list[Person], aliases: Optional[dic
             user_id = item.phu_trach_links.get(name) or aliases.get(normalize_key(name)) or match_person(name, people)
             if user_id and user_id not in ids:
                 ids.append(user_id)
-        item.phu_trach_ids = ids
+        if ids != item.phu_trach_ids:
+            item.phu_trach_ids = ids
+            changed = True
+    return changed
+
+
+async def relink_channel(channel_id: str) -> bool:
+    """Link the owners of a channel's items again with its current members: run when people join a channel, so the
+    work already written to their name ("Vương Bá Tuấn") reaches their account. Returns True when anything changed."""
+    from open_webui.tracker import channel_config
+    from open_webui.tracker.models import Trackers
+
+    channel = await Channels.get_channel_by_id(channel_id)
+    if not channel or not await Trackers.get_state(channel_id):
+        return False
+    people = await channel_people(channel)
+    aliases = (await channel_config.get(channel_id)).get('bi_danh')
+    return await Trackers.edit_state(channel_id, lambda state: link_owners(state, people, aliases))

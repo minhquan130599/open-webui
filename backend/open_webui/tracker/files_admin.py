@@ -101,8 +101,10 @@ async def rebuild_preview(channel_id: str) -> dict:
     }
 
 
-async def rebuild_channel(channel_id: str) -> dict:
-    """Start the channel's summary over: every message and file is read again with the current code.
+async def rebuild_channel(channel_id: str, reread_files: bool = False) -> dict:
+    """Start the channel's summary over: every message is read again with the current code. The files' readings are
+    kept (they are cached under the version of the reading code, so a change to it reads them again anyway); with
+    reread_files they are read again too, which can take hours for big spreadsheets.
 
     The new summary is read next to the one in use, a few messages per model call in the order they were sent, each
     on the day it was sent; the one in use is replaced only when every message has been read. Items closed or
@@ -119,15 +121,16 @@ async def rebuild_channel(channel_id: str) -> dict:
         if row is None:
             raise LookupError('tracker')
         _, files = await _channel_files(db, channel_id)
-        # Cached extractions of the channel's files, so they are read with the current code and settings.
-        cached = (
-            await db.execute(
-                select(TrackerItem.id, TrackerItem.source_ids).where(TrackerItem.source_type == 'file_tasks')
-            )
-        ).all()
-        stale = [r.id for r in cached if files & set(r.source_ids or [])]
-        if stale:
-            await db.execute(delete(TrackerItem).where(TrackerItem.id.in_(stale)))
+        if reread_files:
+            # Cached extractions of the channel's files, so they are read again with the current settings.
+            cached = (
+                await db.execute(
+                    select(TrackerItem.id, TrackerItem.source_ids).where(TrackerItem.source_type == 'file_tasks')
+                )
+            ).all()
+            stale = [r.id for r in cached if files & set(r.source_ids or [])]
+            if stale:
+                await db.execute(delete(TrackerItem).where(TrackerItem.id.in_(stale)))
         # The update history described the old reading: it is written again as the messages are read again.
         history = await db.execute(
             delete(TrackerItem).where(TrackerItem.channel_id == channel_id, TrackerItem.source_type == 'message_batch')

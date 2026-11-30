@@ -29,7 +29,7 @@ def is_pdf(filename: str, content_type: Optional[str]) -> bool:
     return (content_type or '').lower() == 'application/pdf' or (filename or '').lower().endswith('.pdf')
 
 
-SPREADSHEET_EXTENSIONS = ('.xlsx', '.xlsm', '.xls', '.ods', '.csv', '.tsv')
+SPREADSHEET_EXTENSIONS = ('.xlsx', '.xlsm', '.xls', '.xlsb', '.ods', '.csv', '.tsv')
 
 
 def is_spreadsheet(filename: str, content_type: Optional[str] = None) -> bool:

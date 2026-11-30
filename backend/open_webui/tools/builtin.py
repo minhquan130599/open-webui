@@ -5392,7 +5392,14 @@ async def update_task(
                 break
 
         if not found:
-            return JSONCodec.dumps({'error': f'Task with id "{id}" not found'})
+            # The ids that exist, so the model calls again with one of them instead of guessing ("1", "r1").
+            return JSONCodec.dumps(
+                {
+                    'error': f'Task with id "{id}" not found',
+                    'tasks': [{'id': t.get('id'), 'content': t.get('content'), 'status': t.get('status')} for t in all_tasks],
+                },
+                ensure_ascii=False,
+            )
 
         await Chats.update_chat_tasks_by_id(__chat_id__, all_tasks)
         await _emit_tasks(__event_emitter__, all_tasks)

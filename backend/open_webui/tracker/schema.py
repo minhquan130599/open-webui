@@ -16,7 +16,7 @@ import unicodedata
 import uuid
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 SCHEMA_VERSION = 2
 
@@ -391,6 +391,9 @@ class ItemChange(BaseModel):
     vuong_mac: Optional[str] = None
     nguon: list[str] = Field(default_factory=list)
     giao_cho: Optional[Assignment] = None
+    # For a closed item the model was shown: the same work again ("cung_viec"), done again ("lap_lai"), not finished
+    # after all ("mo_lai"). The service turns such a change into the matching new item.
+    quan_he: Optional[str] = None
 
     @field_validator('id', mode='before')
     @classmethod
@@ -435,8 +438,95 @@ class ItemMerge(BaseModel):
         return [v.lstrip('#') for v in _clean_list(value)]
 
 
+_OWNER_TYPES = {'none': 'khong_ro', 'named': 'ten', 'role': 'chuc_vu', 'everyone': 'ca_nhom', 'self': 'tu_nhan'}
+_RELATIONS = {'same': 'cung_viec', 'repeat': 'lap_lai', 'reopen': 'mo_lai'}
+_ANSWER_KEYS = ('tasks', 'merge', 'decisions', 'risks', 'next_steps', 'roles', 'ignore_files', 'summary', 'overview')
+
+
+def _present(entry: dict) -> dict:
+    return {k: v for k, v in entry.items() if v is not None}
+
+
+def _owner(value) -> Optional[dict]:
+    if not isinstance(value, dict):
+        return None
+    kind = str(value.get('type') or '').strip().lower()
+    return _present({
+        'kieu': _OWNER_TYPES.get(kind, kind or 'khong_ro'), 'ten': value.get('names'), 'chuc_vu': value.get('role'),
+        'ben_ngoai': value.get('outside'), 'thay_the': value.get('replace'),
+    })
+
+
+def from_answer(data):
+    """The answer in the English shape the prompt asks for (ANSWER_SHAPE), as the internal delta. One list of tasks:
+    with an id it changes that item, without one it is new. Fields the model left out stay out (unchanged)."""
+    if not isinstance(data, dict) or not any(key in data for key in _ANSWER_KEYS):
+        return data
+    new, changes = [], []
+    for task in data.get('tasks') or []:
+        if not isinstance(task, dict):
+            continue
+        entry = _present({
+            'ten': task.get('title'), 'han': task.get('due'), 'trang_thai': task.get('status'),
+            'tien_do': task.get('progress'), 'vuong_mac': task.get('blocker'), 'nguon': task.get('source'),
+            'giao_cho': _owner(task.get('owner')),
+        })
+        task_id = str(task.get('id') or '').strip().lstrip('#')
+        if task_id:
+            changes.append({**entry, 'id': task_id, 'quan_he': _RELATIONS.get(str(task.get('relation') or '').lower())})
+        else:
+            new.append(entry)
+
+    def listed(key: str, build) -> list:
+        return [build(e) for e in data.get(key) or [] if isinstance(e, dict)]
+
+    return _present({
+        'hang_muc_moi': new,
+        'cap_nhat': changes,
+        'gop': listed('merge', lambda m: {'vao': m.get('keep'), 'tu': m.get('drop') or []}),
+        'quyet_dinh_moi': listed('decisions', lambda d: _present({'noi_dung': d.get('text'), 'ngay': d.get('date'), 'nguon': d.get('source')})),
+        'rui_ro': listed('risks', lambda r: _present({'noi_dung': r.get('text'), 'muc_do': r.get('level'), 'nguon': r.get('source')}))
+        if 'risks' in data else None,
+        'viec_tiep_theo': listed('next_steps', lambda s: _present({
+            'noi_dung': s.get('text'), 'phu_trach': s.get('owners'), 'han': s.get('due'), 'nguon': s.get('source')}))
+        if 'next_steps' in data else None,
+        'vai_tro_moi': listed('roles', lambda r: _present({
+            'ten': r.get('role'), 'nguoi': r.get('people'), 'thay_the': r.get('replace'), 'nguon': r.get('source')})),
+        'bo_tep': [str(f.get('file') or '') if isinstance(f, dict) else str(f) for f in data.get('ignore_files') or []],
+        'bo_tep_trich': [str(f.get('quote') or '') if isinstance(f, dict) else '' for f in data.get('ignore_files') or []],
+        'tom_tat_lo': data.get('summary') or '',
+        'tong_quan': data.get('overview'),
+    })
+
+
+# The answer the update model writes: English keys it reads without guessing, a note next to every field, one list of
+# tasks (an id changes that item, none makes a new one). Values are written in Vietnamese. Read by from_answer.
+ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed); omit for a new task",
+  "relation": "only with the id of a closed task: same|repeat|reopen",
+  "title": "tên việc (new task; for a listed task only to rename it)",
+  "due": "YYYY-MM-DD, only when the message states a deadline",
+  "status": "todo|doing|blocked|paused|done, only when the message says so",
+  "progress": "number 0-100, only when the message gives a percentage",
+  "blocker": "vướng mắc, only when stated",
+  "owner": {"type": "none|named|role|everyone|self", "names": ["tên như trong tin"], "role": "AM", "outside": ["bên ngoài công ty phải làm"], "replace": true},
+  "source": ["m1"]}],
+ "merge": [{"keep": "id", "drop": ["id"]}],
+ "decisions": [{"text": "...", "date": "YYYY-MM-DD", "source": ["m1"]}],
+ "risks": [{"text": "...", "level": "low|medium|high", "source": ["m1"]}],
+ "roles": [{"role": "AM", "people": ["tên"], "replace": true, "source": ["m1"]}],
+ "ignore_files": [{"file": "tên tệp", "quote": "câu nguyên văn trong tin nói tệp này không phải đầu việc / không cần theo dõi"}],
+ "summary": "1-3 câu về các tin mới",
+ "overview": "1-3 câu, only when the overall situation changed"}"""
+
+
 class StateDelta(BaseModel):
-    """What the LLM returns for one batch: only what changed."""
+    """What the LLM returns for one batch: only what changed (internal names; the answer itself uses ANSWER_SHAPE,
+    read by from_answer)."""
+
+    @model_validator(mode='before')
+    @classmethod
+    def _english(cls, value):
+        return from_answer(value)
 
     tong_quan: Optional[str] = None
     hang_muc_moi: list[NewItem] = Field(default_factory=list)
@@ -449,6 +539,8 @@ class StateDelta(BaseModel):
     vai_tro_moi: list[RoleUpdate] = Field(default_factory=list)
     # Names of attached files the channel says are reference material, not tasks: their items are removed by code.
     bo_tep: list[str] = Field(default_factory=list)
+    # The sentence of the message that says so, one per file: a file's items are removed only when it is really there.
+    bo_tep_trich: list[str] = Field(default_factory=list)
     tom_tat_lo: str = ''
 
     @field_validator('tong_quan', mode='before')
@@ -593,9 +685,8 @@ def _shape(node: dict, defs: dict) -> str:
 
 
 def answer_shape() -> str:
-    """The example answer in the prompt, generated from the schema sent to vLLM: same fields, same order."""
-    schema = update_json_schema(['m1'], ['id'])
-    return _shape(schema, schema.get('$defs') or {})
+    """The example answer in the prompt (English keys, a note next to every field)."""
+    return ANSWER_SHAPE
 
 
 def drop_marked_files(state: 'ProjectState', marks: dict) -> list[str]:
@@ -680,6 +771,7 @@ def apply_delta(
     archived: Optional[dict[str, dict]] = None,
     sent_ns: Optional[int] = None,
     reopened: Optional[set[str]] = None,
+    ref_days: Optional[dict[str, str]] = None,
 ) -> tuple['ProjectState', set[str]]:
     """Fold one batch's changes into the state. Returns (new state, ids merged away).
 
@@ -687,16 +779,23 @@ def apply_delta(
     related it to (viec_cu / quan_he: the same open item, a closed one done again or reopened), then by name with an
     open item. archived: the closed and cancelled items by id; sent_ns: when the messages were sent, so a message
     from before an item was closed never brings it back; reopened receives the ids taken out of the archive.
+    ref_days: the day each ref's message was sent, so an item is dated by the message it comes from (relative dates
+    such as "thứ 6 tuần này" read from that day too), not by the latest message of the call; `today` otherwise.
     """
     state = old_state.model_copy(deep=True)
     ensure_item_ids(state)
     by_id = {item.id: item for item in state.hang_muc}
     by_key = {normalize_key(item.ten): item for item in state.hang_muc}
 
+    def day_of(refs: list[str]) -> str:
+        days = [ref_days[r] for r in refs if ref_days and r in ref_days]
+        return max(days) if days else today
+
     for change in delta.cap_nhat:
         item = by_id.get(change.id)
         if not item:
             continue  # unknown id: the LLM invented or garbled it
+        day = day_of(change.nguon)
         if change.ten and normalize_key(change.ten) != normalize_key(item.ten):
             by_key.pop(normalize_key(item.ten), None)
             item.ten = change.ten
@@ -704,15 +803,15 @@ def apply_delta(
         if change.phu_trach is not None:
             item.phu_trach = change.phu_trach
             item.chua_giao = item.chua_giao and not change.phu_trach
-        _set_status(item, change.trang_thai, today)
+        _set_status(item, change.trang_thai, day)
         if change.tien_do is not None:
             item.tien_do = change.tien_do
         if change.han:
-            item.han = due_date(change.han, today) or item.han
+            item.han = due_date(change.han, day) or item.han
         if change.vuong_mac is not None:
             item.vuong_mac = change.vuong_mac or None
         item.nguon = _add_sources(item.nguon, _map_refs(change.nguon, ref_map))
-        item.cap_nhat_luc = today
+        item.cap_nhat_luc = day
 
     merged_away: set[str] = set()
     for merge in delta.gop:
@@ -733,30 +832,32 @@ def apply_delta(
     archived_by_name = {normalize_key(e.get('ten') or ''): e for e in archive.values()}
 
     def update(existing: WorkItem, new: 'NewItem', sources: list[str]) -> None:
+        day = day_of(new.nguon)
         if new.phu_trach:
             existing.phu_trach = new.phu_trach
             existing.chua_giao = False
             existing.nhom = new.nhom
             existing.ben_ngoai = new.ben_ngoai
-        _set_status(existing, new.trang_thai, today)
+        _set_status(existing, new.trang_thai, day)
         if new.tien_do is not None:
             existing.tien_do = new.tien_do
-        existing.han = due_date(new.han, today) or existing.han
+        existing.han = due_date(new.han, day) or existing.han
         existing.vuong_mac = new.vuong_mac or existing.vuong_mac
         existing.nguon = _add_sources(existing.nguon, sources)
-        existing.cap_nhat_luc = today
+        existing.cap_nhat_luc = day
 
     def create(new: 'NewItem', sources: list[str], note: Optional[str] = None) -> WorkItem:
+        day = day_of(new.nguon)
         item = WorkItem.model_validate(new.model_dump()).model_copy(
             update={
                 'id': new_item_id(),
                 'phu_trach_ids': [],
-                'han': due_date(new.han, today),
+                'han': due_date(new.han, day),
                 'chi_tiet': [*new.chi_tiet, note] if note else list(new.chi_tiet),
                 'nguon': sources[-MAX_SOURCES:],
-                'tao_luc': today,
-                'cap_nhat_luc': today,
-                'hoan_thanh_luc': today if new.trang_thai == 'hoan_thanh' else None,
+                'tao_luc': day,
+                'cap_nhat_luc': day,
+                'hoan_thanh_luc': day if new.trang_thai == 'hoan_thanh' else None,
             }
         )
         state.hang_muc.append(item)
@@ -783,16 +884,11 @@ def apply_delta(
             continue
         if new.viec_cu and new.viec_cu in archive:
             entry = archive[new.viec_cu]
+            # Work closed in the channel stays closed: a message after the closing that says it is not finished
+            # ("mo_lai") or asks for it again ("lap_lai") makes a new item, noted with the closed one; the closed item
+            # keeps its history in the archive. A message from before the closing changes nothing.
             if new.quan_he == 'mo_lai' and after_closing(entry):
-                restored = {k: v for k, v in entry.items() if k not in ('archive_kind', 'archived_at', 'archived_by', 'closed_from')}
-                restored.update(entry.get('closed_from') or {})
-                item = WorkItem.model_validate(restored)
-                state.hang_muc.append(item)
-                by_id[item.id] = item
-                by_key[normalize_key(item.ten)] = item
-                update(item, new, sources)
-                if reopened is not None:
-                    reopened.add(item.id)
+                create(new.model_copy(update={'ten': new.ten or entry.get('ten') or ''}), sources, closed_note(entry, 'Mở lại'))
             elif new.quan_he == 'lap_lai' and after_closing(entry):
                 create(new, sources, closed_note(entry, 'Lặp lại'))
             continue  # the closed work itself, or a message from before it was closed

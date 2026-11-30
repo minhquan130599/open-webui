@@ -263,10 +263,8 @@ async def _extract(file, name: str) -> dict:
 
 
 def _extraction_line(name: str, result: dict) -> str:
-    """What the update LLM sees: verified items are already in the state; unverified ones, decisions and risks
-    are listed for it to judge."""
-    from open_webui.tracker.extract import item_line
-
+    """What the update LLM sees of a file: its kind, how many work rows were read (each listed as [f1], [f2]… under
+    the message, for the model to decide which are items), and its decisions and risks."""
     report = result.get('report') or {}
     if report.get('loai') == 'tham_khao':
         return _truncate(
@@ -274,15 +272,10 @@ def _extraction_line(name: str, result: dict) -> str:
             + ': không tạo hạng mục từ nội dung tài liệu.'
         )
     items = result.get('items') or []
-    verified = [i for i in items if i.get('xac_minh')]
-    lines = [
-        f'Hệ thống đã tự thêm {len(verified)} đầu việc trích từ file này vào hạng mục (đã có trong TRẠNG THÁI HIỆN '
-        'TẠI): không tạo lại, chỉ cập nhật nếu tin nhắn nói thêm về chúng.'
-    ]
-    unverified = [i for i in items if not i.get('xac_minh')]
-    if unverified:
-        lines.append('Việc trích được nhưng chưa khớp câu gốc (chỉ thêm nếu tin nhắn xác nhận):')
-        lines += [item_line(i) for i in unverified[:20]]
+    skipped = report.get('sheets_skipped') or {}
+    lines = [f'{len(items)} dòng việc đọc được từ tệp.' if items else 'Không đọc được dòng việc nào từ tệp.']
+    if skipped:
+        lines.append('Sheet không phải danh sách việc: ' + '; '.join(f'{k} ({v})' if v else k for k, v in list(skipped.items())[:6]))
     if result.get('quyet_dinh'):
         lines.append('Quyết định trong file:')
         lines += [f'- {d["noi_dung"]}' + (f' ({d["ngay"]})' if d.get('ngay') else '') for d in result['quyet_dinh'][:15]]

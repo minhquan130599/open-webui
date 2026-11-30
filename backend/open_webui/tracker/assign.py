@@ -97,10 +97,13 @@ def _matching(name: str, ctx: Context) -> list[Person]:
     key = ' '.join(tokens)
     if not key:
         return []
+    from open_webui.tracker.people import same_words
+
     exact = [p for p in ctx.people if normalize_key(p.name) == normalize_key(name) or normalize_key(display_name(p.name)) == key]
     if exact:
         return exact
-    return [p for p in ctx.people if normalize_key(display_name(p.name)).split()[-len(tokens):] == tokens]
+    ending = [p for p in ctx.people if normalize_key(display_name(p.name)).split()[-len(tokens):] == tokens]
+    return ending or [p for p in ctx.people if same_words(tokens, p)]
 
 
 def verify_person(
@@ -157,14 +160,26 @@ def resolve(
     giao_cho = giao_cho if isinstance(giao_cho, dict) else {}
     kind = str(giao_cho.get('kieu') or ('ten' if names else 'khong_ro')).strip().lower()
     kind = kind if kind in KINDS else 'ten'
+    from open_webui.tracker.people import exact_person
+
+    role = str(giao_cho.get('chuc_vu') or '').strip()
     proposed = [str(n) for n in (giao_cho.get('ten') or names or []) if str(n).strip()]
     for name in giao_cho.get('ben_ngoai') or []:
-        if f' {normalize_key(str(name))} ' in _words(' '.join(s.text for s in sources)):
+        if exact_person(str(name), ctx.people):
+            # The full name of a channel member is never someone outside the company.
+            proposed.append(str(name))
+            kind = 'ten' if kind in ('khong_ro', 'ten') else kind
+        elif f' {normalize_key(str(name))} ' in _words(' '.join(s.text for s in sources)):
             result.external.append(str(name).strip())
+    if role and exact_person(role, ctx.people):
+        # A person's name read as a role ("Vy Trung Nghĩa"): that person, not a team.
+        proposed.append(role)
+        role = ''
+        kind = 'ten' if kind == 'chuc_vu' else kind
 
     if kind == 'ten':
         # "các AM @A, @B": named people, and the role they were named as.
-        result.group = str(giao_cho.get('chuc_vu') or '').strip() or None
+        result.group = role or None
         for name in proposed:
             person = verify_person(name, sources, ctx, current)
             if person and person[0] not in result.names:

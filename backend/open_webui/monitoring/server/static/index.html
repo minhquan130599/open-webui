@@ -1184,7 +1184,7 @@
       { label: 'Tin nhắn', num: true, render: (r) => n(r.messages) },
       { label: 'Chờ tổng hợp', num: true, render: (r) => (r.pending_count ? `<span class="pill warn">${n(r.pending_count)}</span>` : '0') },
       { label: 'Tổng hợp gần nhất', render: (r) => `${r.running ? '<span class="spin"></span> đang chạy · ' : ''}${r.processed_at ? when(r.processed_at) : '—'}${r.rebuilding ? `<div style="font-size:11px" title="Bản đang dùng vẫn hiển thị cho người dùng, nhắc việc và báo cáo cho tới khi đọc xong">Đang tổng hợp lại: đã đọc ${n(r.rebuild_read || 0)}/${n(r.messages || 0)} tin${r.rebuild_started_at ? ` · bắt đầu ${when(r.rebuild_started_at)}` : ''}</div>` : ''}${r.fail_count ? `<div style="font-size:11px;color:var(--red)">${esc(r.last_error || '')}</div>` : ''}` },
-      { label: '', render: (r) => `<button class="btn" type="button" data-tx-items="${esc(r.channel_id)}" title="Danh sách việc của kênh và truy vết từng việc (cần khóa truy xuất)">Xem việc</button> <button class="btn" type="button" data-tx-team="${esc(r.channel_id)}">Chủ kênh &amp; quản lý</button> <button class="btn" type="button" data-tx-rebuild="${esc(r.channel_id)}" ${r.running ? 'disabled title="Đang tổng hợp"' : ''}>Tổng hợp lại kênh</button>` },
+      { label: '', render: (r) => `<button class="btn" type="button" data-tx-items="${esc(r.channel_id)}" title="Danh sách việc của kênh và truy vết từng việc (cần khóa truy xuất)">Xem việc</button> <button class="btn" type="button" data-tx-review="${esc(r.channel_id)}" title="Tin nhắn và việc đặt cạnh nhau, cờ cần xem, câu trả lời của model từng lượt (cần khóa truy xuất)">Đối chiếu</button> <button class="btn" type="button" data-tx-team="${esc(r.channel_id)}">Chủ kênh &amp; quản lý</button> <button class="btn" type="button" data-tx-rebuild="${esc(r.channel_id)}" ${r.running ? 'disabled title="Đang tổng hợp"' : ''}>Tổng hợp lại kênh</button>` },
     ], d.items, 'Chưa có kênh nào được theo dõi tiến độ.');
     const teamBox = tx.team ? `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
         <div style="display:flex;justify-content:space-between;align-items:center"><b>Kênh ${esc(tx.team.channel || '')}: chủ kênh &amp; người quản lý</b><button class="btn" type="button" data-tx-team-close>Đóng</button></div>
@@ -1194,7 +1194,7 @@
           { label: 'Vai trò', render: (m) => [m.is_owner ? '<span class="pill ok">chủ kênh</span>' : '', m.is_manager ? '<span class="pill">quản lý</span>' : '', m.is_admin ? '<span class="pill">admin</span>' : '', m.left ? '<span class="pill err">đã nghỉ</span>' : ''].join(' ') },
           { label: '', render: (m) => (m.is_owner || m.left ? '' : `<button class="btn" type="button" data-tx-owner="${esc(m.id)}" data-tx-name="${esc(m.name)}">Chuyển chủ kênh</button> <button class="btn" type="button" data-tx-manager="${esc(m.id)}" data-tx-on="${m.is_manager ? '0' : '1'}">${m.is_manager ? 'Bỏ quản lý' : 'Đặt làm quản lý'}</button>`) },
         ], tx.team.members || [], 'Kênh chưa có thành viên.')}</div>` : '';
-    return card('Kênh dự án', `<p class="muted" style="font-size:12.5px;margin:-4px 0 10px"><b>Tổng hợp lại kênh</b> đọc lại toàn bộ tin nhắn và file của kênh bằng phiên bản hiện tại, thay danh sách việc đang mở bằng kết quả mới (không trùng, không còn việc rác từ các lần đọc cũ). Việc đã đóng hoặc hủy được giữ và không bị tạo lại; lịch sử cập nhật được ghi lại từ đầu. Các chỉnh tay trên việc đang mở sẽ mất. Tin nhắn được đọc lại theo đúng thứ tự, vài tin một lượt, mỗi tin tính theo ngày gửi; trong lúc đọc, người dùng, nhắc việc và báo cáo vẫn dùng bản cũ, đọc xong mới thay một lần. Mỗi lúc chỉ một kênh được tổng hợp lại, các kênh có tin mới được ưu tiên; kênh nhiều tin có thể mất hàng giờ. Chỉ dùng khi thật cần và kiểm tra lại sau khi xong. Cần phiên chỉnh sửa.</p><div style="margin:-2px 0 10px"><button class="btn" type="button" data-tx-rebuild-all title="Tổng hợp lại mọi kênh có tin nhắn trong 30 ngày qua (cần phiên chỉnh sửa)">Tổng hợp lại tất cả kênh đang hoạt động</button></div>${tx.rebuildNote ? `<div class="notice info" style="margin-bottom:8px">${esc(tx.rebuildNote)}</div>` : ''}${rows}${teamBox}<div id="tx-items">${txItemsHtml()}</div>`);
+    return card('Kênh dự án', `<p class="muted" style="font-size:12.5px;margin:-4px 0 10px"><b>Tổng hợp lại kênh</b> đọc lại toàn bộ tin nhắn của kênh bằng phiên bản hiện tại (file dùng lại kết quả đã đọc, trừ khi chọn đọc lại cả file) và thay danh sách việc đang mở bằng kết quả mới. Việc đã đóng hoặc hủy được giữ và không bị tạo lại; lịch sử cập nhật được ghi lại từ đầu. Các chỉnh tay trên việc đang mở sẽ mất. Tin nhắn được đọc lại theo đúng thứ tự, vài tin một lượt, mỗi việc ghi theo ngày gửi của tin tạo ra nó; trong lúc đọc, người dùng, nhắc việc và báo cáo vẫn dùng bản cũ, đọc xong mới thay một lần. Số kênh tổng hợp lại cùng lúc đặt ở mục Cấu hình. Kiểm tra lại sau khi xong. Cần phiên chỉnh sửa.</p><div style="margin:-2px 0 10px"><button class="btn" type="button" data-tx-rebuild-all title="Tổng hợp lại mọi kênh có tin nhắn trong 30 ngày qua (cần phiên chỉnh sửa)">Tổng hợp lại tất cả kênh đang hoạt động</button></div>${tx.rebuildNote ? `<div class="notice info" style="margin-bottom:8px">${esc(tx.rebuildNote)}</div>` : ''}${rows}${teamBox}<div id="tx-items">${txItemsHtml()}</div><div id="tx-review">${txReviewHtml()}</div>`);
   }
 
   // Work items of one channel, and the trace of one item: where it comes from and why it exists.
@@ -1269,6 +1269,79 @@
       ${section('Các lượt tổng hợp đã đọc tin nguồn', history)}`);
   }
   function drawTxItems() { const box = document.getElementById('tx-items'); if (box) box.innerHTML = txItemsHtml(); }
+
+  // A channel's messages and items side by side (M1, M2… for the user messages, V1, V2… for the items), the flags
+  // worth a look, and every answer the model gave in the update runs. Stored data only, no model call.
+  function txReviewHtml() {
+    const v = tx.review;
+    if (!v) return '';
+    const head = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>Đối chiếu kênh ${esc(v.channel || '')}</b><button class="btn" type="button" data-tx-review-close>Đóng</button></div>`;
+    const frame = (body) => `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">${head}${body}</div>`;
+    if (v.loading) return frame('<span class="spin"></span> Đang tải…');
+    if (v.error) return frame(`<div class="error-box">${esc(v.error)}</div>`);
+    const d = v.data;
+    const items = (d.items || []).map((it, i) => ({ ...it, no: `V${i + 1}` }));
+    const flagged = items.filter((it) => (it.flags || []).length);
+    const users = (d.messages || []).filter((m) => !m.ai);
+    const chip = (ref, text) => `<button class="btn" type="button" data-rv-go="${esc(ref)}" style="padding:0 6px;font-size:11.5px">${esc(text || ref)}</button>`;
+    const srcHtml = (s) => (s.kind === 'msg' && s.ref ? chip(`m-${s.ref}`, s.label) : `<span class="muted" style="font-size:11.5px">${esc(s.label)}${s.ref ? ` (gửi ở ${esc(s.ref)})` : ''}</span>`);
+    const flagHtml = (it) => (it.flags || []).map((f) => `<span class="pill warn">${esc(f)}</span>`).join(' ');
+    const tabs = [['trace', 'Đối chiếu tin nhắn ↔ việc'], ['flags', `Cờ cần xem (${flagged.length})`], ['model', `Các lượt model (${(d.batches || []).length})`]]
+      .map(([k, l]) => `<button class="btn${v.tab === k ? ' primary' : ''}" type="button" data-tx-review-tab="${k}">${l}</button>`).join(' ');
+    const stats = `<div class="muted" style="font-size:12px;margin:2px 0 8px">${users.length} tin người dùng · ${items.length} việc đang mở · ${(d.waiting || []).length} chờ xác nhận · ${(d.archive || []).length} đã đóng/hủy · bấm M… để tới tin, bấm một việc để tô các tin tạo ra nó</div>`;
+    const itemCard = (it) => `<div id="rv-${it.no}" data-rv-item="${it.no}" style="border:1px solid var(--line);border-radius:10px;padding:7px 10px;margin-bottom:6px;cursor:pointer;${(it.flags || []).length ? 'border-left:3px solid var(--amber, #d29922);' : ''}">
+        <div><b class="muted">${it.no}</b> <b>${esc(it.ten)}</b> <span class="pill">${esc(TX_STATUS[it.trang_thai] || it.trang_thai || '')}${it.tien_do != null ? ` ${it.tien_do}%` : ''}</span></div>
+        <div class="muted" style="font-size:11.5px">Hạn: ${esc(it.han || '—')} · Phụ trách: ${esc((it.phu_trach || []).join(', ') || (it.chua_giao ? 'chưa giao' : '—'))}${it.nhom ? ` · nhóm ${esc(it.nhom)}` : ''}${(it.ben_ngoai || []).length ? ` · bên ngoài: ${esc(it.ben_ngoai.join(', '))}` : ''}</div>
+        <div style="font-size:11.5px;margin-top:2px">Nguồn: ${(it.src || []).map(srcHtml).join(' ') || '—'} ${flagHtml(it)}</div>
+        ${(it.chi_tiet || []).length ? `<div class="muted" style="font-size:11px;margin-top:2px">${esc(it.chi_tiet.join('; ')).slice(0, 300)}</div>` : ''}</div>`;
+    let body = '';
+    if (v.tab === 'trace') {
+      const made = {};
+      items.forEach((it) => new Set((it.src || []).map((s) => s.ref).filter(Boolean)).forEach((r) => (made[r] = made[r] || []).push(it)));
+      const msgs = (d.messages || []).map((m) => m.ai
+        ? `<div class="muted" style="font-size:11.5px;border:1px dashed var(--line);border-radius:8px;padding:4px 8px;margin-bottom:6px">AI trả lời · ${when(m.created_at)} — ${esc((m.content || '').slice(0, 160))}…</div>`
+        : `<div id="rv-m-${m.no}" style="border:1px solid var(--line);border-radius:10px;padding:7px 10px;margin-bottom:6px">
+            <div style="font-size:12px"><b style="color:var(--blue)">${m.no}</b> <b>${esc(m.user_name || '?')}</b> <span class="muted">${when(m.created_at)}${m.parent_id ? ' · trong luồng' : ''}</span></div>
+            <div style="white-space:pre-wrap;font-size:12.5px;margin-top:2px;max-height:12em;overflow:auto">${esc(m.content || '')}</div>
+            ${(m.files || []).length ? `<div class="muted" style="font-size:11px;margin-top:2px">file: ${esc(m.files.map((f) => f.name).join(', '))}</div>` : ''}
+            ${(made[m.no] || []).length ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px">${made[m.no].map((it) => `<button class="btn" type="button" data-rv-go="${it.no}" style="padding:0 6px;font-size:11px${(it.flags || []).length ? ';border-color:var(--amber, #d29922)' : ''}">${it.no} ${esc((it.ten || '').slice(0, 40))}</button>`).join('')}</div>` : ''}
+          </div>`).join('') || '<span class="muted">Không có tin.</span>';
+      const extra = `${(d.waiting || []).length ? `<div style="font-weight:600;font-size:12.5px;margin:10px 0 4px">Chờ xác nhận</div>${d.waiting.map((w) => `<div style="font-size:12.5px">• ${esc(w.ten)}</div>`).join('')}` : ''}${(d.archive || []).length ? `<div style="font-weight:600;font-size:12.5px;margin:10px 0 4px">Đã đóng / hủy</div>${d.archive.map((a) => `<div class="muted" style="font-size:12.5px">• ${esc(a.ten)} (${a.kind === 'huy' ? 'hủy' : 'đóng'})</div>`).join('')}` : ''}`;
+      body = `<div style="display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:12px;align-items:start"><div><div style="font-weight:600;font-size:12.5px;margin-bottom:4px">Tin nhắn</div>${msgs}</div><div><div style="font-weight:600;font-size:12.5px;margin-bottom:4px">Việc (${items.length})</div>${items.map(itemCard).join('') || '<span class="muted">Không có việc.</span>'}${extra}</div></div>`;
+    } else if (v.tab === 'flags') {
+      body = `<div class="muted" style="font-size:12px;margin-bottom:6px">Cờ do code tính từ dữ liệu đã lưu, chỉ để biết chỗ nên xem; không tự sửa gì.</div>${flagged.map(itemCard).join('') || '<span class="muted">Không có việc nào bị gắn cờ.</span>'}`;
+    } else {
+      body = (d.batches || []).map((b) => {
+        const answers = (b.answers || []).filter((a) => a && a.tin).map((a) => {
+          const refs = Object.entries(a.so_tin || {}).map(([r, n]) => `${r}=${n}`).join(', ');
+          const rowsNote = a.dong_tep ? `<div class="muted" style="font-size:11px">Dòng tệp: ${esc(Object.entries(a.dong_tep).slice(0, 40).map(([r, t]) => `${r}=${t}`).join('; '))}</div>` : '';
+          return `<div style="margin-top:6px"><div class="muted" style="font-size:11.5px">Đọc ${esc(refs)}</div>${rowsNote}<pre style="white-space:pre-wrap;font-size:11.5px;background:var(--panel2, rgba(127,127,127,.08));border-radius:8px;padding:6px 8px;max-height:360px;overflow:auto">${esc(JSON.stringify(a.thay_doi || {}, null, 2))}</pre></div>`;
+        }).join('');
+        const files = (b.files || []).filter((f) => f && f.loai).map((f) => `<div style="margin-top:6px"><div class="muted" style="font-size:11.5px">Tệp <b>${esc(f.name || f.tep || '')}</b>: loại ${esc((f.loai || {}).type || '')} — ${esc((f.loai || {}).reason || '')} · ${f.rows || 0} dòng, ${f.new || 0} việc mới, ${f.existing || 0} việc đã có${f.unknown ? `, ${f.unknown} mã không hợp lệ` : ''}</div>${(f.tra_loi || []).length ? `<pre style="white-space:pre-wrap;font-size:11.5px;background:var(--panel2, rgba(127,127,127,.08));border-radius:8px;padding:6px 8px;max-height:260px;overflow:auto">${esc(JSON.stringify(f.tra_loi, null, 2))}</pre>` : ''}</div>`).join('');
+        return `<details style="border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin-bottom:6px"><summary style="cursor:pointer;font-size:12.5px"><b>${when(b.created_at)}</b> — ${esc((b.summary || '').slice(0, 180))}</summary>${files}${answers || (files ? '' : '<div class="muted" style="font-size:12px">Lượt này không lưu câu trả lời của model.</div>')}${b.counts ? `<div class="muted" style="font-size:11px">Giao việc: ${esc(JSON.stringify(b.counts))}</div>` : ''}</details>`;
+      }).join('') || '<span class="muted">Không có lượt nào được lưu.</span>';
+    }
+    return frame(`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:4px">${tabs}</div>${stats}${body}`);
+  }
+  function drawTxReview() { const box = document.getElementById('tx-review'); if (box) box.innerHTML = txReviewHtml(); }
+  async function openChannelReview(id) {
+    if (!askRevealKey()) return;
+    tx.review = { id, loading: true, tab: 'trace' }; drawTxReview();
+    try { const data = await api(`${fpBase()}/tracker/channels/${encodeURIComponent(id)}/review`, { headers: fpHeaders() }); tx.review = { id, data, channel: data.channel, tab: 'trace' }; }
+    catch (err) { if (!editor.token) fp.key = ''; tx.review = { id, error: err.message }; }
+    drawTxReview();
+    document.getElementById('tx-review')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function reviewGo(target) {
+    const go = () => {
+      const el = document.getElementById(`rv-${target}`);
+      if (!el) return;
+      document.querySelectorAll('[data-rv-hl]').forEach((x) => { x.style.background = ''; x.removeAttribute('data-rv-hl'); });
+      el.style.background = 'rgba(255, 214, 10, .18)'; el.setAttribute('data-rv-hl', '1');
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+    if (tx.review && tx.review.tab !== 'trace') { tx.review.tab = 'trace'; drawTxReview(); setTimeout(go, 50); } else go();
+  }
   function askRevealKey() {
     if (editor.token || fp.key) return true;
     const key = prompt('Danh sách việc chứa nội dung tin nhắn và tài liệu. Nhập khóa truy xuất (hoặc mở phiên Chỉnh sửa cấu hình):');
@@ -1294,7 +1367,7 @@
   }
 
   // Work items the tracker read from files: what was extracted, what may be missing, conflicts, table descriptions.
-  const tx = { view: null, note: '', editing: '', draft: '', rebuildNote: '', team: null, items: null };
+  const tx = { view: null, note: '', editing: '', draft: '', rebuildNote: '', team: null, items: null, review: null };
   const TX_STATUS = { chua_bat_dau: 'Chưa bắt đầu', dang_lam: 'Đang làm', bi_chan: 'Bị chặn', tam_dung: 'Tạm dừng', hoan_thanh: 'Hoàn thành' };
   const TX_FIELD = { han: 'Hạn', phu_trach: 'Phụ trách', trang_thai: 'Trạng thái', trong_file: 'Dòng trong file' };
   async function trackerFilesHtml() {
@@ -2068,8 +2141,20 @@
     if (fpRow && !e.target.closest('button, input, a')) { fp.fileId = fpRow.dataset.fpOpen; fp.detail = null; fp.filter = ''; fp.view = null; fp.note = ''; fp.selected.clear(); load(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     const fpCheck = e.target.closest('input[data-fp-select]');
     if (fpCheck) { const page = +fpCheck.dataset.fpSelect; if (fpCheck.checked) fp.selected.add(page); else fp.selected.delete(page); const btn = document.querySelector('[data-fp-repair-selected]'); if (btn) { btn.disabled = !fp.selected.size; btn.textContent = `Sửa lại ${fp.selected.size || ''} trang đã chọn`; } return; }
+    const rvItem = e.target.closest('[data-rv-item]');
+    if (rvItem && !e.target.closest('button')) {
+      // An item of the review: light up the messages it comes from.
+      document.querySelectorAll('[data-rv-hl]').forEach((x) => { x.style.background = ''; x.removeAttribute('data-rv-hl'); });
+      const it = ((tx.review && tx.review.data && tx.review.data.items) || [])[+rvItem.dataset.rvItem.slice(1) - 1];
+      [rvItem, ...((it && it.src) || []).filter((s) => s.ref).map((s) => document.getElementById(`rv-m-${s.ref}`))].forEach((el) => { if (el) { el.style.background = 'rgba(255, 214, 10, .18)'; el.setAttribute('data-rv-hl', '1'); } });
+      return;
+    }
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.dataset.txReview) { await openChannelReview(b.dataset.txReview); return; }
+    if (b.dataset.txReviewClose !== undefined) { tx.review = null; drawTxReview(); return; }
+    if (b.dataset.txReviewTab) { tx.review.tab = b.dataset.txReviewTab; drawTxReview(); return; }
+    if (b.dataset.rvGo) { reviewGo(b.dataset.rvGo); return; }
     if (tab === 'reports' && Object.keys(b.dataset).some((k) => k.startsWith('rp')) && (await rpClick(b))) return;
     if (tab === 'reports' && Object.keys(b.dataset).some((k) => k.startsWith('tg')) && (await tgClick(b))) return;
     if (tab === 'terminal' && Object.keys(b.dataset).some((k) => k.startsWith('tm')) && (await tmClick(b))) return;
@@ -2121,11 +2206,12 @@
       try { p = await api(`/api/admin/tracker/channels/${encodeURIComponent(id)}/rebuild`, { headers: editHeaders() }); }
       catch (err) { tx.rebuildNote = `Không đọc được thông tin kênh: ${err.message}`; load(); return; }
       if (p.running) { tx.rebuildNote = `Kênh "${p.channel}" đang được tổng hợp, thử lại sau khi lượt hiện tại xong.`; load(); return; }
-      if (!confirm(`Tổng hợp lại kênh "${p.channel}"?\n\n• Đọc lại ${p.messages} tin nhắn và ${p.files} file bằng phiên bản hiện tại (tốn lượt gọi model, có thể mất vài phút đến vài chục phút).\n• ${p.open_items} việc đang mở sẽ được thay bằng kết quả mới; chỉnh tay trên các việc này sẽ mất.\n• ${p.archived_items} việc đã đóng/hủy được giữ, không bị tạo lại.
-• Trong lúc đọc lại, bảng tiến độ, nhắc việc và báo cáo vẫn dùng bản cũ; đọc xong mới thay. Mỗi lúc chỉ một kênh được tổng hợp lại, kênh nhiều tin có thể mất hàng giờ.
-• Trạng thái (hoàn thành, hạn, người phụ trách) được đọc lại từ tin nhắn và file: cần kiểm tra lại sau khi xong. Chỉ dùng khi thật cần (việc rác, việc thiếu do lỗi cũ).`)) return;
+      if (!confirm(`Tổng hợp lại kênh "${p.channel}"?\n\n• Đọc lại ${p.messages} tin nhắn bằng phiên bản hiện tại; ${p.files} file dùng lại kết quả đã đọc (file chỉ được đọc lại khi cách đọc file đã đổi).\n• ${p.open_items} việc đang mở sẽ được thay bằng kết quả mới; chỉnh tay trên các việc này sẽ mất.\n• ${p.archived_items} việc đã đóng/hủy được giữ, không bị tạo lại.
+• Trong lúc đọc lại, bảng tiến độ, nhắc việc và báo cáo vẫn dùng bản cũ; đọc xong mới thay.
+• Trạng thái (hoàn thành, hạn, người phụ trách) được đọc lại từ tin nhắn và file: cần kiểm tra lại sau khi xong.`)) return;
+      const rereadFiles = p.files > 0 && confirm(`Đọc lại cả ${p.files} file của kênh?\n\nOK: đọc lại toàn bộ file (chậm, file bảng tính lớn có thể mất hàng chục phút, tốn nhiều lượt gọi model). Chỉ cần khi kết quả đọc file cũ bị sai.\nHủy: dùng lại kết quả đọc file đã có (nhanh).`);
       b.disabled = true;
-      try { const r = await api(`/api/admin/tracker/channels/${encodeURIComponent(id)}/rebuild`, { method: 'POST', headers: editHeaders(), body: '{}' }); tx.rebuildNote = `Đã bắt đầu tổng hợp lại "${r.channel}": ${r.messages} tin nhắn, ${r.files} file. Cột "Chờ tổng hợp" giảm dần đến 0 khi xong.`; }
+      try { const r = await api(`/api/admin/tracker/channels/${encodeURIComponent(id)}/rebuild`, { method: 'POST', headers: editHeaders(), body: JSON.stringify({ reread_files: rereadFiles }) }); tx.rebuildNote = `Đã bắt đầu tổng hợp lại "${r.channel}": ${r.messages} tin nhắn, ${r.files} file${rereadFiles ? ' (đọc lại cả file)' : ''}. Cột "Chờ tổng hợp" giảm dần đến 0 khi xong.`; }
       catch (err) { tx.rebuildNote = `Không tổng hợp lại được: ${err.message}`; }
       load(); return;
     }

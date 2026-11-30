@@ -48,15 +48,16 @@ def test_sources_limited_to_batch_refs_and_required_for_new_items():
     assert built['ItemChange']['properties']['nguon']['items']['enum'] == ['m1', 'm2']
 
 
-def test_prompt_example_lists_the_schema_fields_in_order():
+def test_prompt_example_is_the_english_answer_shape():
     from open_webui.tracker.prompts import SYSTEM_PROMPT
 
     shape = answer_shape()
-    assert shape in SYSTEM_PROMPT
-    assert '{ANSWER_SHAPE}' not in SYSTEM_PROMPT
-    new_item = shape[shape.index('"hang_muc_moi"'):shape.index('"cap_nhat"')]
-    positions = [new_item.index(f'"{field}":') for field in ANSWER_FIELDS['NewItem']]
-    assert positions == sorted(positions)
+    assert shape in SYSTEM_PROMPT and '{ANSWER_SHAPE}' not in SYSTEM_PROMPT
+    for key in ('"tasks"', '"title"', '"due"', '"owner"', '"source"', '"summary"'):
+        assert key in shape
+    # Read back into the internal delta: every key of the shape is understood.
+    delta = schema.StateDelta.model_validate({'tasks': [{'title': 'x', 'owner': {'type': 'named', 'names': ['Long']}, 'source': ['m1']}]})
+    assert delta.hang_muc_moi[0].giao_cho.kieu == 'ten'
 
 
 def test_choices_match_the_models():

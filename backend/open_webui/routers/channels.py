@@ -719,6 +719,7 @@ async def add_members_by_id(
             subject_id=channel.id,
             data={'user_ids': form_data.user_ids, 'group_ids': form_data.group_ids},
         )
+        await tracker_hooks.on_channel_members_changed(channel.id)
         return memberships
     except Exception as e:
         log.exception(e)
@@ -843,6 +844,7 @@ async def update_channel_access_by_id(
     await publish_event(
         request, EVENTS.CHANNEL_UPDATED, actor=user, subject_id=id, data={'name': channel.name, 'type': channel.type}
     )
+    await tracker_hooks.on_channel_members_changed(id)
     return channel
 
 
@@ -868,6 +870,7 @@ async def delete_channel_by_id(
     try:
         await encryption.invalidate(id)
         await Channels.delete_channel_by_id(id, db=db)
+        await tracker_hooks.on_channel_deleted(id)
         await sio.close_room(f'channel:{id}')
         await publish_event(
             request,

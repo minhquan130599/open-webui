@@ -85,6 +85,16 @@ async def _matrix(item_texts: list[str], message_texts: list[str]):
         return None
 
 
+async def nearest(queries: list[str], candidates: list[str], k: int) -> Optional[list[list[int]]]:
+    """For each query, the k candidates closest in meaning (best first), or None without embeddings."""
+    if not queries or not candidates:
+        return None
+    scores = await _matrix(candidates, queries)
+    if scores is None:
+        return None
+    return [list(scores[:, q].argsort()[::-1][:k]) for q in range(len(queries))]
+
+
 async def item_scores(item_texts: list[str], message_texts: list[str]) -> Optional[list[float]]:
     """For each item, its highest similarity to any of the messages (a batch can be about several things)."""
     messages = [text for text in message_texts if text and text.strip()][-MAX_MESSAGES:]

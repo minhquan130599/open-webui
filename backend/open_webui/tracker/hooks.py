@@ -42,6 +42,31 @@ async def on_message_deleted(message) -> None:
         log.exception('Tracker: failed to record deletion of message %s', getattr(message, 'id', None))
 
 
+async def on_channel_members_changed(channel_id: Optional[str]) -> None:
+    """People joined the channel (or it was shared with more people): work already written to their name is linked
+    to their account."""
+    if not ENABLE_PROJECT_TRACKER or not channel_id:
+        return
+    try:
+        from open_webui.tracker.people import relink_channel
+
+        await relink_channel(channel_id)
+    except Exception:
+        log.exception('Tracker: failed to link owners again in channel %s', channel_id)
+
+
+async def on_channel_deleted(channel_id: Optional[str]) -> None:
+    """The channel is gone: its progress and update history go with it (file readings shared by content stay)."""
+    if not ENABLE_PROJECT_TRACKER or not channel_id:
+        return
+    try:
+        from open_webui.tracker.models import Trackers
+
+        await Trackers.delete_channel(channel_id)
+    except Exception:
+        log.exception('Tracker: failed to remove the progress of deleted channel %s', channel_id)
+
+
 async def get_channel_prompt_context(channel_id: str, exclude_message_ids: Optional[set[str]] = None) -> str:
     """Text appended to the system prompt when a model is mentioned in the channel; '' when disabled."""
     if not ENABLE_PROJECT_TRACKER:

@@ -11,7 +11,7 @@ import uuid
 from typing import Optional
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import JSON, BigInteger, Boolean, Column, Index, Integer, Text, and_, case, func, or_, select, update
+from sqlalchemy import JSON, BigInteger, Boolean, Column, Index, Integer, Text, and_, case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -541,6 +541,16 @@ class TrackerTable:
             self._save_state(row, state, now)
             await db.commit()
             return True
+
+    async def delete_channel(self, channel_id: str, db: Optional[AsyncSession] = None) -> None:
+        """Forget a deleted channel: its state and update history. File readings are a cache shared by content
+        (another channel may hold the same file) and stay."""
+        async with get_async_db_context(db) as db:
+            await db.execute(
+                delete(TrackerItem).where(TrackerItem.channel_id == channel_id, TrackerItem.source_type == 'message_batch')
+            )
+            await db.execute(delete(TrackerState).where(TrackerState.channel_id == channel_id))
+            await db.commit()
 
     async def ensure_item_ids(self, channel_id: str, db: Optional[AsyncSession] = None) -> None:
         """Give items stored before ids existed an id, so they can be closed or cancelled."""

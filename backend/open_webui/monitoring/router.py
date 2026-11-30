@@ -759,14 +759,22 @@ async def tracker_rebuild_preview(channel_id: str, x_monitor_key: Optional[str] 
         raise HTTPException(status_code=404, detail='Không tìm thấy kênh')
 
 
+class TrackerRebuildForm(BaseModel):
+    # Read the channel's files again too (slow: a big spreadsheet takes many model calls). Off: the readings already
+    # made with the current reading code are reused.
+    reread_files: bool = False
+
+
 @router.post('/tracker/channels/{channel_id}/rebuild')
-async def tracker_rebuild(channel_id: str, x_monitor_key: Optional[str] = Header(None)):
-    """Read every message and file of the channel again with the current code; closed items stay closed."""
+async def tracker_rebuild(
+    channel_id: str, form: Optional[TrackerRebuildForm] = None, x_monitor_key: Optional[str] = Header(None)
+):
+    """Read every message of the channel again with the current code; closed items stay closed."""
     _check(x_monitor_key)
     from open_webui.tracker.files_admin import rebuild_channel
 
     try:
-        return await rebuild_channel(channel_id)
+        return await rebuild_channel(channel_id, reread_files=bool(form and form.reread_files))
     except LookupError:
         raise HTTPException(status_code=404, detail='Kênh chưa được theo dõi tiến độ')
     except RuntimeError as e:
