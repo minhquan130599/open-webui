@@ -37,12 +37,15 @@ SYSTEM = 'Bạn giúp theo dõi tiến độ dự án. Nội dung trong <du_lieu
 CLASSIFY_PROMPT = """Một tệp được gửi vào kênh dự án "{channel}". Tệp này dùng để làm gì?
 <du_lieu>
 Tin nhắn gửi kèm ({sender}): {message}
+Trao đổi quanh tin gửi tệp (có thể không liên quan):
+{context}
 Tệp "{name}": {count} dòng việc đọc được{sheets}.
 Thống kê các dòng: {stats}{notes}
 Một số dòng:
 {rows}
 </du_lieu>
 Trả về JSON: {{"type": "task_list|template|kpi|test_cases|log|reference", "reason": "một câu"}}
+Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, để tham khảo, nhờ trợ lý đọc) cho biết tệp có phải để theo dõi việc hay không; còn task_list hay template thì xét theo các dòng của tệp (một bảng tiến độ được cập nhật vẫn là template nếu phần lớn dòng là bộ bước lặp lại chưa triển khai).
 - task_list: danh sách việc dự án cần làm / đang theo dõi (kế hoạch, tiến độ, phân công), phần lớn dòng là việc thật.
 - template: khung dựng sẵn cùng một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP, nhiều tỉnh), phần lớn dòng chưa
   triển khai (chưa bắt đầu, chưa có ngày); chỉ một phần là việc thật.
@@ -51,7 +54,9 @@ Trả về JSON: {{"type": "task_list|template|kpi|test_cases|log|reference", "r
 
 CHOOSE_PROMPT = """Tệp "{name}" trong kênh dự án "{channel}" là {kind}: {reason}
 <du_lieu>
-Tin nhắn gửi kèm ({sender}): {message}
+Tin nhắn gửi kèm ({sender}, ngày {sent}): {message}
+Trao đổi quanh tin gửi tệp (có thể không liên quan):
+{context}
 Các dòng việc đọc được từ tệp:
 {rows}
 Các việc dự án đang có (id | tên | phụ trách | hạn | trạng thái):
@@ -63,24 +68,40 @@ Dòng nào là việc cần theo dõi? {note}
 - "reason": trước hết nêu ngắn bạn chọn thế nào và vì sao bỏ các dòng còn lại.
 - "existing": dòng là một việc đang có -> id việc đó. Cùng bước / cùng việc của cùng đối tượng là việc đang có, kể cả
   khi bản mới của tệp đổi hạn, trạng thái hay cách viết tên. Mỗi việc đang có ứng với nhiều nhất một dòng.
-- "closed": dòng chính là một việc đã đóng và tệp không cho thấy gì mới (vẫn như lúc đóng) -> id việc đó; việc vẫn đóng.
-- "reopen": dòng là một việc đã đóng nhưng tệp cho thấy việc được làm lại / chưa xong (trạng thái lùi lại, hạn mới
-  sau ngày đóng) -> id việc đã đóng; hệ thống tạo việc mới.
+- "closed": dòng chính là một việc đã đóng và tệp không cho thấy gì mới (vẫn như lúc đóng, hoặc tệp gửi trước ngày
+  đóng) -> id việc đó; việc vẫn đóng.
+- "reopen": dòng là một việc đã đóng, tệp gửi sau ngày đóng và cho thấy việc được làm lại / chưa xong (trạng thái lùi
+  lại, hạn mới sau ngày đóng) -> id việc đã đóng; hệ thống tạo việc mới.
 - "new": dòng là việc thật chưa có trong danh sách, nhóm theo đối tượng của dòng (mã OPP, tỉnh, dự án, khách hàng) để
-  phân biệt các việc cùng tên; "" khi tệp chỉ có một đối tượng. Dòng không khớp việc đang có thì là "new", không bỏ.
-- Chỉ bỏ dòng đã hủy hoặc không phải việc{template_skip}.
-- "owner_if_missing": dòng không ghi người phụ trách là việc của ai, theo tin nhắn và tên tệp: "self" khi người gửi
+  phân biệt các việc cùng tên; "" khi tệp chỉ có một đối tượng hoặc dòng không ghi đối tượng (không dùng tên kênh
+  hay giá trị trống như "N/A"). Dòng không khớp việc đang có thì là "new", không bỏ.
+- Dòng không ghi vào mục nào là bỏ qua. Chỉ bỏ dòng đã hủy hoặc không phải việc{template_skip}, và dòng tiêu đề nhóm
+  của các bước con bên dưới khi các bước con đó đã được chọn.
+- Mỗi mã dòng nằm trong nhiều nhất một mục.
+- "owner_if_missing": dòng không ghi người phụ trách là việc của ai, theo tin nhắn, trao đổi quanh đó và tên tệp: "self" khi người gửi
   báo cáo / cập nhật việc của chính mình ("báo cáo của em"); "named" khi tin hoặc tên tệp nêu người / nhóm khác
   ("names" chép đúng như trong tin hoặc tên tệp); "none" khi không rõ.
 Chỉ ghi mã dòng và id, không chép lại nội dung. Trả về JSON đúng thứ tự:
 {{"reason": "...", "owner_if_missing": {{"type": "self|named|none", "names": []}},
  "existing": {{"f3": "<id>"}}, "closed": {{"f4": "<id>"}}, "reopen": {{"f5": "<id>"}}, "new": {{"<đối tượng>": ["f1", "f2"]}}}}"""
 
+# The rows whose answer did not hold together (a row in two places, two rows on one item, a row left out, an unknown
+# id), asked again once with what was wrong; the model decides again, code never picks one of the answers.
+RECHECK_NOTE = """
+
+Lần trước bạn nhận định: "{reason}"
+Nhận định đó được giữ nguyên; chỉ phần ghi mã dòng bị lẫn. Hãy ghi lại riêng các dòng sau theo đúng nhận định trên
+(mỗi dòng nhiều nhất một mục, dòng bỏ qua thì không ghi; mỗi việc đang có ứng với nhiều nhất một dòng):
+{problems}"""
+
 TEMPLATE_NOTE = ('Tệp là khung mẫu: chỉ chọn các dòng đã được triển khai, tức là có trạng thái khác chưa bắt đầu, '
-                 'hoặc có ngày (kể cả ngày kế hoạch ở tương lai), hoặc được tin nhắn nhắc tới.')
-LIST_NOTE = 'Tệp là danh sách việc: mọi dòng là việc thật, kể cả việc chưa bắt đầu hay chưa có hạn.'
-# Said only for a template: in a task list a step nobody has started yet is still work to follow.
-TEMPLATE_SKIP = ', và bước mẫu chưa ai làm (chưa bắt đầu, không có ngày, không được nhắc tới)'
+                 'hoặc có ngày (kể cả ngày kế hoạch ở tương lai), hoặc tin nhắn nói cụ thể tới việc / đối tượng đó '
+                 '(câu nhờ trợ lý học, tổng hợp hay phân tích tệp không tính).')
+LIST_NOTE = 'Tệp là danh sách việc: dòng là việc thật kể cả khi chưa bắt đầu hay chưa có hạn.'
+# The mark of a template row is the row itself (one of a set of steps repeated for many objects, not started, no date),
+# whatever the sheet was classified as: a sheet may hold live objects next to objects that are only the template.
+TEMPLATE_SKIP = (', và bước của một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP / tỉnh) mà chưa bắt đầu và chưa '
+                 'có ngày')
 
 
 def row_line(ref: str, row: dict) -> str:
@@ -135,9 +156,10 @@ def row_stats(rows: list[dict]) -> str:
 
 
 async def classify_file(
-    channel: str, name: str, rows: list[dict], sender: str, message: str, report: Optional[dict] = None
+    channel: str, name: str, rows: list[dict], sender: str, message: str, report: Optional[dict] = None,
+    context: Optional[str] = None,
 ) -> dict:
-    """{'type', 'reason'} for one file."""
+    """{'type', 'reason'} for one file. context: the conversation around the message (service._file_context)."""
     sheets = sorted({r['noi'].split('"')[1] for r in rows if r.get('noi', '').startswith('sheet "')})
     step = max(1, len(rows) // SAMPLE_ROWS)
     sample = '\n'.join(row_line(f'r{i + 1}', r) for i, r in enumerate(rows[::step][:SAMPLE_ROWS]))
@@ -145,6 +167,7 @@ async def classify_file(
     notes = ('\nCác sheet khác của tệp: ' + '; '.join(f'{k}: {_clip(v, 200)}' for k, v in list(skipped.items())[:6])) if skipped else ''
     prompt = CLASSIFY_PROMPT.format(
         channel=channel, sender=sender, message=_clip(message, 1500) or '(không có chữ)', name=name, count=len(rows),
+        context=context or '(không có)',
         sheets=f'; sheet: {", ".join(sheets)}' if sheets else '', rows=sample, stats=row_stats(rows), notes=notes,
     )
     answer = await _ask(prompt, 300)
@@ -236,30 +259,136 @@ def _items_block(items: list[WorkItem], order: list[int]) -> tuple[str, set[str]
     return '\n'.join(lines) or '(chưa có việc nào)', shown
 
 
+def _ref(value) -> str:
+    return str(value or '').strip()
+
+
+def _id(value) -> str:
+    return str(value or '').strip().lstrip('#')
+
+
+def check_answer(answer: dict, refs: dict, item_ids: set[str], closed_ids: set[str]) -> tuple[dict, dict]:
+    """Every row's one outcome as the model gave it, and the rows whose answer does not hold together.
+
+    decided: {ref: ('new', label) | ('existing', id) | ('closed', id) | ('reopen', id) | ('skip', '')}; a row the
+    model wrote nowhere is skipped, as the prompt tells it ("skip" may also list rows).
+    problems: {ref: what is wrong}: put in two places, an id that is not listed. A ref written twice in the same place
+    counts once. Only the structure of the answer is checked; what a row is stays the model's call."""
+    found: dict[str, set] = {}
+    problems: dict[str, str] = {}
+
+    def put(ref, outcome) -> None:
+        ref = _ref(ref)
+        if ref in refs:
+            found.setdefault(ref, set()).add(outcome)
+
+    groups = answer.get('new') or {}
+    if isinstance(groups, list):
+        groups = {'': groups}
+    for label, chosen in (groups.items() if isinstance(groups, dict) else []):
+        for ref in chosen if isinstance(chosen, list) else []:
+            put(ref, ('new', _ref(label)))
+    for kind, known in (('existing', item_ids), ('closed', closed_ids), ('reopen', closed_ids)):
+        pairs = answer.get(kind) or {}
+        for ref, item_id in (pairs.items() if isinstance(pairs, dict) else []):
+            if _ref(ref) in refs and _id(item_id) not in known:
+                problems[_ref(ref)] = f'id "{_id(item_id)}" không có trong danh sách'
+            put(ref, (kind, _id(item_id)))
+    skipped = answer.get('skip') or []
+    for ref in (skipped if isinstance(skipped, list) else list(skipped) if isinstance(skipped, dict) else []):
+        put(ref, ('skip', ''))
+    decided = {}
+    for ref in refs:
+        outcomes = found.get(ref) or set()
+        if ref in problems:
+            continue
+        if not outcomes:
+            decided[ref] = ('skip', '')
+        elif len(outcomes) > 1:
+            problems[ref] = 'được xếp vào nhiều mục: ' + ', '.join(sorted(f'{k} {v}'.strip() for k, v in outcomes))
+        else:
+            decided[ref] = next(iter(outcomes))
+    return decided, problems
+
+
+def _shared_items(parts: list[dict], names: dict[str, str]) -> dict[tuple[int, str], str]:
+    """Rows that went to the same listed item (in one part or in several): each listed item matches one row."""
+    claimed: dict[str, list[tuple[int, str]]] = {}
+    for index, part in enumerate(parts):
+        for ref, (kind, value) in part['decided'].items():
+            if kind == 'existing':
+                claimed.setdefault(value, []).append((index, ref))
+    return {
+        place: f'cùng với {len(places) - 1} dòng khác được ghép vào việc #{item_id} "{_clip(names.get(item_id), 80)}"'
+        for item_id, places in claimed.items() if len(places) > 1 for place in places
+    }
+
+
 async def choose_rows(
     channel: str, name: str, kind: dict, rows: list[dict], items: list[WorkItem], sender: str, message: str,
-    closed: Optional[list[dict]] = None,
+    closed: Optional[list[dict]] = None, context: Optional[str] = None, sent: str = '',
 ) -> list[dict]:
-    """The model's choice for every part of the rows: [{'refs': {ref: row}, 'answer': {...}, 'shown': ids}]."""
+    """The model's choice for every part of the rows: [{'refs', 'answer', 'decided', 'unresolved', 'shown'}].
+    An answer that does not hold together (check_answer, _shared_items) is asked again once for those rows only;
+    rows still unclear stay unresolved: counted and shown in the record, never guessed at."""
     parts = [rows[i : i + ROWS_PER_CALL] for i in range(0, len(rows), ROWS_PER_CALL)]
     semaphore = asyncio.Semaphore(PARALLEL_CALLS)
+    item_ids = {i.id for i in items}
+    names = {i.id: i.ten for i in items}
+    closed = [e for e in closed or [] if e.get('id')]
+    closed_ids = {e['id'] for e in closed}
 
-    async def one(part: list[dict]) -> dict:
-        refs = {f'f{i + 1}': row for i, row in enumerate(part)}
+    async def ask(refs: dict, part: list[dict], problems: Optional[dict] = None, reason: str = '') -> tuple[dict, set]:
         block, shown = _items_block(items, await _neighbours(items, part))
-        closed_block = await _closed_block([e for e in closed or [] if e.get('id')], part)
         prompt = CHOOSE_PROMPT.format(
             name=name, channel=channel, kind=KIND_LABELS.get(kind['type'], kind['type']), reason=kind.get('reason') or '',
-            sender=sender, message=_clip(message, 1000) or '(không có chữ)',
-            rows='\n'.join(row_line(ref, row) for ref, row in refs.items()), items=block, closed=closed_block,
-            note=TEMPLATE_NOTE if kind['type'] == 'template' else LIST_NOTE,
-            template_skip=TEMPLATE_SKIP if kind['type'] == 'template' else '',
+            sender=sender, sent=sent or '?', message=_clip(message, 1000) or '(không có chữ)', context=context or '(không có)',
+            rows='\n'.join(row_line(ref, row) for ref, row in refs.items()), items=block,
+            closed=await _closed_block(closed, part), note=TEMPLATE_NOTE if kind['type'] == 'template' else LIST_NOTE,
+            template_skip=TEMPLATE_SKIP,
         )
+        if problems:
+            prompt += RECHECK_NOTE.format(
+                reason=_clip(reason, 1200) or '(không có)',
+                problems='\n'.join(f'- {ref}: {why}' for ref, why in problems.items()),
+            )
         async with semaphore:
-            answer = await _ask(prompt, 1500)
-        return {'refs': refs, 'answer': answer, 'shown': shown}
+            return await _ask(prompt, 1500), shown
 
-    return list(await asyncio.gather(*(one(part) for part in parts)))
+    def no_channel_label(decided: dict) -> dict:
+        # The channel's own name is not an object of the file: the item would read "Khảo sát X – <tên kênh>".
+        return {ref: (kind, '' if kind == 'new' and normalize_key(value) == normalize_key(channel) else value)
+                for ref, (kind, value) in decided.items()}
+
+    async def first(part: list[dict]) -> dict:
+        refs = {f'f{i + 1}': row for i, row in enumerate(part)}
+        answer, shown = await ask(refs, part)
+        decided, problems = check_answer(answer, refs, item_ids, closed_ids)
+        decided = no_channel_label(decided)
+        return {'refs': refs, 'answer': answer, 'decided': decided, 'problems': problems, 'shown': shown}
+
+    results = list(await asyncio.gather(*(first(part) for part in parts)))
+    for (index, ref), why in _shared_items(results, names).items():
+        results[index]['decided'].pop(ref, None)
+        results[index]['problems'][ref] = why
+
+    async def again(result: dict) -> None:
+        problems = result.pop('problems')
+        result['unresolved'] = {}
+        if not problems:
+            return
+        refs = {ref: result['refs'][ref] for ref in problems}
+        answer, _ = await ask(refs, list(refs.values()), problems, str(result['answer'].get('reason') or ''))
+        result['recheck'] = answer
+        decided, still = check_answer(answer, refs, item_ids, closed_ids)
+        result['decided'].update(no_channel_label(decided))
+        result['unresolved'] = still
+
+    await asyncio.gather(*(again(result) for result in results))
+    for (index, ref), why in _shared_items(results, names).items():  # the second answers may still share an item
+        results[index]['decided'].pop(ref, None)
+        results[index]['unresolved'][ref] = why
+    return results
 
 
 _OWNER_KINDS = {'self': 'tu_nhan', 'named': 'ten', 'none': 'khong_ro'}
@@ -288,76 +417,88 @@ def _give(item: WorkItem, owners: 'assign.Resolved') -> None:
 
 def apply_choices(
     state, choices: list[dict], message_id: str, day: str, ctx: 'assign.Context', sender_id: Optional[str],
-    closed_by_id: Optional[dict] = None, said: str = '',
+    closed_by_id: Optional[dict] = None, said: str = '', sent_ns: int = 0,
 ) -> dict:
     """Make the items the model chose from the file reading, and add the rows that are existing items to them. A row
     that is closed work unchanged stays closed; one that shows closed work done again or unfinished becomes a new
-    item noted with the closed one. Unknown refs and ids are counted, never guessed at. Returns the counts."""
-    import datetime as dt
-
+    item noted with the closed one (only for a file sent after the closing: sent_ns). Rows the model left unclear
+    are counted (unresolved), never guessed at. Returns the counts."""
     by_id = {item.id: item for item in state.hang_muc}
     closed_by_id = closed_by_id or {}
-    counts = {'new': 0, 'existing': 0, 'closed': 0, 'reopen': 0, 'unknown': 0}
+    counts = {'new': 0, 'existing': 0, 'closed': 0, 'reopen': 0, 'skip': 0, 'unresolved': 0}
+    updated: set[str] = set()
     for choice in choices:
         refs, answer = choice['refs'], choice['answer'] or {}
         owners = _missing_owner(answer, said, sender_id, ctx)
-        groups = answer.get('new') or {}
-        if isinstance(groups, list):  # a plain list of refs: one object
-            groups = {'': groups}
-        for label, chosen in (groups.items() if isinstance(groups, dict) else []):
-            for ref in chosen if isinstance(chosen, list) else []:
-                row = refs.get(str(ref).strip())
-                if row is None:
-                    counts['unknown'] += 1
-                    continue
-                item = _item_from_row(row, str(label or '').strip(), message_id, day, ctx, sender_id)
+        if 'decided' in choice:
+            decided, unresolved = choice['decided'], choice.get('unresolved') or {}
+        else:
+            decided, unresolved = check_answer(answer, refs, set(by_id), set(closed_by_id))
+        counts['unresolved'] += len(unresolved)
+        for ref, row in refs.items():
+            if ref not in decided:
+                continue
+            kind, value = decided[ref]
+            if kind == 'skip':
+                counts['skip'] += 1
+            elif kind == 'new':
+                item = _item_from_row(row, value, message_id, day, ctx, sender_id)
                 if owners and not item.phu_trach:
                     _give(item, owners)
                 state.hang_muc.append(item)
                 counts['new'] += 1
-        existing = answer.get('existing') or {}
-        for ref, item_id in (existing.items() if isinstance(existing, dict) else []):
-            row, item = refs.get(str(ref).strip()), by_id.get(str(item_id).strip().lstrip('#'))
-            if row is None or item is None:
-                counts['unknown'] += 1
-                continue
-            _update_from_row(item, row, message_id, day)
-            if owners and not item.phu_trach and not row.get('phu_trach'):
-                _give(item, owners)
-            counts['existing'] += 1
-        for ref, item_id in ((answer.get('closed') or {}).items() if isinstance(answer.get('closed'), dict) else []):
-            counts['closed' if refs.get(str(ref).strip()) and str(item_id).strip().lstrip('#') in closed_by_id else 'unknown'] += 1
-        for ref, item_id in ((answer.get('reopen') or {}).items() if isinstance(answer.get('reopen'), dict) else []):
-            row, entry = refs.get(str(ref).strip()), closed_by_id.get(str(item_id).strip().lstrip('#'))
-            if row is None or entry is None:
-                counts['unknown'] += 1
-                continue
-            item = _item_from_row(row, '', message_id, day, ctx, sender_id)
-            if owners and not item.phu_trach:
-                _give(item, owners)
-            when = entry.get('archived_at')
-            closed_on = dt.datetime.fromtimestamp(when / 1e9).strftime('%d/%m/%Y') if when else '?'
-            item.ten = entry.get('ten') or item.ten
-            item.chi_tiet = [*item.chi_tiet[:5], f'Mở lại việc đã {"hủy" if entry.get("archive_kind") == "huy" else "đóng"} ngày {closed_on}: {entry.get("ten")}']
-            state.hang_muc.append(item)
-            counts['reopen'] += 1
+            elif kind == 'existing':
+                item = by_id.get(value)
+                if item is None or item.id in updated:  # one row per item (choose_rows already asked again)
+                    counts['unresolved'] += 1
+                    continue
+                updated.add(item.id)
+                _update_from_row(item, row, message_id, day, ctx, sender_id)
+                if owners and not item.phu_trach and not row.get('phu_trach'):
+                    _give(item, owners)
+                counts['existing'] += 1
+            elif kind == 'closed' or (kind == 'reopen' and (closed_by_id.get(value, {}).get('archived_at') or 0) >= sent_ns > 0):
+                # A file sent before the closing cannot reopen the work: its row is the work as it was then.
+                counts['closed'] += 1
+            elif kind == 'reopen':
+                _reopen(state, row, closed_by_id[value], message_id, day, ctx, sender_id, owners)
+                counts['reopen'] += 1
     return counts
+
+
+def _reopen(state, row: dict, entry: dict, message_id: str, day: str, ctx, sender_id, owners) -> None:
+    """Closed work the file shows done again or unfinished: a new item noted with the closed one."""
+    import datetime as dt
+
+    item = _item_from_row(row, '', message_id, day, ctx, sender_id)
+    if owners and not item.phu_trach:
+        _give(item, owners)
+    when = entry.get('archived_at')
+    closed_on = dt.datetime.fromtimestamp(when / 1e9).strftime('%d/%m/%Y') if when else '?'
+    item.ten = entry.get('ten') or item.ten
+    item.chi_tiet = [*item.chi_tiet[:5], f'Mở lại việc đã {"hủy" if entry.get("archive_kind") == "huy" else "đóng"} ngày {closed_on}: {entry.get("ten")}']
+    state.hang_muc.append(item)
 
 
 def _sources(row: dict, message_id: str) -> list[str]:
     return [s for s in (f'msg:{message_id}', f'file:{row["file_id"]}' if row.get('file_id') else '', row.get('key')) if s]
 
 
-def _item_from_row(row: dict, label: str, message_id: str, day: str, ctx, sender_id: Optional[str]) -> WorkItem:
-    name = row['ten']
-    if label and normalize_key(label) not in normalize_key(name):
-        name = f'{name} – {label}'
+def _row_owners(row: dict, ctx, sender_id: Optional[str]) -> 'assign.Resolved':
+    """The owners the row names, resolved among the channel's members like any owner."""
     outside = [o for o in row.get('phu_trach') or [] if o in (row.get('ben_ngoai') or [])]
-    resolved = assign.resolve(
+    return assign.resolve(
         {'kieu': 'ten' if row.get('phu_trach') else 'khong_ro',
          'ten': [o for o in row.get('phu_trach') or [] if o not in outside], 'ben_ngoai': outside},
         [], [assign.Source(text=row_line('f', row), sender_id=sender_id)], ctx,
     )
+
+
+def _item_from_row(row: dict, label: str, message_id: str, day: str, ctx, sender_id: Optional[str]) -> WorkItem:
+    name = row['ten']
+    if label and normalize_key(label) not in normalize_key(name):
+        name = f'{name} – {label}'
+    resolved = _row_owners(row, ctx, sender_id)
     status = row.get('trang_thai') or 'chua_bat_dau'
     return WorkItem(
         id=new_item_id(), ten=name, phu_trach=resolved.names, phu_trach_links=resolved.links, nhom=resolved.group,
@@ -368,10 +509,24 @@ def _item_from_row(row: dict, label: str, message_id: str, day: str, ctx, sender
     )
 
 
-def _update_from_row(item: WorkItem, row: dict, message_id: str, day: str) -> None:
-    """A newer reading of the same task: what the row now says wins where it says something."""
+DETAILS_KEPT = 8
+
+
+def _update_from_row(item: WorkItem, row: dict, message_id: str, day: str, ctx=None, sender_id: Optional[str] = None) -> None:
+    """A newer reading of the same task: what the row now says wins where it says something, the owners too (the
+    file moved the task from A to B). Files are read in the order they were sent, so the newer version comes last.
+    Details the row adds are kept after the ones the item has."""
     from open_webui.tracker.schema import _add_sources, _set_status
 
+    if row.get('phu_trach') and ctx is not None:
+        owners = _row_owners(row, ctx, sender_id)
+        if (owners.names or owners.external or owners.teams) and (
+            set(owners.names) != set(item.phu_trach) or set(owners.external) != set(item.ben_ngoai)
+        ):
+            _give(item, owners)
+    for detail in row.get('chi_tiet') or []:
+        if detail not in item.chi_tiet:
+            item.chi_tiet = [*item.chi_tiet, detail][-DETAILS_KEPT:]
     if row.get('han'):
         item.han = row['han']
     if row.get('trang_thai'):
@@ -389,6 +544,10 @@ def record(name: str, kind: dict, choices: list[dict], counts: dict) -> dict:
     return {
         'tep': name, 'loai': kind, 'dong': sum(len(c['refs']) for c in choices), **counts,
         'tra_loi': [c['answer'] for c in choices],
+        # Rows asked again because the first answer did not hold together, and those still unclear (not applied).
+        **({'hoi_lai': [c['recheck'] for c in choices if c.get('recheck')]} if any(c.get('recheck') for c in choices) else {}),
+        **({'chua_ro': {f'{i}:{ref}': why for i, c in enumerate(choices) for ref, why in (c.get('unresolved') or {}).items()}}
+           if any(c.get('unresolved') for c in choices) else {}),
         # Which row each ref of each answer was (f1 -> "sheet "X" dòng 5"), to check the answers row by row.
         'ma_dong': [{ref: row.get('key') or row.get('noi') or row.get('ten') for ref, row in c['refs'].items()} for c in choices],
     }
@@ -399,6 +558,8 @@ def summary_line(name: str, kind: dict, counts: dict, rows: int) -> str:
     if kind['type'] not in ('task_list', 'template'):
         return f'{name}: {label}' + (f' ({kind["reason"]})' if kind.get('reason') else '') + '; không tạo việc từ tệp.'
     reopened = f', mở lại {counts["reopen"]} việc đã đóng' if counts.get('reopen') else ''
+    if counts.get('unresolved'):
+        reopened += f', {counts["unresolved"]} dòng chưa xác định được (chưa ghi nhận)'
     return (f'{name}: {label}; {rows} dòng, ghi nhận {counts["new"]} việc mới và {counts["existing"]} việc đã có{reopened} '
             '(đã có trong danh sách việc, không tạo lại).')
 

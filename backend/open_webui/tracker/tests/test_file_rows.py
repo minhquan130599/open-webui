@@ -71,12 +71,16 @@ def _rows(n: int = 3) -> list[dict]:
 def test_rows_of_closed_items_are_left_out_only_for_files_sent_before_the_closing():
     result = {'file_id': 'f-1', 'name': 'x', 'items': [
         {'ten': 'Bước 1', 'khoa': 'table:S:5#1'}, {'ten': 'Bước 2', 'khoa': 'table:S:6#1'}, {'ten': 'Bước 3', 'khoa': 'table:S:7#1'}]}
-    archive = [{'ten': 'Bước 1', 'archived_at': 200, 'nguon': []}, {'ten': 'Khác', 'archived_at': 200, 'nguon': ['table:S:6#1']}]
+    archive = [{'ten': 'Bước 1', 'archived_at': 200, 'nguon': ['file:f-1']},
+               {'ten': 'Khác', 'archived_at': 200, 'nguon': ['file:f-1', 'table:S:6#1']}]
     before = service._file_candidates([result], archive, 100, frozenset())
     assert [r['ten'] for r in before] == ['Bước 3'] and before[0]['noi'] == 'sheet "S" dòng 7'
     after = service._file_candidates([result], archive, 300, frozenset())
     assert [r['ten'] for r in after] == ['Bước 1', 'Bước 2', 'Bước 3']  # sent after the closing: new information
     assert service._file_candidates([result], [], 0, frozenset({'f-1'})) == []
+    # Another file with the same sheet and row numbers is not this closed work: its rows go to the model.
+    other = {**result, 'file_id': 'f-2'}
+    assert len(service._file_candidates([other], archive, 100, frozenset())) == 3
 
 
 def test_closed_work_mentioned_again_after_the_closing_is_a_new_item():
@@ -96,7 +100,8 @@ def test_chosen_rows_become_items_from_the_file_reading():
     choices = [{'refs': {'f1': rows[0], 'f2': rows[1], 'f3': rows[2]}, 'answer': {
         'new': {'OPP_A': ['f1', 'f2', 'f9']}, 'existing': {'f3': 'e1', 'f2': 'nope'}, 'skip': ''}}]
     counts = filerows.apply_choices(state, choices, 'msg1', '2026-11-16', _ctx(), 'u4')
-    assert counts == {'new': 2, 'existing': 1, 'closed': 0, 'reopen': 0, 'unknown': 2}
+    # f2 was both new and an unknown id: not applied (unresolved); the unknown ref f9 is nobody's row.
+    assert counts == {'new': 1, 'existing': 1, 'closed': 0, 'reopen': 0, 'skip': 0, 'unresolved': 1}
     first = state.hang_muc[1]
     assert first.ten == 'Bước 1 – OPP_A' and first.han == '2026-12-01' and first.trang_thai == 'hoan_thanh'
     assert first.hoan_thanh_luc == '2026-11-16' and first.tao_luc == '2026-11-16' and first.chi_tiet == ['chi tiết 1']
@@ -104,6 +109,7 @@ def test_chosen_rows_become_items_from_the_file_reading():
     assert first.nguon == ['msg:msg1', 'file:f-1', 'table:Theo doi:5#1']
     existing = state.hang_muc[0]
     assert existing.han == '2026-12-03' and existing.trang_thai == 'chua_bat_dau' and 'table:Theo doi:7#1' in existing.nguon
+    assert existing.phu_trach == ['Vũ Tuấn Long'] and existing.chi_tiet == ['chi tiết 3']  # the row names its owner
 
 
 def test_the_row_prompt_asks_for_refs_only():
@@ -168,16 +174,44 @@ def test_rows_of_closed_work_stay_closed_unless_the_file_shows_it_again():
     choices = [{'refs': {'f1': rows[0], 'f2': rows[1], 'f3': rows[2]},
                 'answer': {'closed': {'f1': 'old1'}, 'reopen': {'f2': 'old2'}, 'new': {'OPP_A': ['f3']}}}]
     counts = filerows.apply_choices(state, choices, 'msg1', '2026-11-30', _ctx(), 'u4', closed)
-    assert counts == {'new': 1, 'existing': 0, 'closed': 1, 'reopen': 1, 'unknown': 0}
+    assert counts == {'new': 1, 'existing': 0, 'closed': 1, 'reopen': 1, 'skip': 0, 'unresolved': 0}
     names = [i.ten for i in state.hang_muc]
-    assert names == ['Bước 3 – OPP_A', 'Bước 2 – OPP_A']  # the unchanged closed step is not made again
-    assert 'Mở lại việc đã đóng ngày' in state.hang_muc[1].chi_tiet[-1]
+    assert names == ['Bước 2 – OPP_A', 'Bước 3 – OPP_A']  # in row order; the unchanged closed step is not made again
+    assert 'Mở lại việc đã đóng ngày' in state.hang_muc[0].chi_tiet[-1]
 
 
 def test_the_row_prompt_lists_closed_work():
-    text = filerows.CHOOSE_PROMPT.format(name='x', channel='c', kind='k', reason='r', sender='s', message='m', rows='[f1] a',
-                                         items='-', closed='old1 | Bước 1 | đóng 2026-11-28', note='', template_skip='')
+    text = filerows.CHOOSE_PROMPT.format(name='x', channel='c', kind='k', reason='r', sender='s', sent='2026-11-30', message='m', rows='[f1] a',
+                                         items='-', closed='old1 | Bước 1 | đóng 2026-11-28', note='', template_skip='',
+                                         context='[sau] Hà: file này chỉ để tham khảo')
     assert 'old1 | Bước 1' in text and '"closed"' in text and '"reopen"' in text
+    assert 'file này chỉ để tham khảo' in text
+
+
+def test_the_conversation_around_a_file_is_shown(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    def message(id, at, user, content, parent=None, meta=None):
+        return SimpleNamespace(id=id, created_at=at, user_id=user, content=content, parent_id=parent, meta=meta or {},
+                               data={}, app_id=None)
+
+    async def near(channel_id, message_id, created_at, parent_id, before, after):
+        return ([message('a', 1, 'u3', 'Anh gửi khung mẫu để các em dựa theo'), message('b', 2, 'u3', 'ok')],
+                [message('c', 4, 'u4', 'Em cập nhật file này giúp nhé', parent='m'),
+                 message('d', 5, 'u4', 'Bản tóm tắt', meta={'model_id': 'knight'})])
+
+    async def users(ids):
+        return [SimpleNamespace(id='u3', name='Hoàng Thu Hà'), SimpleNamespace(id='u4', name='Vũ Tuấn Long')]
+
+    monkeypatch.setattr(service.Trackers, 'get_messages_near', near)
+    monkeypatch.setattr(service.Users, 'get_users_by_user_ids', users)
+    sent = service.PromptMessage(id='m', created_at=3, user_name='Hà', content='', files=['KH.xlsx'])
+    text = asyncio.run(service._file_context('ch', sent))
+    lines = text.split('\n')
+    assert len(lines) == 2  # "ok" and the assistant's reply are left out
+    assert lines[0].startswith('[trước]') and 'Hoàng Thu Hà: Anh gửi khung mẫu' in lines[0]
+    assert lines[1].startswith('[sau]') and 'trả lời trong luồng của tin gửi tệp' in lines[1]
 
 
 def test_rows_without_an_owner_go_to_who_the_message_says():
@@ -200,3 +234,148 @@ def test_rows_without_an_owner_go_to_who_the_message_says():
     choices = [{'refs': {'f1': rows[0]}, 'answer': {'owner_if_missing': {'type': 'named', 'names': ['Nguyễn Văn X']}, 'new': {'': ['f1']}}}]
     filerows.apply_choices(state, choices, 'm', '2026-11-26', ctx, 'u4', {}, said)
     assert state.hang_muc[0].phu_trach == []  # a name the message does not hold is not taken
+
+
+def test_a_newer_row_moves_the_task_to_its_new_owner():
+    rows = _rows(1)
+    row = {**rows[0], 'phu_trach': ['Vũ Việt Tiến'], 'chi_tiet': ['chuyển cho Tiến']}
+    item = WorkItem(id='e1', ten='Bước 1', phu_trach=['Vũ Tuấn Long'], phu_trach_links={'Vũ Tuấn Long': 'u4'},
+                    chi_tiet=['chi tiết 1'], nguon=['msg:old'])
+    state = ProjectState(hang_muc=[item])
+    filerows.apply_choices(state, [{'refs': {'f1': row}, 'answer': {'existing': {'f1': 'e1'}}}], 'msg2', '2026-11-20', _ctx(), 'u3')
+    assert item.phu_trach == ['Vũ Việt Tiến'] and item.phu_trach_links == {'Vũ Việt Tiến': 'u2'}
+    assert item.chi_tiet == ['chi tiết 1', 'chuyển cho Tiến']
+    # A row that names nobody keeps the owner the item has.
+    filerows.apply_choices(state, [{'refs': {'f1': {**rows[0], 'phu_trach': []}}, 'answer': {'existing': {'f1': 'e1'}}}],
+                           'msg3', '2026-11-21', _ctx(), 'u3')
+    assert item.phu_trach == ['Vũ Việt Tiến']
+
+
+def test_every_row_gets_exactly_one_outcome():
+    refs = {f'f{i}': {'ten': f'r{i}'} for i in range(1, 7)}
+    answer = {'new': {'A': ['f1', 'f1'], 'B': ['f2']}, 'existing': {'f2': 'e1', 'f3': 'e1', 'f4': 'zz'},
+              'skip': ['f5']}
+    decided, problems = filerows.check_answer(answer, refs, {'e1'}, set())
+    # f1 twice in one place counts once; f6, written nowhere, is skipped as the prompt says.
+    assert decided == {'f1': ('new', 'A'), 'f3': ('existing', 'e1'), 'f5': ('skip', ''), 'f6': ('skip', '')}
+    assert set(problems) == {'f2', 'f4'}
+    assert 'nhiều mục' in problems['f2'] and 'zz' in problems['f4']
+
+
+def test_unclear_rows_are_asked_again_and_two_rows_never_share_an_item(monkeypatch):
+    import asyncio
+
+    rows = _rows(3)
+    asked = []
+
+    async def fake_ask(prompt, max_tokens):
+        asked.append(prompt)
+        if len(asked) == 1:  # f1 and f2 both on e1, f3 left out (skipped)
+            return {'reason': 'f3 không phải việc', 'existing': {'f1': 'e1', 'f2': 'e1'}}
+        # Asked again for the two rows only, with its own reading kept so it does not turn its answer around.
+        assert 'Lần trước bạn nhận định: "f3 không phải việc"' in prompt and '[f3]' not in prompt
+        assert 'việc #e1 "Bước 1"' in prompt
+        return {'existing': {'f1': 'e1'}, 'new': {'': ['f2']}}
+
+    async def no_neighbours(items, part):
+        return list(range(len(items)))
+
+    monkeypatch.setattr(filerows, '_ask', fake_ask)
+    monkeypatch.setattr(filerows, '_neighbours', no_neighbours)
+    items = [WorkItem(id='e1', ten='Bước 1', nguon=['msg:old'])]
+    choices = asyncio.run(filerows.choose_rows('c', 'x', {'type': 'task_list'}, rows, items, 's', 'm'))
+    assert len(asked) == 2
+    assert choices[0]['decided'] == {'f1': ('existing', 'e1'), 'f2': ('new', ''), 'f3': ('skip', '')}
+    assert choices[0]['unresolved'] == {}
+
+
+def test_the_channel_name_is_never_an_object_label(monkeypatch):
+    import asyncio
+
+    rows = _rows(1)
+
+    async def fake_ask(prompt, max_tokens):
+        return {'new': {'da9926034_si-anm': ['f1']}}
+
+    async def no_neighbours(items, part):
+        return []
+
+    monkeypatch.setattr(filerows, '_ask', fake_ask)
+    monkeypatch.setattr(filerows, '_neighbours', no_neighbours)
+    choices = asyncio.run(filerows.choose_rows('da9926034_si-anm', 'x', {'type': 'task_list'}, rows, [], 's', 'm'))
+    assert choices[0]['decided'] == {'f1': ('new', '')}
+
+
+def test_a_file_sent_before_the_closing_never_reopens_it():
+    rows = _rows(1)
+    closed = {'old1': {'id': 'old1', 'ten': 'Bước 1', 'archive_kind': 'dong', 'archived_at': 500}}
+    state = ProjectState()
+    counts = filerows.apply_choices(state, [{'refs': {'f1': rows[0]}, 'answer': {'reopen': {'f1': 'old1'}}}],
+                                    'msg1', '2026-11-30', _ctx(), 'u4', closed, '', 100)
+    assert counts['reopen'] == 0 and counts['closed'] == 1 and state.hang_muc == []
+
+
+def test_an_edited_message_withdraws_only_what_it_made():
+    state = ProjectState(hang_muc=[
+        WorkItem(id='a', ten='Làm X', nguon=['msg:e']),
+        WorkItem(id='b', ten='Làm Y', nguon=['msg:e', 'msg:other']),
+        WorkItem(id='c', ten='Dòng tệp', nguon=['msg:e', 'file:f', 'table:S:5#1']),
+        WorkItem(id='d', ten='Làm Z', nguon=['msg:n']),
+    ])
+    delta = StateDelta.model_validate({'withdraw': [
+        {'id': 'a', 'source': 'm1'}, {'id': 'b', 'source': ['m1']}, {'id': 'c', 'source': 'm1'}, {'id': 'd', 'source': 'm2'}],
+        'tasks': [{'id': 'a', 'progress': 10}]})
+    counts: dict = {}
+    removed = service._withdraw(state, delta, {'m1': 'msg:e', 'm2': 'msg:n'}, {'e'}, counts)
+    assert removed == ['Làm X'] and [c.id for c in delta.cap_nhat] == []
+    assert [i.id for i in state.hang_muc] == ['b', 'c', 'd'] and state.hang_muc[0].nguon == ['msg:other']
+    assert counts == {'rut_khong_hop_le': 2}  # a file row, and a message that was not edited
+
+
+def test_a_reply_shows_the_message_it_answers_and_its_tasks():
+    import datetime as dt
+
+    from open_webui.tracker.prompts import PromptMessage, build_update_messages
+
+    state = ProjectState(hang_muc=[WorkItem(id='t1', ten='Gửi báo giá PH04', nguon=['msg:p'])])
+    parent = PromptMessage(id='p', created_at=1_700_000_000_000_000_000, user_name='Hà', content='@Long gửi báo giá PH04 nhé')
+    reply = PromptMessage(id='r', created_at=1_700_000_100_000_000_000, user_name='Long', content='xong rồi', parent_id='p')
+    chat, _ = build_update_messages('c', state, [reply], dt.UTC, 500, reply.created_at, parents={'p': parent})
+    text = chat[1]['content']
+    assert '«@Long gửi báo giá PH04 nhé»' in text and '#t1' in text and 'việc của luồng mà m1 trả lời' in text
+
+
+def test_the_open_work_of_the_same_sender_is_always_shown():
+    from open_webui.tracker.schema import state_for_prompt
+
+    items = [WorkItem(id=f'x{i}', ten=f'Việc khác số {i} ' + 'a' * 80, nguon=['msg:o']) for i in range(40)]
+    items.append(WorkItem(id='plan', ten='Theo dõi các máy được cài', trang_thai='chua_bat_dau', nguon=['msg:p']))
+    text = state_for_prompt(ProjectState(hang_muc=items), 'Kế hoạch mới: Duy theo dõi máy tính đã cài EDR', 1500,
+                            pinned={'plan'})
+    assert '#plan' in text and 'chỉ liệt kê' in text
+
+
+def test_a_live_update_gets_a_free_model_slot_before_a_rebuild(monkeypatch):
+    import asyncio
+
+    from open_webui.tracker import llm
+
+    monkeypatch.setattr(llm, 'TRACKER_LLM_MAX_PARALLEL', 1)
+    limiter = llm._Limiter()
+    order = []
+
+    async def call(name, background):
+        await limiter.acquire(background)
+        order.append(name)
+        await asyncio.sleep(0)
+        limiter.release()
+
+    async def main():
+        await limiter.acquire(False)  # the slot is busy
+        tasks = [asyncio.create_task(call('rebuild', True)), asyncio.create_task(call('live', False))]
+        await asyncio.sleep(0)
+        limiter.release()
+        await asyncio.gather(*tasks)
+
+    asyncio.run(main())
+    assert order == ['live', 'rebuild'] and limiter.busy == 0

@@ -421,6 +421,24 @@ class ItemChange(BaseModel):
         return _clean_list(value)
 
 
+class ItemWithdraw(BaseModel):
+    """An item an edited message no longer states (`nguon`: that message's ref). Code checks the message was edited
+    and is a source of the item before removing anything (service._withdraw)."""
+
+    id: str
+    nguon: list[str] = Field(default_factory=list)
+
+    @field_validator('id', mode='before')
+    @classmethod
+    def _item(cls, value):
+        return (_clean_text(value) or '').lstrip('#')
+
+    @field_validator('nguon', mode='before')
+    @classmethod
+    def _refs(cls, value):
+        return [value] if isinstance(value, str) else _clean_list(value)
+
+
 class ItemMerge(BaseModel):
     """Duplicate items `tu` folded into item `vao`."""
 
@@ -440,7 +458,7 @@ class ItemMerge(BaseModel):
 
 _OWNER_TYPES = {'none': 'khong_ro', 'named': 'ten', 'role': 'chuc_vu', 'everyone': 'ca_nhom', 'self': 'tu_nhan'}
 _RELATIONS = {'same': 'cung_viec', 'repeat': 'lap_lai', 'reopen': 'mo_lai'}
-_ANSWER_KEYS = ('tasks', 'merge', 'decisions', 'risks', 'next_steps', 'roles', 'ignore_files', 'summary', 'overview')
+_ANSWER_KEYS = ('tasks', 'merge', 'withdraw', 'decisions', 'risks', 'next_steps', 'roles', 'ignore_files', 'summary', 'overview')
 
 
 def _present(entry: dict) -> dict:
@@ -484,6 +502,7 @@ def from_answer(data):
         'hang_muc_moi': new,
         'cap_nhat': changes,
         'gop': listed('merge', lambda m: {'vao': m.get('keep'), 'tu': m.get('drop') or []}),
+        'rut': listed('withdraw', lambda w: {'id': w.get('id'), 'nguon': w.get('source') or []}),
         'quyet_dinh_moi': listed('decisions', lambda d: _present({'noi_dung': d.get('text'), 'ngay': d.get('date'), 'nguon': d.get('source')})),
         'rui_ro': listed('risks', lambda r: _present({'noi_dung': r.get('text'), 'muc_do': r.get('level'), 'nguon': r.get('source')}))
         if 'risks' in data else None,
@@ -511,6 +530,7 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed); omit 
   "owner": {"type": "none|named|role|everyone|self", "names": ["tên như trong tin"], "role": "AM", "outside": ["bên ngoài công ty phải làm"], "replace": true},
   "source": ["m1"]}],
  "merge": [{"keep": "id", "drop": ["id"]}],
+ "withdraw": [{"id": "id of a task marked 'từ mX'", "source": "mX, an edited message that no longer states this task"}],
  "decisions": [{"text": "...", "date": "YYYY-MM-DD", "source": ["m1"]}],
  "risks": [{"text": "...", "level": "low|medium|high", "source": ["m1"]}],
  "roles": [{"role": "AM", "people": ["tên"], "replace": true, "source": ["m1"]}],
@@ -532,6 +552,8 @@ class StateDelta(BaseModel):
     hang_muc_moi: list[NewItem] = Field(default_factory=list)
     cap_nhat: list[ItemChange] = Field(default_factory=list)
     gop: list[ItemMerge] = Field(default_factory=list)
+    # Items an edited message no longer states (checked and applied by code: service._withdraw).
+    rut: list[ItemWithdraw] = Field(default_factory=list)
     quyet_dinh_moi: list[Decision] = Field(default_factory=list)
     # None = unchanged; a list replaces the current one (both stay short).
     rui_ro: Optional[list[Risk]] = None
@@ -567,7 +589,7 @@ class StateDelta(BaseModel):
             return []
         return [v for v in value if not isinstance(v, dict) or _clean_text(v.get('ten', v.get('noi_dung')))]
 
-    @field_validator('cap_nhat', 'gop', mode='before')
+    @field_validator('cap_nhat', 'gop', 'rut', mode='before')
     @classmethod
     def _drop_invalid(cls, value):
         if not isinstance(value, list):
@@ -988,11 +1010,13 @@ RECENT_SHARE = 0.2
 
 
 def _items_for_prompt(
-    items: list, focus: str, max_chars: Optional[int], scores: Optional[list[float]] = None
+    items: list, focus: str, max_chars: Optional[int], scores: Optional[list[float]] = None,
+    pinned: Optional[set] = None,
 ) -> tuple[list, int]:
     """The items to show and how many are left out. When the list does not fit the room, the items the new
-    messages are about come first (scores: how close each item is to the messages in meaning, from the embedding
-    model; without them, the words they share), then the most recently changed; the order of the list is kept."""
+    messages are about come first (pinned: the items of an edited message or of the thread a message replies to;
+    then scores: how close each item is to the messages in meaning, from the embedding model; without them, the
+    words they share), then the most recently changed; the order of the list is kept."""
     if not max_chars:
         return items, 0
     sizes = [_prompt_size(item) for item in items]
@@ -1001,6 +1025,9 @@ def _items_for_prompt(
     if scores is None or len(scores) != len(items):
         asked = _words(focus)
         scores = [float(len(_words(item_text(item)) & asked)) for item in items]
+    if pinned:
+        top = max(scores or [0.0]) + 1.0
+        scores = [top if item.id in pinned else score for item, score in zip(items, scores)]
 
     def from_message(index: int) -> bool:
         return not any(n.startswith('table:') for n in items[index].nguon)
@@ -1033,14 +1060,18 @@ def state_for_prompt(
     scores: Optional[list[float]] = None,
     closed: Optional[list[dict]] = None,
     shown_ids: Optional[list[str]] = None,
+    marks: Optional[dict[str, str]] = None,
+    pinned: Optional[set[str]] = None,
 ) -> str:
     """The previous state as the LLM sees it: one compact line per item with its id, no sources or bookkeeping.
     With max_chars, a long list keeps the items the focus text (the new messages) is about (scores: see
     _items_for_prompt). closed: archived items close to the new messages (chosen by the caller), shown apart so the
-    model can tell work done again or reopened from new work. shown_ids receives the ids listed."""
+    model can tell work done again or reopened from new work. shown_ids receives the ids listed. marks: a note
+    after some items ("từ m2": made from that message of the batch), always shown; pinned: other items always shown."""
+    marks = marks or {}
     lines = [f'tong_quan: {state.tong_quan}'] if state.tong_quan else []
     if state.hang_muc:
-        shown, hidden = _items_for_prompt(state.hang_muc, focus, max_chars, scores)
+        shown, hidden = _items_for_prompt(state.hang_muc, focus, max_chars, scores, set(marks) | set(pinned or ()))
         if shown_ids is not None:
             shown_ids.extend(item.id for item in shown if item.id)
         lines.append('hang_muc (id | ten | phu_trach | trang_thai | tien_do | han | vuong_mac):')
@@ -1059,7 +1090,7 @@ def state_for_prompt(
                 item.han or '-',
                 item.vuong_mac or '-',
             ]
-            lines.append('- ' + ' | '.join(fields))
+            lines.append('- ' + ' | '.join(fields) + (f' ← {marks[item.id]}' if item.id in marks else ''))
     if closed:
         lines.append('viec_da_dong (đã đóng hoặc hủy, không còn trong danh sách; id | ten | phu_trach | dong/huy ngày):')
         for entry in closed:

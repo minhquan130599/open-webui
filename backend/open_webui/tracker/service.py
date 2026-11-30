@@ -204,27 +204,34 @@ def _candidate(entry: dict, result: dict) -> dict:
 def _file_candidates(results: list[dict], archive: list, sent_ns: int, marked: frozenset) -> list[dict]:
     """The work rows of a message's files, for the model. Files marked as reference material are left out, and so
     are rows of an item closed or cancelled in the channel AFTER the file was sent (closed work stays closed when the
-    file is read again). A file sent after the closing is new information: its rows are shown like any other."""
-    closed_names: dict[str, int] = {}
-    closed_rows: dict[str, int] = {}
+    file is read again). A file sent after the closing is new information: its rows are shown like any other.
+
+    Only rows of the very file the closed item came from are left out here (same file, same row or same name): a row
+    key ("Sheet1" row 5) or a name means nothing across files. A row of another file (a new version of the table) is
+    shown to the model next to the closed items, which tells whether it is that closed work (filerows)."""
+    closed_names: dict[tuple[str, str], int] = {}
+    closed_rows: dict[tuple[str, str], int] = {}
     for entry in archive or []:
         when = entry.get('archived_at') or 0
-        key = normalize_key(entry.get('ten') or '')
-        closed_names[key] = max(closed_names.get(key, 0), when)
-        for source in entry.get('nguon') or []:
-            if source.startswith('table:'):
-                closed_rows[source] = max(closed_rows.get(source, 0), when)
+        files = [s[5:] for s in entry.get('nguon') or [] if s.startswith('file:')]
+        name = normalize_key(entry.get('ten') or '')
+        for file_id in files:
+            closed_names[(file_id, name)] = max(closed_names.get((file_id, name), 0), when)
+            for source in entry.get('nguon') or []:
+                if source.startswith('table:'):
+                    closed_rows[(file_id, source)] = max(closed_rows.get((file_id, source), 0), when)
     rows = []
     for result in results or []:
-        if result.get('file_id') in marked:
+        file_id = result.get('file_id') or ''
+        if file_id in marked:
             continue
         for entry in result.get('items') or []:
             if not str(entry.get('ten') or '').strip():
                 continue
             key = entry.get('khoa') or ''
             closed = max(
-                closed_names.get(normalize_key(entry['ten']), 0),
-                *(closed_rows.get(k, 0) for k in {key, key.split('#')[0]} if k),
+                closed_names.get((file_id, normalize_key(entry['ten'])), 0),
+                *(closed_rows.get((file_id, k), 0) for k in {key, key.split('#')[0]} if k),
                 0,
             )
             if closed and closed >= sent_ns:
@@ -403,6 +410,30 @@ def _quoted_drops(delta, texts: list[str], counts: dict) -> list[str]:
     return kept
 
 
+def _withdraw(state, delta, ref_map: dict[str, str], edited_ids: set[str], counts: dict) -> list[str]:
+    """Items an edited message no longer states, as the model read the new text ("withdraw"). Applied only when the
+    ref is an edited message of this call and that message is a source of the item; an item made from a file row is
+    left to _retract (files removed from the message). The message stops being a source; an item no other message
+    backs is removed. Returns the names of the removed items."""
+    removed = []
+    for entry in delta.rut:
+        item = next((i for i in state.hang_muc if i.id == entry.id), None)
+        sources = {ref_map.get(ref) for ref in entry.nguon} & {f'msg:{i}' for i in edited_ids}
+        if item is None or not sources or not sources & set(item.nguon) or any(
+            s.startswith(('file:', 'table:')) for s in item.nguon
+        ):
+            counts['rut_khong_hop_le'] = counts.get('rut_khong_hop_le', 0) + 1
+            continue
+        item.nguon = [s for s in item.nguon if s not in sources]
+        if not any(s.startswith('msg:') for s in item.nguon):
+            state.hang_muc = [i for i in state.hang_muc if i.id != item.id]
+            removed.append(item.ten)
+            # A change written for it in the same answer is dropped with it (it would come back as a new item).
+            delta.cap_nhat = [c for c in delta.cap_nhat if c.id != item.id]
+    delta.rut = []
+    return removed
+
+
 def _closed_as_relations(delta, closed_ids: set[str]) -> None:
     """A task the model wrote with the id of a closed item it was shown is the closed work itself, done again or
     reopened ("relation"): the new item that says so (apply_delta decides what that does to the closed one)."""
@@ -421,9 +452,72 @@ def _closed_as_relations(delta, closed_ids: set[str]) -> None:
     delta.cap_nhat = kept
 
 
+FILE_CONTEXT_BEFORE = 6
+FILE_CONTEXT_AFTER = 6
+FILE_CONTEXT_MESSAGE_CHARS = 300
+
+
+async def _file_context(channel_id: str, message: PromptMessage) -> str:
+    """The conversation around a message with files, for the model that decides what the files are for and which
+    rows are tasks: what was asked before ("gửi anh khung mẫu", "báo cáo tuần này") and said after ("file này chỉ để
+    tham khảo", "@Thủy cập nhật giúp") often tells. Only the nearest messages are shown; the model judges which of
+    them are about the file."""
+    try:
+        older, newer = await Trackers.get_messages_near(
+            channel_id, message.id, message.created_at, message.parent_id, FILE_CONTEXT_BEFORE, FILE_CONTEXT_AFTER
+        )
+    except Exception as error:  # the files are still read without it
+        log.warning('Tracker: no conversation around message %s: %s', message.id, error)
+        return ''
+    lines = []
+    for label, messages in (('trước', older), ('sau', newer)):
+        kept = [m for m in messages if is_tracked_message(m) and not is_trivial(m.content or '', _file_names(m))]
+        for m in await _to_prompt_messages(kept, set()):
+            text = ' '.join((m.content or '').split())
+            if len(text) > FILE_CONTEXT_MESSAGE_CHARS:
+                text = text[:FILE_CONTEXT_MESSAGE_CHARS] + '…'
+            files = f' (đính kèm: {", ".join(m.files)})' if m.files else ''
+            thread = ' (trả lời trong luồng của tin gửi tệp)' if m.parent_id == message.id else ''
+            lines.append(f'[{label}] {format_time(m.created_at, TZ)} {m.user_name}{thread}: {text}{files}')
+    return '\n'.join(lines)
+
+
+async def _sheet_kind(
+    channel_id: str, channel_name: str, label: str, rows: list[dict], message: PromptMessage, result: dict, context
+) -> dict:
+    """What a sheet is for (filerows.classify_file), kept with the file's reading: a rebuild does not ask again for
+    the same sheet of the same message with the same conversation around it. The key holds the prompt, so changing
+    it asks again; reading the file again drops it with the file's other cached results (source type file_tasks)."""
+    import hashlib
+
+    from open_webui.tracker import filerows
+
+    key = hashlib.sha256('\n'.join([
+        filerows.CLASSIFY_PROMPT, str(result.get('cache_id') or result.get('file_id') or ''), label, message.id,
+        message.content or '', context or '', str(len(rows)),
+    ]).encode()).hexdigest()[:40]
+    cache_id = f'kind:{key}'
+    try:
+        cached = await Trackers.get_cached_item(cache_id)
+        if cached and isinstance(cached.data, dict) and cached.data.get('type'):
+            return cached.data
+    except Exception:
+        pass
+    kind = await filerows.classify_file(
+        channel_name, label, rows, message.user_name, message.content, result.get('report'), context
+    )
+    try:
+        await Trackers.put_cached_item(
+            cache_id, channel_id, 'file_tasks', [result.get('file_id') or ''], f'loại sheet {label}', kind
+        )
+    except Exception:
+        log.debug('Tracker: sheet kind of %s not cached', label, exc_info=True)
+    return kind
+
+
 async def _file_rows(
     channel_name: str, message: PromptMessage, results: list[dict], state, ctx, sender_id: Optional[str],
-    archive: list, marked: frozenset,
+    archive: list, marked: frozenset, channel_id: str = '',
 ) -> tuple[list[str], list[dict]]:
     """The files of one message: what each is for, then which of its rows are tasks (filerows; the model decides,
     code makes the items from the file reading). Returns the lines telling the update model what was done, and the
@@ -434,8 +528,11 @@ async def _file_rows(
 
     day = format_time(message.created_at, TZ)[:10] if not (message.edited or message.deleted) else format_time(time.time_ns(), TZ)[:10]
     lines, records = [], []
+    context = None
     for result in results or []:
         rows = _file_candidates([result], archive, message.created_at, marked)
+        if rows and context is None:
+            context = await _file_context(channel_id, message) if channel_id else ''
         if not rows:
             continue
         name = result.get('name') or 'tệp'
@@ -444,28 +541,31 @@ async def _file_rows(
         for row in rows:
             sheets.setdefault(row['noi'].split(' dòng ')[0] if row.get('noi', '').startswith('sheet ') else '', []).append(row)
         kinds = await asyncio.gather(*(
-            filerows.classify_file(channel_name, f'{name} / {sheet}' if sheet else name, part, message.user_name,
-                                   message.content, result.get('report'))
+            _sheet_kind(channel_id, channel_name, f'{name} / {sheet}' if sheet else name, part, message, result, context)
             for sheet, part in sheets.items()
         ))
         for (sheet, part), kind in zip(sheets.items(), kinds):
             label = f'{name} / {sheet}' if sheet else name
-            choices, counts = [], {'new': 0, 'existing': 0, 'closed': 0, 'reopen': 0, 'unknown': 0}
+            choices, counts = [], {'new': 0, 'existing': 0, 'closed': 0, 'reopen': 0, 'skip': 0, 'unresolved': 0}
             if kind['type'] in ('task_list', 'template'):
-                # Closed items are shown only for a file sent after they were closed (an older file is not read
-                # for them at all: _file_candidates).
-                closed = [e for e in archive if (e.get('archived_at') or 0) < message.created_at]
+                # Every closed item is shown with its closing day (the rows of the very file it came from, closed
+                # after this file was sent, are already left out: _file_candidates); the model tells a row that is
+                # closed work from new work, and a file sent before the closing never reopens it (apply_choices).
+                closed = [e for e in archive if e.get('id')]
                 choices = await filerows.choose_rows(
-                    channel_name, label, kind, part, state.hang_muc, message.user_name, message.content, closed
+                    channel_name, label, kind, part, state.hang_muc, message.user_name, message.content, closed, context,
+                    format_time(message.created_at, TZ)[:10],
                 )
+                # The owner the model names for rows without one must be written in what it read: the message, the
+                # file name or the conversation around them.
                 counts = filerows.apply_choices(
-                    state, choices, message.id, day, ctx, sender_id, {e['id']: e for e in closed if e.get('id')},
-                    f'{message.content or ""}\n{name}',
+                    state, choices, message.id, day, ctx, sender_id, {e['id']: e for e in closed},
+                    f'{message.content or ""}\n{name}\n{context or ""}', message.created_at,
                 )
             lines.append(filerows.summary_line(label, kind, counts, len(part)))
             records.append({
                 'message_id': message.id, 'file_id': result.get('file_id'), 'name': label, 'cache_id': result.get('cache_id'),
-                'rows': len(part), 'used': counts['new'] + counts['existing'] + counts['reopen'],
+                'rows': len(part), 'used': counts['new'] + counts['existing'] + counts['reopen'], 'context': context or '',
             **filerows.record(label, kind, choices, counts),
             })
     return lines, records
@@ -638,7 +738,7 @@ def _file_summary(file_tasks: list[dict], retracted: list[str], marked_removed: 
                 f'File {entry.get("name") or "đính kèm"}: {entry["rows"]} dòng việc, ghi nhận {entry.get("used", 0)}.'
             )
     if retracted:
-        lines.append(f'Gỡ {len(retracted)} đầu việc do tin nhắn / file nguồn đã bị xóa.')
+        lines.append(f'Gỡ {len(retracted)} đầu việc do tin nhắn / file nguồn đã bị xóa hoặc sửa.')
     if marked_removed:
         lines.append(f'Gỡ {len(marked_removed)} đầu việc lấy từ tệp đánh dấu không cần cập nhật đầu việc.')
     return lines
@@ -700,6 +800,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
     try:
         row = await Trackers.get_state(channel_id)
         channel = await Channels.get_channel_by_id(channel_id)
+        # Time per step of this run (llm.note_time), kept in the batch record; a rebuild's model calls wait behind
+        # live updates (llm._Limiter).
+        spent: dict = {}
+        llm.timings.set(spent)
+        llm.background.set(row is not None and row.rebuild is not None)
+        run_started = time.monotonic()
         if row is not None and row.rebuild is not None:
             # A rebuild works on its own copy (Trackers.complete stores the result there); deletions recorded meanwhile
             # do not concern it, the deleted messages are simply not read again.
@@ -732,6 +838,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         # Files marked as reference material are not read (nor their items extracted).
         marks = row.file_marks or {}
         skip_marks = dict(marks.get('skip') or {})
+        reading = time.monotonic()
         batch, attachments, stop, waiting = await _summarize_batch_attachments(
             channel_id, batch, extractions, frozenset(skip_marks)
         )
@@ -746,13 +853,21 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             )
             if is_tracked_message(m)
         ]
-        edit_watermark = max([row.edit_watermark] + [m.updated_at for m in edited])
-        for message in edited:
+        # Edited messages are read in the order they were edited. One whose files are still being read waits like a
+        # new message does: it and the edits after it are left for a later run, and the edit mark stops before it.
+        ready = []
+        for message in sorted(edited, key=lambda m: m.updated_at):
             if _file_names(message):
                 result = await media.summarize_attachments(channel_id, message, frozenset(skip_marks))
+                if result.pending:
+                    retry_after_ns = FILE_RETRY_NS
+                    break
                 attachments[message.id] = result.lines
                 if result.extractions:
                     extractions[message.id] = result.extractions
+            ready.append(message)
+        edited = ready
+        edit_watermark = max([row.edit_watermark] + [m.updated_at for m in edited])
 
         # Files unmarked since they were last read are read again; a message already read in this run is not.
         reread = dict(marks.get('reread') or {})
@@ -777,6 +892,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     if message.id not in {m.id for m in batch + edited + reread_messages}:
                         reread_messages.append(message)
                 reread_done.add(file_id)
+        llm.note_time('doc_tep', time.monotonic() - reading)
 
         deletions = list(row.pending_deletions or [])
         # Items open when this run started: any of them missing from the result was removed on purpose by this run
@@ -819,6 +935,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         ] + await _to_prompt_messages(candidates, {m.id for m in edited})
         for prompt_message in prompt_messages:
             prompt_message.attachments = attachments.get(prompt_message.id, [])
+        # The messages replied to that this run does not read (read in an earlier batch): shown with their reply.
+        parent_ids = {m.parent_id for m in prompt_messages if m.parent_id} - {m.id for m in prompt_messages}
+        parents = (
+            {p.id: p for p in await _to_prompt_messages(await Trackers.get_messages_by_ids(channel_id, parent_ids), set())}
+            if parent_ids else {}
+        )
 
         archived_keys = frozenset(normalize_key(e.get('ten', '')) for e in row.archive or [])
         archive_by_id = {e['id']: e for e in row.archive or [] if e.get('id')}
@@ -858,7 +980,14 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         # When the model cannot give a whole valid answer for a group (cut at the token limit, invalid JSON),
         # the group is read again in two halves, down to one message.
         groups = _prompt_groups(_split_long(prompt_messages))
+        # Who sent the messages the items came from: the open work the senders of a group reported before is always
+        # shown to the model, so a new plan or report finds the items of the old one (by who sent it, not by words).
+        author_of = await Trackers.get_authors(channel_id, {
+            s[4:] for item in state.hang_muc for s in item.nguon if s.startswith('msg:')
+        })
+        author_of.update({m.id: m.user_id for m in candidates if m.user_id})
         file_drops: list[str] = []
+        withdrawn: list[str] = []
         pending: list[dict] = []
         answers: list[dict] = []
         while groups:
@@ -873,14 +1002,17 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 if message.id in extractions and message.id not in files_done:
                     files_done.add(message.id)
                     original = raw.get(message.id)
+                    choosing = time.monotonic()
                     lines, records = await _file_rows(
                         channel.name, message, extractions[message.id], state, ctx,
-                        original.user_id if original else None, row.archive or [], frozenset(skip_marks),
+                        original.user_id if original else None, row.archive or [], frozenset(skip_marks), channel_id,
                     )
+                    llm.note_time('chon_dong_tep', time.monotonic() - choosing)
                     # What was done with the file, for the update model (the items themselves are in the list).
                     message.attachments = [*message.attachments, *lines]
                     file_tasks += records
             texts = ['\n'.join([m.content or '', *m.attachments]) for m in group]
+            matching = time.monotonic()
             # Only a list that does not fit is cut down, and only then is it worth matching items by meaning.
             scores = (
                 await relevance.item_scores([item_text(item) for item in state.hang_muc], texts)
@@ -888,10 +1020,17 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 else None
             )
             closed = await _closed_for_prompt(archive_by_id, texts)
+            llm.note_time('embedding', time.monotonic() - matching)
             shown_ids: list[str] = []
+            senders = {author_of.get(m.id) for m in group} - {None}
+            pinned = {
+                item.id for item in state.hang_muc
+                if item.trang_thai != 'hoan_thanh'
+                and any(author_of.get(s[4:]) in senders for s in item.nguon if s.startswith('msg:'))
+            }
             chat_messages, ref_map = build_update_messages(
                 channel.name, state, group, TZ, TRACKER_MESSAGE_MAX_CHARS, group_ns, members, roles, scores,
-                closed, shown_ids,
+                closed, shown_ids, parents, pinned,
             )
             refs = list(ref_map)
             try:
@@ -953,6 +1092,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 for new in delta.hang_muc_moi:
                     if not any(r in ref_sources for r in new.nguon):
                         new.nguon = [only]
+            withdrawn += _withdraw(state, delta, ref_map, {m.id for m in group if m.edited}, counts)
             _closed_as_relations(delta, set(archive_by_id))
             _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
             roles_now = assign.learned_roles(delta.vai_tro_moi, ref_sources, ref_map, ctx)
@@ -982,7 +1122,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         for file_id, mark in chat_marks.items():
             await Trackers.set_file_mark(channel_id, file_id, mark, mark['msg'])
         marked_removed = drop_marked_files(state, {**skip_marks, **chat_marks})
-        retracted = _retract(state, {f'msg:{d.get("id")}' for d in deletions} | vanished, edited)
+        retracted = withdrawn + _retract(state, {f'msg:{d.get("id")}' for d in deletions} | vanished, edited)
         # Teams declared in the channel ("AM: @…", now or before) replace the team names that owned items.
         channel_config.apply_roles(state, ctx.config)
         link_owners(state, people, ctx.config.get('bi_danh'))
@@ -1014,6 +1154,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 **({'vai_tro_moi': learned} if learned else {}),
                 **({'tra_loi_model': _clip_answers(answers)} if answers else {}),
                 **({'cho_xac_nhan': [p['ten'] for p in pending]} if pending else {}),
+                # Seconds per step (model calls by purpose, waiting for a free model slot, file reading, row
+                # choice, embeddings) and in all, to see where a run's time goes.
+                'thoi_gian': {**spent, 'tong': round(time.monotonic() - run_started, 1)},
             },
         }
         await Trackers.complete(

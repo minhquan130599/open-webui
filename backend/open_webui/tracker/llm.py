@@ -2,6 +2,8 @@ import asyncio
 import logging
 import re
 import time
+from collections import deque
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Optional
 
@@ -16,6 +18,7 @@ from open_webui.tracker.config import (
     TRACKER_LLM_API_KEY,
     TRACKER_LLM_BASE_URL,
     TRACKER_LLM_COOLDOWN,
+    TRACKER_LLM_MAX_PARALLEL,
     TRACKER_LLM_TIMEOUT,
     TRACKER_MAX_TOKENS,
 )
@@ -188,7 +191,78 @@ async def _read_stream(response) -> str:
     )
 
 
+class _Limiter:
+    """At most TRACKER_LLM_MAX_PARALLEL model calls at once across all channels and steps (file reading, row choice,
+    updates). A free slot goes to a waiting live update before a waiting rebuild (background)."""
+
+    def __init__(self) -> None:
+        self.busy = 0
+        self.waiting: dict[bool, deque] = {False: deque(), True: deque()}
+
+    async def acquire(self, background_call: bool) -> None:
+        if self.busy < max(TRACKER_LLM_MAX_PARALLEL, 1) and not self.waiting[False] and not (
+            background_call and self.waiting[True]
+        ):
+            self.busy += 1
+            return
+        future = asyncio.get_running_loop().create_future()
+        self.waiting[background_call].append(future)
+        try:
+            await future
+        except asyncio.CancelledError:
+            if future.done() and not future.cancelled():
+                self.release()  # the slot was handed over just as the call was given up
+            else:
+                try:
+                    self.waiting[background_call].remove(future)
+                except ValueError:
+                    pass
+            raise
+
+    def release(self) -> None:
+        for queue in (self.waiting[False], self.waiting[True]):
+            while queue:
+                future = queue.popleft()
+                if not future.done():
+                    future.set_result(None)  # the slot passes on: busy stays the same
+                    return
+        self.busy -= 1
+
+
+_limiter = _Limiter()
+# Set by the tracker for the run: a rebuild's calls wait behind live updates; timings collects seconds per step.
+background: ContextVar[bool] = ContextVar('tracker_background', default=False)
+timings: ContextVar[Optional[dict]] = ContextVar('tracker_timings', default=None)
+
+
+def note_time(step: str, seconds: float, calls: int = 1) -> None:
+    """Add to the current run's time of one step (service puts them in the batch record)."""
+    spent = timings.get()
+    if spent is not None:
+        entry = spent.setdefault(step, {'calls': 0, 'seconds': 0.0})
+        entry['calls'] += calls
+        entry['seconds'] = round(entry['seconds'] + seconds, 2)
+
+
 async def _post(
+    session: aiohttp.ClientSession,
+    payload: dict,
+    model: Optional[str] = None,
+    purpose: Optional[str] = None,
+    meta: Optional[dict] = None,
+) -> tuple[int, dict | str]:
+    queued = time.monotonic()
+    await _limiter.acquire(background.get())
+    started = time.monotonic()
+    try:
+        return await _post_now(session, payload, model, purpose, meta)
+    finally:
+        _limiter.release()
+        note_time('cho_luot_model', started - queued, 0)
+        note_time(f'model:{purpose or "tracker_update"}', time.monotonic() - started)
+
+
+async def _post_now(
     session: aiohttp.ClientSession,
     payload: dict,
     model: Optional[str] = None,

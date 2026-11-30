@@ -41,6 +41,9 @@ TRACKER_MAX_CONCURRENCY = _int_env('TRACKER_MAX_CONCURRENCY', 2)
 # Of those, how many may be channel rebuilds ("Tổng hợp lại"). One slot always stays for new messages (when
 # TRACKER_MAX_CONCURRENCY is 1 a rebuild may still take it, or rebuilds would never run).
 TRACKER_MAX_REBUILDS = _int_env('TRACKER_MAX_REBUILDS', 1)
+# Model calls at once in this process, all channels and steps together (file reading, row choice, updates); a free
+# slot goes to a live update before a rebuild (llm._Limiter).
+TRACKER_LLM_MAX_PARALLEL = _int_env('TRACKER_LLM_MAX_PARALLEL', 8)
 TRACKER_POLL_INTERVAL = _int_env('TRACKER_POLL_INTERVAL', 5)
 # A running channel renews its lease every minute (worker.py), so the lease only needs to outlast a few missed
 # renewals: after a restart, a channel the stopped process was working on is picked up again within this time.

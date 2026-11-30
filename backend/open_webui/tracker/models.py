@@ -310,6 +310,52 @@ class TrackerTable:
             )
             return list(result.scalars().all())
 
+    async def get_authors(self, channel_id: str, ids: set[str], db: Optional[AsyncSession] = None) -> dict[str, str]:
+        """Who sent each of these messages ({message id: user id})."""
+        if not ids:
+            return {}
+        async with get_async_db_context(db) as db:
+            rows = (await db.execute(
+                select(Message.id, Message.user_id).where(Message.channel_id == channel_id, Message.id.in_(list(ids)))
+            )).all()
+        return {r.id: r.user_id for r in rows if r.user_id}
+
+    async def get_messages_near(
+        self, channel_id: str, message_id: str, created_at: int, parent_id: Optional[str], before: int, after: int,
+        db: Optional[AsyncSession] = None,
+    ) -> tuple[list[Message], list[Message]]:
+        """The conversation around one message: the messages just before it, and those just after it plus its thread
+        (the replies to it, the message it replies to), oldest first."""
+        async with get_async_db_context(db) as db:
+            older = (await db.execute(
+                select(Message).where(Message.channel_id == channel_id, Message.created_at < created_at,
+                                      Message.id != message_id)
+                .order_by(Message.created_at.desc()).limit(before)
+            )).scalars().all()
+            newer = (await db.execute(
+                select(Message).where(Message.channel_id == channel_id, Message.created_at > created_at,
+                                      Message.id != message_id)
+                .order_by(Message.created_at).limit(after)
+            )).scalars().all()
+            replies = (await db.execute(
+                select(Message).where(Message.channel_id == channel_id, Message.parent_id == message_id)
+                .order_by(Message.created_at).limit(after)
+            )).scalars().all()
+            parent = (await db.execute(
+                select(Message).where(Message.channel_id == channel_id, Message.id == parent_id)
+            )).scalars().all() if parent_id else []
+        seen = {m.id for m in older}
+        before_list = list(reversed(older)) + [m for m in parent if m.id not in seen]
+        before_list.sort(key=lambda m: m.created_at)
+        seen = {m.id for m in before_list}
+        after_list = []
+        for m in [*newer, *replies]:
+            if m.id not in seen:
+                seen.add(m.id)
+                after_list.append(m)
+        after_list.sort(key=lambda m: m.created_at)
+        return before_list, after_list
+
     async def get_file_messages(self, channel_id: str, limit: int, db: Optional[AsyncSession] = None) -> list[Message]:
         """The channel's newest messages, for looking up files by name."""
         async with get_async_db_context(db) as db:
