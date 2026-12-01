@@ -22,18 +22,10 @@ class Denied(Exception):
     """The message cannot be handled; the text says why (shown to the Telegram user)."""
 
 
-async def can_use_bot(user: UserModel, settings: dict) -> bool:
-    """May link a Telegram account: when reports go by Telegram (paused for now), else when allowed to post."""
-    from open_webui.telegram.settings import REPORTS_PAUSED
-
-    if settings['telegram.reports'] and not REPORTS_PAUSED:
-        return True
-    return await can_ask(user, settings)
-
-
-async def can_ask(user: UserModel, settings: dict) -> bool:
-    """May post messages into channels from Telegram (the name is older: it used to be asking the AI)."""
-    if not settings['telegram.ask'] or user.role not in ('user', 'admin'):
+async def can_use_bot(user: UserModel, settings: Optional[dict] = None) -> bool:
+    """May set an own bot and link a Telegram account (to receive reminders and reports, and to chat when allowed):
+    the "Telegram" permission (Admin > Users > Groups > Permissions); admins always."""
+    if user.role not in ('user', 'admin'):
         return False
     if user.role == 'admin':
         return True
@@ -41,6 +33,11 @@ async def can_ask(user: UserModel, settings: dict) -> bool:
     from open_webui.utils.access_control import has_permission
 
     return await has_permission(user.id, 'features.telegram', await Config.get('user.permissions'))
+
+
+async def can_ask(user: UserModel, settings: dict) -> bool:
+    """May chat with channels from Telegram (post into them, call the AI with @Knight)."""
+    return bool(settings['telegram.ask']) and await can_use_bot(user)
 
 
 async def active_user(user_id: str) -> Optional[UserModel]:
@@ -61,6 +58,12 @@ async def resolve(telegram_user_id: str) -> tuple[Optional[AccountModel], Option
     if not account:
         return None, None
     return account, await active_user(account.user_id)
+
+
+def answers(owner_account: Optional[AccountModel], sender_id) -> bool:
+    """A bot answers one person only: the Telegram account linked to the bot's owner. Anybody else (and the owner
+    before linking) gets no answer at all; the only thing a bot reads from them is a link code made by its owner."""
+    return bool(owner_account) and str(sender_id) == str(owner_account.telegram_user_id)
 
 
 def rate_ok(telegram_user_id: str, per_minute: int) -> bool:

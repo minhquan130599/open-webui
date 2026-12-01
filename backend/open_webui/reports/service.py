@@ -19,8 +19,8 @@ import time
 
 from open_webui.models.channels import Channels
 from open_webui.models.users import Users
-from open_webui.reports import build, load, telegram
-from open_webui.reports.models import Jobs, LinkModel, Locks, Schedules, TelegramLinks
+from open_webui.reports import build, load
+from open_webui.reports.models import Jobs, Locks, Schedules
 from open_webui.reports.schedule import TZ, next_run
 from open_webui.reports.settings import get_settings
 from open_webui.tracker.config import TRACKER_LLM_TIMEOUT
@@ -130,41 +130,19 @@ async def deliver(schedule_name: str, owner, config: dict, settings: dict, built
                     continue
                 sent += [f'email {a}' for a in group if a not in refused_now]
                 errors += [f'Email {a}: máy chủ từ chối người nhận' for a in group if a in refused_now]
-    from open_webui.telegram.settings import REPORTS_PAUSED
+    if config['telegram'].get('enabled'):
+        # Only the owner's own Telegram, through the owner's own bot (there is no shared bot).
+        from open_webui.telegram.deliver import NotReachable, send_to_user
 
-    if config['telegram'].get('enabled') and REPORTS_PAUSED:
-        # Reports are not sent by Telegram for now: the schedule keeps its choice, only email goes out. Said in
-        # the result when nothing else was sent (a Telegram-only schedule), so the owner knows why.
-        if not sent and not errors:
-            errors.append('Tạm thời chưa hỗ trợ gửi báo cáo qua Telegram')
-    elif config['telegram'].get('enabled') and settings['reports.telegram.enable']:
-        token = settings['reports.telegram.bot_token']
-        link_ids = config['telegram'].get('link_ids') or []
-        links = [l for l in await TelegramLinks.by_ids(link_ids) if l.user_id == owner.id and l.chat_id]
-        if 'account' in link_ids:
-            # "My Telegram": the owner's linked account now (follows a new link, stops after unlinking).
-            from open_webui.telegram.models import Accounts
-
-            account = await Accounts.by_user(owner.id)
-            if account:
-                links = [l for l in links if l.chat_id != account.telegram_user_id]
-                links.insert(0, LinkModel(id='account', user_id=owner.id, chat_id=account.telegram_user_id,
-                                          chat_title=f'@{account.username}' if account.username else (account.display_name or 'Telegram của tôi'),
-                                          chat_type='private', created_at=account.linked_at, linked_at=account.linked_at))
-            else:
-                errors.append('Telegram của tôi: tài khoản Telegram đã hủy liên kết')
-        if not token:
-            errors.append('Telegram chưa cấu hình bot token')
-        for link in links:
-            if link.chat_type != 'private' and not settings['reports.telegram.allow_groups']:
-                errors.append(f'Telegram "{link.chat_title}": không được gửi vào nhóm')
-                continue
+        if not settings['reports.telegram.enable']:
+            errors.append('Telegram: quản trị viên đã tắt gửi báo cáo qua Telegram')
+        else:
             text = ('<i>[Gửi thử]</i>\n' if test else '') + built['telegram']
             try:
-                await telegram.send(token, link.chat_id, text, ('Mở bảng tiến độ', built['link']) if built['link'] else None)
-                sent.append(f'Telegram {link.chat_title}')
-            except Exception as error:
-                errors.append(f'Telegram "{link.chat_title}": {error}')
+                await send_to_user(owner.id, text, ('Mở bảng tiến độ', built['link']) if built['link'] else None)
+                sent.append('Telegram của tôi')
+            except (NotReachable, Exception) as error:
+                errors.append(f'Telegram: {error}')
     return {'sent': sent, 'errors': errors}
 
 

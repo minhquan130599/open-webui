@@ -7,11 +7,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from open_webui.models.users import Users
-from open_webui.reports import build, service, telegram
-from open_webui.reports.models import Schedules, TelegramLinks
+from open_webui.reports import build, service
+from open_webui.reports.models import Schedules
 from open_webui.reports.schedule import describe, next_run, normalize_config
 from open_webui.reports.settings import get_settings, public, save_settings
-from open_webui.telegram.settings import REPORTS_PAUSED
 from open_webui.utils.auth import get_admin_user, get_verified_user
 
 router = APIRouter()
@@ -78,20 +77,16 @@ async def _validated(user, form: ScheduleForm, settings: dict, schedule_id: Opti
         config['prompt'] = ''
     if config['email']['enabled'] and not settings['reports.email.enable']:
         _bad('Quản trị viên chưa bật gửi qua email')
-    if REPORTS_PAUSED:
-        # Telegram is hidden on the form for now: a schedule keeps the Telegram choice it had (not sent), so it
-        # needs email to send anything.
-        if not config['email']['enabled']:
-            _bad('Tạm thời chưa hỗ trợ gửi báo cáo qua Telegram: hãy bật gửi qua email')
-    elif config['telegram']['enabled']:
+    if config['telegram']['enabled']:
+        # Only to the owner's own Telegram, through the owner's own bot (no shared bot, no invited chats).
         if not settings['reports.telegram.enable']:
             _bad('Quản trị viên chưa bật gửi qua Telegram')
-        mine = {l.id for l in await TelegramLinks.list(user.id)}
-        if await _account(user):
-            mine.add('account')
-        config['telegram']['link_ids'] = [i for i in config['telegram']['link_ids'] if i in mine]
-        if not config['telegram']['link_ids']:
-            _bad('Telegram: chọn ít nhất một chat đã liên kết')
+        from open_webui.telegram.deliver import reachable
+
+        ok, why = await reachable(user.id)
+        if not ok:
+            _bad(f'Gửi qua Telegram cần bot riêng và Telegram đã liên kết: bạn {why} (Cài đặt → Tài khoản → Telegram)')
+        config['telegram']['link_ids'] = ['account']
     return {'name': name, 'config': config}
 
 
@@ -112,11 +107,10 @@ async def access(user=Depends(get_verified_user)):
         'allow_prompt': settings['reports.allow_prompt'],
         'allow_outside': settings['reports.allow_outside'],
         'email_enabled': settings['reports.email.enable'],
-        'telegram_enabled': settings['reports.telegram.enable'] and bool(settings['reports.telegram.bot_token'])
-        and not REPORTS_PAUSED,
-        'telegram_paused': REPORTS_PAUSED,
-        'telegram_bot': settings['reports.telegram.bot_username'],
-        'allow_groups': settings['reports.telegram.allow_groups'],
+        'telegram_enabled': settings['reports.telegram.enable'],
+        'telegram_paused': False,
+        'telegram_bot': '',
+        'allow_groups': False,
         'max_schedules': settings['reports.max_schedules'],
         'max_channels': settings['reports.max_channels'],
         'default_prompt': settings['reports.default_prompt'],
@@ -244,58 +238,35 @@ async def _account(user):
 
 @router.get('/telegram')
 async def telegram_links(user=Depends(get_verified_user)):
-    """Chats the user can send reports to: their linked Telegram account first ("My Telegram"), then chats
-    linked the older way (a private chat that is the same as the account is shown once)."""
+    """Where reports can go by Telegram: only the user's own linked Telegram ("My Telegram"), through the user's
+    own bot. Chats invited with a link of the old shared bot are no longer offered."""
     await _settings_or_404()
     account = await _account(user)
-    out = []
-    if account:
-        out.append({
-            'id': 'account',
-            'user_id': user.id,
-            'chat_id': account.telegram_user_id,
-            'chat_title': f'@{account.username}' if account.username else (account.display_name or ''),
-            'chat_type': 'account',
-            'created_at': account.linked_at,
-            'linked_at': account.linked_at,
-        })
-    for link in await TelegramLinks.list(user.id):
-        if account and link.chat_id == account.telegram_user_id:
-            continue
-        out.append(link.model_dump(exclude={'code'}))
-    return out
+    if not account:
+        return []
+    from open_webui.telegram.deliver import reachable
+
+    ok, why = await reachable(user.id)
+    return [{
+        'id': 'account',
+        'user_id': user.id,
+        'chat_id': account.telegram_user_id,
+        'chat_title': (f'@{account.username}' if account.username else (account.display_name or '')) + ('' if ok else f' ({why})'),
+        'chat_type': 'account',
+        'created_at': account.linked_at,
+        'linked_at': account.linked_at,
+    }]
 
 
 @router.post('/telegram/link')
 async def telegram_new_link(user=Depends(get_verified_user)):
-    """A one-time code: open the t.me link (private chat) or send "/link <code>" in a group with the bot."""
-    settings = await _require_creator(user)
-    if REPORTS_PAUSED:
-        _bad('Tạm thời chưa hỗ trợ gửi báo cáo qua Telegram')
-    if not (settings['reports.telegram.enable'] and settings['reports.telegram.bot_token']):
-        _bad('Quản trị viên chưa bật Telegram')
-    bot = settings['reports.telegram.bot_username']
-    link = await TelegramLinks.new_code(user.id)
-    return {
-        'id': link.id,
-        'code': link.code,
-        'bot': bot,
-        'url': f'https://t.me/{bot}?start={link.code}' if bot else '',
-        'group_command': f'/link {link.code}',
-        'allow_groups': settings['reports.telegram.allow_groups'],
-    }
-
-
-@router.get('/telegram/link/{link_id}')
-async def telegram_link_status(link_id: str, user=Depends(get_verified_user)):
-    link = await TelegramLinks.get_code(link_id, user.id)
-    if not link:
-        return {'linked': False, 'gone': True}
-    return {'linked': bool(link.chat_id), 'chat_title': link.chat_title, 'chat_type': link.chat_type}
+    _bad('Báo cáo chỉ gửi tới Telegram của bạn, qua bot riêng: cài ở Cài đặt → Tài khoản → Telegram')
 
 
 @router.delete('/telegram/{link_id}')
 async def telegram_unlink(link_id: str, user=Depends(get_verified_user)):
+    from open_webui.reports.models import TelegramLinks
+
     return {'ok': await TelegramLinks.delete(link_id, user.id)}
 
 
@@ -313,61 +284,4 @@ async def admin_save_settings(form: SettingsForm, user=Depends(get_admin_user)):
         values = await save_settings(form.changes)
     except ValueError as error:
         _bad(str(error))
-    return public(await _refresh_bot(values))
-
-
-async def _refresh_bot(values: dict) -> dict:
-    """The bot's username follows the token (used for the t.me link)."""
-    token = values.get('reports.telegram.bot_token')
-    if token and values.get('reports.telegram.enable'):
-        try:
-            info = await telegram.bot_info(token)
-            if info['username'] != values.get('reports.telegram.bot_username'):
-                values = await save_settings({'reports.telegram.bot_username': info['username']})
-        except telegram.TelegramError:
-            pass
-    return values
-
-
-class TelegramTestForm(BaseModel):
-    token: str = ''
-
-
-@router.post('/admin/telegram/test')
-async def admin_telegram_test(form: TelegramTestForm, user=Depends(get_admin_user)):
-    token = form.token or (await get_settings())['reports.telegram.bot_token']
-    try:
-        return {'ok': True, **(await telegram.bot_info(token))}
-    except telegram.TelegramError as error:
-        return {'ok': False, 'error': str(error)}
-
-
-@router.get('/admin/schedules')
-async def admin_schedules(user=Depends(get_admin_user)):
-    schedules = await Schedules.list()
-    users = {u.id: u for u in await Users.get_users_by_user_ids(list({s.user_id for s in schedules}))} if schedules else {}
-    return [_view(s, users) for s in schedules]
-
-
-@router.post('/admin/schedules/{schedule_id}/enabled')
-async def admin_set_enabled(schedule_id: str, enabled: bool, user=Depends(get_admin_user)):
-    schedule = await Schedules.get(schedule_id)
-    if not schedule:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Không có lịch báo cáo này')
-    await Schedules.update(schedule_id, enabled=enabled, next_run_at=next_run(schedule.config) if enabled else schedule.next_run_at)
-    await service.cancel_jobs(schedule_id)
-    return {'ok': True}
-
-
-@router.post('/admin/schedules/{schedule_id}/run')
-async def admin_run(schedule_id: str, user=Depends(get_admin_user)):
-    schedule = await Schedules.get(schedule_id)
-    if not schedule:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Không có lịch báo cáo này')
-    return await service.run(schedule, force=True)
-
-
-@router.delete('/admin/schedules/{schedule_id}')
-async def admin_delete(schedule_id: str, user=Depends(get_admin_user)):
-    await service.cancel_jobs(schedule_id)
-    return {'ok': await Schedules.delete(schedule_id)}
+    return public(values)

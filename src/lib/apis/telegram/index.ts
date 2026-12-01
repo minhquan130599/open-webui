@@ -8,15 +8,36 @@ export type TelegramAccount = {
 	last_seen_at: number | null;
 };
 
+/** The user's own bot (the token itself is never sent back). */
+export type TelegramBot = {
+	bot_id: string;
+	username: string;
+	name: string;
+	delete_after_hours: number | null; // null = keep the chat history
+	started: boolean; // the linked Telegram pressed Start in this bot
+	error: string;
+	error_at: number | null;
+	last_ok: number | null;
+	created_at: number;
+};
+
 export type TelegramMe = {
 	available: boolean;
 	can_ask: boolean;
 	reports: boolean;
-	bot: string;
+	bot: TelegramBot | null;
+	delete_choices: number[];
 	account: TelegramAccount | null;
 };
 
-export type TelegramAdminAccount = TelegramAccount & { user_id: string; user_name: string; user_email: string };
+export type TelegramAdminAccount = Omit<TelegramAccount, 'telegram_user_id' | 'linked_at'> & {
+	telegram_user_id: string; // '' when only a bot is set
+	linked_at: number | null;
+	user_id: string;
+	user_name: string;
+	user_email: string;
+	bot: TelegramBot | null;
+};
 
 const request = async (token: string, path: string, method = 'GET', body?: unknown) => {
 	const res = await fetch(`${WEBUI_API_BASE_URL}/telegram${path}`, {
@@ -36,6 +57,15 @@ const request = async (token: string, path: string, method = 'GET', body?: unkno
 };
 
 export const getTelegramMe = (token: string): Promise<TelegramMe> => request(token, '/me');
+export const setTelegramBot = (
+	token: string,
+	botToken: string,
+	deleteAfterHours: number | null
+): Promise<{ bot: TelegramBot }> =>
+	request(token, '/me/bot', 'PUT', { token: botToken, delete_after_hours: deleteAfterHours });
+export const setTelegramBotDelete = (token: string, deleteAfterHours: number | null): Promise<{ bot: TelegramBot }> =>
+	request(token, '/me/bot', 'PATCH', { delete_after_hours: deleteAfterHours });
+export const removeTelegramBot = (token: string) => request(token, '/me/bot', 'DELETE');
 export const newTelegramAccountLink = (
 	token: string
 ): Promise<{ code: string; url: string; bot: string; minutes: number }> => request(token, '/me/link', 'POST');
@@ -67,10 +97,10 @@ export const getTelegramAdminSettings = (token: string): Promise<Record<string, 
 	request(token, '/admin/settings');
 export const saveTelegramAdminSettings = (token: string, changes: Record<string, any>): Promise<Record<string, any>> =>
 	request(token, '/admin/settings', 'POST', { changes });
-export const testTelegramBot = (token: string, botToken = '') =>
-	request(token, '/admin/test', 'POST', { token: botToken });
 export const getTelegramStatus = (token: string): Promise<Record<string, any>> => request(token, '/admin/status');
 export const getTelegramAccounts = (token: string): Promise<TelegramAdminAccount[]> =>
 	request(token, '/admin/accounts');
 export const adminUnlinkTelegram = (token: string, userId: string) =>
 	request(token, `/admin/accounts/${userId}`, 'DELETE');
+export const adminRemoveTelegramBot = (token: string, userId: string) =>
+	request(token, `/admin/bots/${userId}`, 'DELETE');

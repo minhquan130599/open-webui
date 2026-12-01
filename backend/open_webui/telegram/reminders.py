@@ -1,6 +1,7 @@
-"""Due-date reminders by Telegram, for people who switched them on (Settings → Notifications, off by default) and
-linked their Telegram. The same items as the reminder email (due today, tomorrow, and overdue ones riding along),
-sent by the bot to the person's private chat; the message is logged, so the daily cleanup deletes it too."""
+"""Due-date reminders by Telegram, for people who switched them on (Settings → Notifications, off by default),
+set their own bot and linked their Telegram. The same items as the reminder email (due today, tomorrow, and overdue
+ones riding along), sent by the person's own bot to their private chat; the message is logged, so the bot's
+auto-delete removes it too when the person chose so."""
 
 import html
 import logging
@@ -32,22 +33,22 @@ async def send_reminders(by_user: dict[str, list]) -> dict:
     try:
         from open_webui.models.users import Users
         from open_webui.telegram import api
+        from open_webui.telegram.bots import Bots
         from open_webui.telegram.models import Accounts
-        from open_webui.telegram.settings import bot_ready, get_settings
 
-        settings = await get_settings()
-        if not bot_ready(settings) or not by_user:
+        if not by_user:
             return result
-        token = settings['telegram.bot_token']
         accounts = await Accounts.by_users(list(by_user))
+        bots = await Bots.by_users(list(accounts))
         users = {u.id: u for u in await Users.get_users_by_user_ids(list(accounts))}
     except Exception:
         log.exception('Telegram reminders could not start')
         return result
     for user_id, entries in by_user.items():
-        account, user = accounts.get(user_id), users.get(user_id)
+        account, user, bot = accounts.get(user_id), users.get(user_id), bots.get(user_id)
         ui = ((user.settings.model_dump() if hasattr(user.settings, 'model_dump') else user.settings) or {}).get('ui') if user else {}
-        if not account or not user or not (ui or {}).get(USER_OPT_IN) or not entries:
+        token = bot.token if bot else ''
+        if not account or not user or not token or not (ui or {}).get(USER_OPT_IN) or not entries:
             result['skipped'] += 1
             continue
         try:

@@ -863,7 +863,7 @@ async def reports_schedules(x_monitor_key: Optional[str] = Header(None)):
     _check(x_monitor_key)
     from open_webui.models.channels import Channels
     from open_webui.models.users import Users
-    from open_webui.reports.models import Schedules, TelegramLinks
+    from open_webui.reports.models import Schedules
     from open_webui.reports.router import _view
 
     schedules = await Schedules.list()
@@ -877,8 +877,9 @@ async def reports_schedules(x_monitor_key: Optional[str] = Header(None)):
             channel = await Channels.get_channel_by_id(channel_id)
             names.append(channel.name if channel else channel_id)
         view['channel_names'] = names
-        links = await TelegramLinks.by_ids(((schedule.config or {}).get('telegram') or {}).get('link_ids') or [])
-        view['telegram_chats'] = [{'id': l.id, 'title': l.chat_title, 'type': l.chat_type} for l in links]
+        # Reports go by Telegram only to the owner's own Telegram, through the owner's own bot.
+        telegram = (schedule.config or {}).get('telegram') or {}
+        view['telegram_chats'] = [{'id': 'account', 'title': 'Telegram của người tạo', 'type': 'account'}] if telegram.get('enabled') else []
         out.append(view)
     return out
 
@@ -954,17 +955,10 @@ class ReportTelegramTestForm(BaseModel):
 @router.post('/reports/telegram/test')
 async def reports_telegram_test(form: ReportTelegramTestForm, x_monitor_key: Optional[str] = Header(None)):
     _check(x_monitor_key)
-    from open_webui.reports import telegram
-    from open_webui.reports.settings import get_settings
-
-    token = form.token or (await get_settings())['reports.telegram.bot_token']
-    try:
-        return {'ok': True, **(await telegram.bot_info(token))}
-    except telegram.TelegramError as error:
-        return {'ok': False, 'error': str(error)}
+    return {'ok': False, 'error': 'Không còn bot chung: mỗi người dùng nhập token bot riêng (Cài đặt → Tài khoản → Telegram).'}
 
 
-# ---------------------------------------------------------------- Telegram bot (shared: reports + asking the AI)
+# ---------------------------------------------------------------- Telegram (each user's own bot)
 
 
 class TelegramSettingsForm(BaseModel):
@@ -985,16 +979,16 @@ async def telegram_save_settings(form: TelegramSettingsForm, x_monitor_key: Opti
     from open_webui.telegram.router import admin_save
     from open_webui.telegram.router import SettingsForm as BotSettingsForm
 
-    # Same rules as Admin settings → Telegram (validation, the bot name follows a new token).
+    # Same rules as Admin settings → Telegram.
     return await admin_save(BotSettingsForm(changes=form.changes), user=None)
 
 
-@router.post('/telegram/test')
-async def telegram_test(form: ReportTelegramTestForm, x_monitor_key: Optional[str] = Header(None)):
+@router.delete('/telegram/bots/{user_id}')
+async def telegram_remove_bot(user_id: str, x_monitor_key: Optional[str] = Header(None)):
     _check(x_monitor_key)
-    from open_webui.telegram.router import TestForm, admin_test
+    from open_webui.telegram.router import admin_remove_bot
 
-    return await admin_test(TestForm(token=form.token), user=None)
+    return await admin_remove_bot(user_id, user=None)
 
 
 @router.get('/telegram/status')

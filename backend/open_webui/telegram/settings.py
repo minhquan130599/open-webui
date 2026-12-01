@@ -1,42 +1,32 @@
-"""Settings of the Telegram bot (config table), shared by scheduled reports and asking the AI.
+"""Settings of Telegram (config table): what the users' own bots may do.
 
-The bot token used to be stored under reports.telegram.*; those keys are read while the new ones are not set,
-so an existing setup keeps working without being entered again.
+There is no shared bot any more: each user enters the token of an own bot (bots.py). The admin only switches the
+features on or off and sets limits.
 """
 
 from typing import Any
 
 from open_webui.models.config import Config
 
-# Scheduled reports are not sent by Telegram for now (email still is): the delivery skips Telegram, the report form
-# hides it, and the bot no longer offers it. Schedules keep their Telegram choice, so it can come back by setting
-# this to False.
-REPORTS_PAUSED = True
+# What a channel sends back to the user's Telegram (the user chooses a channel in the bot):
+#   knight   - only the answers of the AI to the user's own messages that call it (@Knight)  [default]
+#   mentions - those, plus channel messages that mention the user
+#   all      - every message of the channel
+#   off      - nothing: messages only go Telegram -> channel
+RELAY_MODES = ('knight', 'mentions', 'all', 'off')
 
 # key, type, default
 SETTINGS: list[tuple[str, str, Any]] = [
-    ('telegram.bot_token', 'secret', ''),
-    ('telegram.bot_username', 'text', ''),
-    ('telegram.reports', 'bool', False),  # send scheduled reports by Telegram (paused for now: REPORTS_PAUSED)
-    # Post messages into channels from Telegram (users with the features.telegram permission). The bot no longer
-    # chats with the AI: messages only go one way, Telegram -> channel, as ordinary messages of the user.
+    ('telegram.reports', 'bool', True),  # send scheduled reports to the owner's own Telegram (own bot)
+    # Chat with channels from Telegram (users with the features.telegram permission): messages are posted under the
+    # user's name as ordinary messages; the AI answers only when the message calls it (@Knight), as on the web.
     ('telegram.ask', 'bool', False),
-    ('telegram.ask_channels', 'bool', True),  # no longer used (channels are the only thing the bot does)
+    ('telegram.relay', 'choice:' + '|'.join(RELAY_MODES), 'knight'),
     ('telegram.rate_per_minute', 'int:1-120', 10),
-    # The next five were for answers of the AI in Telegram; kept so saved values stay valid, no longer used.
-    ('telegram.files', 'bool', True),
-    ('telegram.model', 'text', ''),
-    ('telegram.max_running', 'int:1-50', 5),
-    ('telegram.new_chat_hours', 'int:1-168', 4),
-    ('telegram.answer_minutes', 'int:1-30', 30),
-    ('telegram.blocked_channels', 'list', []),  # channel ids that cannot receive messages from Telegram
+    ('telegram.answer_minutes', 'int:1-30', 10),  # how long an answer of the AI is waited for
+    ('telegram.blocked_channels', 'list', []),  # channel ids that cannot be used from Telegram
 ]
 BY_KEY = {key: (kind, default) for key, kind, default in SETTINGS}
-LEGACY = {
-    'telegram.bot_token': 'reports.telegram.bot_token',
-    'telegram.bot_username': 'reports.telegram.bot_username',
-    'telegram.reports': 'reports.telegram.enable',
-}
 
 
 def _coerce(key: str, value):
@@ -54,6 +44,11 @@ def _coerce(key: str, value):
         if not low <= number <= high:
             raise ValueError(f'{key}: phải trong khoảng {low}–{high}')
         return number
+    if kind.startswith('choice:'):
+        choices = kind[7:].split('|')
+        if str(value) not in choices:
+            raise ValueError(f'{key}: phải là một trong {", ".join(choices)}')
+        return str(value)
     if kind == 'list':
         if isinstance(value, str):
             value = [v for v in value.replace('\n', ',').split(',')]
@@ -64,12 +59,10 @@ def _coerce(key: str, value):
 
 
 async def get_settings() -> dict:
-    stored = await Config.get_many(*BY_KEY, *LEGACY.values())
+    stored = await Config.get_many(*BY_KEY)
     values = {}
     for key, (kind, default) in BY_KEY.items():
         raw = stored.get(key)
-        if raw is None and key in LEGACY:
-            raw = stored.get(LEGACY[key])
         try:
             values[key] = _coerce(key, raw) if raw is not None else default
         except ValueError:
@@ -78,26 +71,14 @@ async def get_settings() -> dict:
 
 
 def public(values: dict) -> dict:
-    """Settings without the bot token (shown as set / not set)."""
-    out = {k: v for k, v in values.items() if BY_KEY[k][0] != 'secret'}
-    out['telegram.bot_token_set'] = bool(values.get('telegram.bot_token'))
-    return out
+    return dict(values)
 
 
 async def save_settings(changes: dict) -> dict:
-    """Validated changes saved; an empty secret keeps the saved one."""
     unknown = [k for k in changes if k not in BY_KEY]
     if unknown:
         raise ValueError('Không có cài đặt: ' + ', '.join(unknown))
-    updates = {}
-    for key, value in changes.items():
-        if BY_KEY[key][0] == 'secret' and not value:
-            continue
-        updates[key] = _coerce(key, value)
+    updates = {key: _coerce(key, value) for key, value in changes.items()}
     if updates:
         await Config.upsert(updates)
     return await get_settings()
-
-
-def bot_ready(values: dict) -> bool:
-    return bool(values.get('telegram.bot_token'))

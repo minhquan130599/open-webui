@@ -1,6 +1,6 @@
 """Telegram accounts linked to NCS AI users, one-time link codes (confirmed by a code sent by email), the state of
-each chat with the bot, the bot messages mapped to channel / chat messages, and the log of the bot's chat messages
-(deleted every day)."""
+each chat with a bot, the bot messages mapped to channel messages, and the log of the bots' chat messages (deleted
+when the owner of the bot chose so). Each user has an own bot (bots.py); the log and the map name the bot."""
 
 from __future__ import annotations
 
@@ -93,8 +93,11 @@ class TelegramSession(Base):
 
 
 class TelegramMessageMap(Base):
+    """A bot message mapped to the channel message it shows (a reply to it in Telegram answers in that thread)."""
+
     __tablename__ = 'telegram_message_map'
 
+    bot_id = Column(Text, primary_key=True)  # message ids are counted per bot
     chat_id = Column(Text, primary_key=True)
     tg_message_id = Column(BigInteger, primary_key=True)
     target = Column(Text, nullable=False)  # channel | chat
@@ -105,7 +108,10 @@ class TelegramMessageMap(Base):
     data = Column(JSON, nullable=True)  # files sent for the export buttons
     created_at = Column(BigInteger, nullable=False)
 
-    __table_args__ = (Index('ix_telegram_message_map_created', 'created_at'),)
+    __table_args__ = (
+        Index('ix_telegram_message_map_created', 'created_at'),
+        Index('ix_telegram_message_map_message', 'message_id'),
+    )
 
 
 class TelegramChatLog(Base):
@@ -113,6 +119,7 @@ class TelegramChatLog(Base):
 
     __tablename__ = 'telegram_chat_log'
 
+    bot_id = Column(Text, primary_key=True)
     chat_id = Column(Text, primary_key=True)
     tg_message_id = Column(BigInteger, primary_key=True)
     created_at = Column(BigInteger, nullable=False)
@@ -148,6 +155,7 @@ class SessionModel(BaseModel):
 class MapModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    bot_id: str
     chat_id: str
     tg_message_id: int
     target: str
@@ -231,18 +239,20 @@ class AccountTable:
             return {'linked': False, 'gone': row.created_at < now - CODE_SECONDS * 10**9}
 
     async def request_otp(self, code: str, telegram_user_id: str, chat_id: str, username: str,
-                          display_name: str) -> tuple[str, Optional[str], Optional[str]]:
-        """Start pressed with a link code: a new 6-digit code for the email, remembered (as a hash) with who asked.
+                          display_name: str, owner_id: str) -> tuple[str, Optional[str], Optional[str]]:
+        """Start pressed with a link code in the bot of `owner_id`: a new 6-digit code for the email, remembered (as a
+        hash) with who asked. A code works only in the bot of the user it was made for.
         Returns (status, otp, user_id): 'ok' (send `otp` to the account's email) | 'recent' (one was just sent to this
         Telegram) | 'already' (this Telegram is already linked to the account) | 'other' (another Telegram is
-        confirming this link) | 'locked' (too many wrong codes) | 'invalid' (unknown, used or expired)."""
+        confirming this link) | 'locked' (too many wrong codes) | 'invalid' (a code of the owner, used or expired) |
+        'foreign' (unknown, or made for another user's bot: whoever sent it gets no answer)."""
         hashed = code_hash(code)
         telegram_user_id = str(telegram_user_id)
         now = now_ns()
         async with get_async_db_context() as db:
             row = await db.get(TelegramLinkCode, hashed)
-            if not row:
-                return 'invalid', None, None
+            if not row or row.user_id != owner_id:
+                return 'foreign', None, None
             account = await db.get(TelegramAccount, telegram_user_id)
             if row.used_by:
                 if row.used_by == telegram_user_id and account and account.user_id == row.user_id:
@@ -428,32 +438,36 @@ class SessionTable:
 
 
 class MapTable:
-    async def add(self, chat_id: str, tg_message_id: int, target: str, target_id: str, message_id: str,
+    async def add(self, bot_id: str, chat_id: str, tg_message_id: int, target: str, target_id: str, message_id: str,
                   thread_id: Optional[str] = None, question: str = '', data: Optional[dict] = None) -> None:
         async with get_async_db_context() as db:
             await db.merge(
                 TelegramMessageMap(
-                    chat_id=str(chat_id), tg_message_id=int(tg_message_id), target=target, target_id=target_id,
+                    bot_id=str(bot_id), chat_id=str(chat_id), tg_message_id=int(tg_message_id), target=target, target_id=target_id,
                     message_id=message_id, thread_id=thread_id, question=(question or '')[:2000], data=data or {},
                     created_at=now_ns(),
                 )
             )
             await db.commit()
 
-    async def get(self, chat_id: str, tg_message_id: int) -> Optional[MapModel]:
+    async def get(self, bot_id: str, chat_id: str, tg_message_id: int) -> Optional[MapModel]:
         async with get_async_db_context() as db:
-            row = await db.get(TelegramMessageMap, (str(chat_id), int(tg_message_id)))
+            row = await db.get(TelegramMessageMap, (str(bot_id), str(chat_id), int(tg_message_id)))
             if not row:
                 return None
             model = MapModel.model_validate(row)
             model.data = row.data or {}
             return model
 
-    async def set_data(self, chat_id: str, tg_message_id: int, data: dict) -> None:
+    async def set_data(self, bot_id: str, chat_id: str, tg_message_id: int, data: dict) -> None:
         async with get_async_db_context() as db:
             await db.execute(
                 update(TelegramMessageMap)
-                .where(TelegramMessageMap.chat_id == str(chat_id), TelegramMessageMap.tg_message_id == int(tg_message_id))
+                .where(
+                    TelegramMessageMap.bot_id == str(bot_id),
+                    TelegramMessageMap.chat_id == str(chat_id),
+                    TelegramMessageMap.tg_message_id == int(tg_message_id),
+                )
                 .values(data=data)
             )
             await db.commit()
@@ -468,18 +482,20 @@ class MapTable:
 
 
 class ChatLogTable:
-    async def add(self, chat_id, tg_message_id) -> None:
+    async def add(self, bot_id: str, chat_id, tg_message_id) -> None:
         async with get_async_db_context() as db:
-            await db.merge(TelegramChatLog(chat_id=str(chat_id), tg_message_id=int(tg_message_id), created_at=now_ns()))
+            await db.merge(
+                TelegramChatLog(bot_id=str(bot_id), chat_id=str(chat_id), tg_message_id=int(tg_message_id), created_at=now_ns())
+            )
             await db.commit()
 
-    async def before(self, before: int, limit: int = 20000) -> dict[str, list[tuple[int, int]]]:
-        """Logged messages older than `before`, by chat: (message id, logged at)."""
+    async def before(self, bot_id: str, before: int, limit: int = 20000) -> dict[str, list[tuple[int, int]]]:
+        """Messages of one bot logged before `before`, by chat: (message id, logged at)."""
         async with get_async_db_context() as db:
             rows = (
                 await db.execute(
                     select(TelegramChatLog.chat_id, TelegramChatLog.tg_message_id, TelegramChatLog.created_at)
-                    .where(TelegramChatLog.created_at < before)
+                    .where(TelegramChatLog.bot_id == str(bot_id), TelegramChatLog.created_at < before)
                     .order_by(TelegramChatLog.created_at)
                     .limit(limit)
                 )
@@ -489,20 +505,31 @@ class ChatLogTable:
             out.setdefault(chat_id, []).append((int(message_id), int(created_at)))
         return out
 
-    async def forget(self, chat_id: str, message_ids: list[int]) -> None:
+    async def forget(self, bot_id: str, chat_id: str, message_ids: list[int]) -> None:
         if not message_ids:
             return
         async with get_async_db_context() as db:
             await db.execute(
                 delete(TelegramChatLog).where(
-                    TelegramChatLog.chat_id == str(chat_id), TelegramChatLog.tg_message_id.in_(message_ids)
+                    TelegramChatLog.bot_id == str(bot_id),
+                    TelegramChatLog.chat_id == str(chat_id),
+                    TelegramChatLog.tg_message_id.in_(message_ids),
                 )
             )
             await db.execute(
                 delete(TelegramMessageMap).where(
-                    TelegramMessageMap.chat_id == str(chat_id), TelegramMessageMap.tg_message_id.in_(message_ids)
+                    TelegramMessageMap.bot_id == str(bot_id),
+                    TelegramMessageMap.chat_id == str(chat_id),
+                    TelegramMessageMap.tg_message_id.in_(message_ids),
                 )
             )
+            await db.commit()
+
+    async def forget_bot(self, bot_id: str) -> None:
+        """The bot was removed or replaced: what it logged can no longer be deleted by it."""
+        async with get_async_db_context() as db:
+            await db.execute(delete(TelegramChatLog).where(TelegramChatLog.bot_id == str(bot_id)))
+            await db.execute(delete(TelegramMessageMap).where(TelegramMessageMap.bot_id == str(bot_id)))
             await db.commit()
 
 

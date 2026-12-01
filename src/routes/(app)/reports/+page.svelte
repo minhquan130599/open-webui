@@ -783,13 +783,7 @@
 													{#if !links.some((l) => l.chat_type === 'account')}
 														<TelegramAccountLink compact on:linked={onAccountLinked} />
 													{/if}
-													<button
-														type="button"
-														class="w-fit rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs transition hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-850"
-														on:click={startLink}
-													>
-														+ {$i18n.t('Add another Telegram (invite link)')}
-													</button>
+													<p class="text-xs text-gray-500">{$i18n.t('Reports go to your own Telegram, through your own bot (Settings → Account → Telegram).')}</p>
 												{/if}
 											</div>
 										{/if}

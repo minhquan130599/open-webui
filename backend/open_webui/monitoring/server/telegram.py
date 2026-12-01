@@ -1,5 +1,5 @@
-"""Monitor page for the Telegram bot (scheduled reports + asking the AI): status for the page login; settings,
-bot check and linked accounts behind the admin edit session, like the other settings."""
+"""Monitor page for Telegram (each user's own bot): status for the page login; settings, users' bots and linked
+accounts behind the admin edit session, like the other settings."""
 
 from typing import Any
 
@@ -42,15 +42,12 @@ async def save_settings(form: SettingsForm, token: str = Depends(require_session
     return _result(await webui('/telegram/settings', method='POST', json_body={'changes': form.changes}, timeout=30))
 
 
-class TestForm(BaseModel):
-    token: str = ''
-
-
-@router.post('/api/admin/telegram/test')
-async def test_bot(form: TestForm, token: str = Depends(require_session)):
+@router.delete('/api/admin/telegram/bots/{user_id}')
+async def remove_bot(user_id: str, token: str = Depends(require_session)):
+    """Stop a user's own bot (its token is deleted; the user enters a new one)."""
     from open_webui.monitoring.server.app import webui
 
-    return _result(await webui('/telegram/test', method='POST', json_body={'token': form.token}, timeout=30))
+    return _result(await webui(f'/telegram/bots/{user_id}', method='DELETE'))
 
 
 @router.get('/api/admin/telegram/accounts')
