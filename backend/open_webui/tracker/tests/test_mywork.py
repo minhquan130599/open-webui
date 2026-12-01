@@ -202,17 +202,19 @@ async def test_reminder_emails_one_per_person(monkeypatch):
 
     monkeypatch.setattr(mailer, 'send', fake_send)
     monkeypatch.setattr(mailer, '_access_token', fake_token)
-    await Config.upsert(
-        {
-            'notifications.enable': True,
-            'channels.enable': True,
-            mailer.ENABLE_KEY: True,
-            mailer.SENDER_KEY: 'ncs-ai@t.local',
-            mailer.TENANT_KEY: 't',
-            mailer.CLIENT_ID_KEY: 'c',
-            mailer.CLIENT_SECRET_KEY: 's',
-        }
-    )
+    test_values = {
+        'notifications.enable': True,
+        'channels.enable': True,
+        mailer.ENABLE_KEY: True,
+        mailer.SENDER_KEY: 'ncs-ai@t.local',
+        mailer.TENANT_KEY: 't',
+        mailer.CLIENT_ID_KEY: 'c',
+        mailer.CLIENT_SECRET_KEY: 's',
+    }
+    # The test may run against a real database (a test server): what it changes is put back as it was afterwards,
+    # so the real email sender is never left pointing at the test address.
+    saved = await Config.get_many(*test_values)
+    await Config.upsert(test_values)
     tag = uuid.uuid4().hex[:4]
     owner = await Users.insert_new_user(str(uuid.uuid4()), f'Chủ {tag}', f'{uuid.uuid4().hex}@t.local', role='user')
     an = await Users.insert_new_user(str(uuid.uuid4()), f'An {tag}', f'an{tag}@t.local', role='user')
@@ -238,4 +240,4 @@ async def test_reminder_emails_one_per_person(monkeypatch):
         await reminders.send_due_reminders(day_before=True)
         assert not [m for m in sent if m[0] in (an.email, binh.email)], 'no second email for the same reminders'
     finally:
-        await Config.upsert({mailer.ENABLE_KEY: False})
+        await Config.upsert({key: saved.get(key) if saved.get(key) is not None else '' for key in test_values})
