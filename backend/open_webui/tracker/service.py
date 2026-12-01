@@ -1347,6 +1347,15 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             state, merged = apply_delta(
                 state, delta, ref_map, day, archived_keys, archive_by_id, group_ns, reopened, ref_days
             )
+            # A message asked to cancel an item ("Trạng thái: Hủy"): the item waits for a manager, who confirms by
+            # deleting it there or adds it back; it is out of the progress and the reports meanwhile.
+            for request in delta.huy:
+                cancelled = next((i for i in state.hang_muc if i.id == request['id']), None)
+                if cancelled is None:
+                    continue
+                state.hang_muc = [i for i in state.hang_muc if i is not cancelled]
+                pending.append(to_review(cancelled, f'Tin nhắn đề nghị hủy việc này: {request["ly_do"] or "không nêu lý do"}'))
+                counts['de_nghi_huy'] = counts.get('de_nghi_huy', 0) + 1
             for item in state.hang_muc:
                 if item.id in changed_groups:
                     item.nhom = changed_groups[item.id].group

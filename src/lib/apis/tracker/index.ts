@@ -9,8 +9,9 @@ export type TrackerWorkItem = {
 	trang_thai: 'chua_bat_dau' | 'dang_lam' | 'bi_chan' | 'tam_dung' | 'hoan_thanh';
 	tien_do: number | null;
 	han: string | null;
+	han_gio?: string | null; // time of the deadline (HH:MM) when the message gave one
 	vuong_mac: string | null;
-	chi_tiet?: string[]; // short points that do not fit the name (from imported files)
+	chi_tiet?: string[]; // short points (from imported files) and the latest report: result, next step, helpers
 	chua_giao?: boolean; // asked for in a file but nobody has taken it on yet
 	nhom?: string | null; // role / team it was given to ("AM", "Cả nhóm")
 	ben_ngoai?: string[]; // owners outside the company (a customer, a partner)

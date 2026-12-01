@@ -36,6 +36,7 @@ STATUS_LABELS = {
 RISK_LEVELS = ('thap', 'trung_binh', 'cao')
 RISK_LABELS = {'thap': 'Thấp', 'trung_binh': 'Trung bình', 'cao': 'Cao'}
 
+CANCELLED = ('cancelled', 'canceled', 'huy')
 _STATUS_ALIASES = {
     'todo': 'chua_bat_dau',
     'not_started': 'chua_bat_dau',
@@ -124,6 +125,43 @@ class _Entry(BaseModel):
         return _clean_list(value)
 
 
+MAX_DETAILS = 8
+
+
+def clean_time(value) -> Optional[str]:
+    """'17:00', '9h', '9:5' -> 'HH:MM'; anything that is not a time of day -> None (a format check of the value)."""
+    text = (_clean_text(value) or '').lower().replace('h', ':').replace('g', ':').rstrip(':')
+    hour, _, minute = text.partition(':')
+    if not hour.isdigit() or (minute and not minute.isdigit()):
+        return None
+    h, m = int(hour), int(minute or 0)
+    return f'{h:02d}:{m:02d}' if 0 <= h <= 23 and 0 <= m <= 59 else None
+
+
+# What a report states, written into the item's details by apply_delta under these labels; a newer report replaces the
+# line with the same label (the label is written by code, so it is found again by its exact start).
+RESULT_LABEL, OUTPUT_LABEL, NEXT_LABEL, HELPERS_LABEL = 'Kết quả báo cáo', 'Đầu ra:', 'Tiếp theo:', 'Phối hợp:'
+
+
+def report_details(details: list[str], day: str, result=None, next_step=None, helpers=None, output=None) -> list[str]:
+    """The item's details with what a report states: the latest result (dated), output, next step and the people
+    helping, each replacing the line it had before; the other details are kept after them."""
+    stamp = f' {day[8:10]}/{day[5:7]}' if day and len(day) >= 10 else ''
+    names = ', '.join(n for n in helpers or [] if str(n).strip())
+    fresh = [
+        (RESULT_LABEL, f'{RESULT_LABEL}{stamp}: {result}' if result else ''),
+        (OUTPUT_LABEL, f'{OUTPUT_LABEL} {output}' if output else ''),
+        (NEXT_LABEL, f'{NEXT_LABEL} {next_step}' if next_step else ''),
+        (HELPERS_LABEL, f'{HELPERS_LABEL} {names}' if names else ''),
+    ]
+    written = [(label, line[:300]) for label, line in fresh if line]
+    if not written:
+        return details
+    labels = {label for label, _ in written}
+    kept = [d for d in details if not any(d.startswith(label) for label in labels)]
+    return [*(line for _, line in written), *kept][:MAX_DETAILS]
+
+
 class WorkItem(_Entry):
     # Assigned by apply_delta / ensure_item_ids, never trusted from the LLM for new items.
     id: Optional[str] = None
@@ -137,8 +175,11 @@ class WorkItem(_Entry):
     trang_thai: Literal['chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung', 'hoan_thanh'] = 'dang_lam'
     tien_do: Optional[int] = None
     han: Optional[str] = None
+    # Time of the deadline when the message gives one ("05/12/2026, 17:00" -> "17:00"); the day stays in han.
+    han_gio: Optional[str] = None
     vuong_mac: Optional[str] = None
-    # Short points that do not fit the name (from imported files); the name stays short, nothing is lost.
+    # Short points that do not fit the name (from imported files), and the latest result, next step and the people
+    # helping as the reports state them ("Kết quả 03/12: …", "Tiếp theo: …", "Phối hợp: …"); nothing is lost.
     chi_tiet: list[str] = Field(default_factory=list)
     # Asked for (by a customer, in a file) but nobody has taken it on yet: no owner, no due date until assigned.
     chua_giao: bool = False
@@ -167,7 +208,12 @@ class WorkItem(_Entry):
     @field_validator('chi_tiet', mode='before')
     @classmethod
     def _details(cls, value):
-        return [text[:300] for text in _clean_list(value)][:6]
+        return [text[:300] for text in _clean_list(value)][:MAX_DETAILS]
+
+    @field_validator('han_gio', mode='before')
+    @classmethod
+    def _due_time(cls, value):
+        return clean_time(value)
 
     @field_validator('chua_giao', mode='before')
     @classmethod
@@ -351,6 +397,20 @@ class NewItem(WorkItem):
     # apart, nor see that "PV khách CG10173" is "Phỏng vấn khách hàng CG10173".
     viec_cu: Optional[str] = Field(default=None, exclude=True)
     quan_he: Optional[Literal['cung_viec', 'lap_lai', 'mo_lai']] = Field(default=None, exclude=True)
+    ket_qua: Optional[str] = Field(default=None, exclude=True)
+    tiep_theo: Optional[str] = Field(default=None, exclude=True)
+    dau_ra: Optional[str] = Field(default=None, exclude=True)
+    phoi_hop: list[str] = Field(default_factory=list, exclude=True)
+
+    @field_validator('ket_qua', 'tiep_theo', 'dau_ra', mode='before')
+    @classmethod
+    def _report(cls, value):
+        return (_clean_text(value) or '')[:300] or None
+
+    @field_validator('phoi_hop', mode='before')
+    @classmethod
+    def _helpers(cls, value):
+        return _clean_list(value)[:8]
 
     @field_validator('han', mode='before')
     @classmethod
@@ -404,6 +464,27 @@ class ItemChange(BaseModel):
     # For a closed item the model was shown: the same work again ("cung_viec"), done again ("lap_lai"), not finished
     # after all ("mo_lai"). The service turns such a change into the matching new item.
     quan_he: Optional[str] = None
+    han_gio: Optional[str] = None
+    ket_qua: Optional[str] = None
+    tiep_theo: Optional[str] = None
+    dau_ra: Optional[str] = None
+    phoi_hop: list[str] = Field(default_factory=list)
+    ly_do_huy: Optional[str] = None
+
+    @field_validator('han_gio', mode='before')
+    @classmethod
+    def _due_time(cls, value):
+        return clean_time(value)
+
+    @field_validator('ket_qua', 'tiep_theo', 'dau_ra', 'ly_do_huy', mode='before')
+    @classmethod
+    def _report(cls, value):
+        return (_clean_text(value) or '')[:300] or None
+
+    @field_validator('phoi_hop', mode='before')
+    @classmethod
+    def _helpers(cls, value):
+        return _clean_list(value)[:8]
 
     @field_validator('id', mode='before')
     @classmethod
@@ -498,12 +579,14 @@ def from_answer(data):
         entry = _present({
             'ten': task.get('title'), 'han': task.get('due'), 'trang_thai': task.get('status'),
             'tien_do': task.get('progress'), 'vuong_mac': task.get('blocker'), 'nguon': task.get('source'),
-            'giao_cho': _owner(task.get('owner')),
+            'giao_cho': _owner(task.get('owner')), 'han_gio': task.get('due_time'), 'ket_qua': task.get('result'),
+            'tiep_theo': task.get('next'), 'dau_ra': task.get('output'), 'phoi_hop': task.get('helpers'),
         })
         task_id = str(task.get('id') or '').strip().lstrip('#')
         if task_id:
-            changes.append({**entry, 'id': task_id, 'quan_he': _RELATIONS.get(str(task.get('relation') or '').lower())})
-        else:
+            changes.append({**entry, 'id': task_id, 'quan_he': _RELATIONS.get(str(task.get('relation') or '').lower()),
+                            **_present({'ly_do_huy': task.get('cancel_reason')})})
+        elif str(task.get('status') or '').strip().lower() != 'cancelled':  # a new task cancelled at once: nothing to track
             new.append(entry)
 
     def listed(key: str, build) -> list:
@@ -537,9 +620,15 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed); omit 
   "relation": "only with the id of a closed task: same|repeat|reopen",
   "title": "tên việc (new task; for a listed task only to rename it)",
   "due": "YYYY-MM-DD, only when the message states a deadline",
-  "status": "todo|doing|blocked|paused|done, only when the message says so",
+  "due_time": "HH:MM, only when the deadline has a time",
+  "status": "todo|doing|blocked|paused|done|cancelled, only when the message says so",
+  "cancel_reason": "căn cứ / lý do hủy, with status cancelled",
   "progress": "number 0-100, only when the message gives a percentage",
   "blocker": "vướng mắc, only when stated",
+  "result": "kết quả đã đạt trong tin, only when stated",
+  "output": "kết quả đầu ra / sản phẩm bàn giao, only when stated",
+  "next": "kế hoạch / bước tiếp theo, only when stated",
+  "helpers": ["người / đơn vị phối hợp (not owners), only when stated"],
   "owner": {"type": "none|named|role|everyone|self", "names": ["tên như trong tin"], "role": "AM", "outside": ["bên ngoài công ty phải làm"], "replace": true},
   "source": ["m1"]}],
  "merge": [{"keep": "id", "drop": ["id"]}],
@@ -580,6 +669,9 @@ class StateDelta(BaseModel):
     # Messages the model says create or change no work, with why (service._cover_messages: every message has an
     # outcome, a message with none is asked about again).
     khong_viec: dict[str, str] = Field(default_factory=dict)
+    # Filled by apply_delta: items a message asked to cancel ({'id', 'ly_do', 'nguon'}); the service moves them to the
+    # waiting list for a manager to confirm (deleting them there) or to add back.
+    huy: list[dict] = Field(default_factory=list)
     tom_tat_lo: str = ''
 
     @field_validator('tong_quan', mode='before')
@@ -844,13 +936,20 @@ def apply_delta(
         if change.phu_trach is not None:
             item.phu_trach = change.phu_trach
             item.chua_giao = item.chua_giao and not change.phu_trach
-        _set_status(item, change.trang_thai, day)
+        if (change.trang_thai or '').lower() in CANCELLED:
+            # A message asks to cancel the work: never done by the model; the item waits for a manager (service).
+            delta.huy.append({'id': item.id, 'ly_do': change.ly_do_huy or '', 'nguon': list(change.nguon)})
+        else:
+            _set_status(item, change.trang_thai, day)
         if change.tien_do is not None:
             item.tien_do = change.tien_do
         if change.han:
             item.han = due_date(change.han, day) or item.han
+        if change.han_gio:
+            item.han_gio = change.han_gio
         if change.vuong_mac is not None:
             item.vuong_mac = change.vuong_mac or None
+        item.chi_tiet = report_details(item.chi_tiet, day, change.ket_qua, change.tiep_theo, change.phoi_hop, change.dau_ra)
         item.nguon = _add_sources(item.nguon, _map_refs(change.nguon, ref_map))
         item.cap_nhat_luc = day
 
@@ -883,7 +982,9 @@ def apply_delta(
         if new.tien_do is not None:
             existing.tien_do = new.tien_do
         existing.han = due_date(new.han, day) or existing.han
+        existing.han_gio = new.han_gio or existing.han_gio
         existing.vuong_mac = new.vuong_mac or existing.vuong_mac
+        existing.chi_tiet = report_details(existing.chi_tiet, day, new.ket_qua, new.tiep_theo, new.phoi_hop, new.dau_ra)
         existing.nguon = _add_sources(existing.nguon, sources)
         existing.cap_nhat_luc = day
 
@@ -894,7 +995,8 @@ def apply_delta(
                 'id': new_item_id(),
                 'phu_trach_ids': [],
                 'han': due_date(new.han, day),
-                'chi_tiet': [*new.chi_tiet, note] if note else list(new.chi_tiet),
+                'chi_tiet': report_details([*new.chi_tiet, note] if note else list(new.chi_tiet), day, new.ket_qua,
+                                           new.tiep_theo, new.phoi_hop, new.dau_ra),
                 'nguon': sources[-MAX_SOURCES:],
                 'tao_luc': day,
                 'cap_nhat_luc': day,

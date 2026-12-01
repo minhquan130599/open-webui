@@ -270,7 +270,7 @@
 			};
 		if (days <= 1)
 			return {
-				text: days === 0 ? $i18n.t('Today') : $i18n.t('Tomorrow'),
+				text: `${days === 0 ? $i18n.t('Today') : $i18n.t('Tomorrow')}${item.han_gio ? ` ${item.han_gio}` : ''}`,
 				className: 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300'
 			};
 		return {
@@ -1064,7 +1064,7 @@
 									{#if tag}
 										<span
 											class="whitespace-nowrap rounded-full px-1.5 py-0.5 text-[0.6875rem] {tag.className}"
-											title={item.han ? dayjs(item.han).format('DD/MM/YYYY') : ''}>{tag.text}</span
+											title={item.han ? `${dayjs(item.han).format('DD/MM/YYYY')}${item.han_gio ? ` ${item.han_gio}` : ''}` : ''}>{tag.text}</span
 										>
 									{:else if !item.han && !isDone(item)}
 										<span class="text-[0.6875rem] text-gray-400">{$i18n.t('No due date')}</span>
