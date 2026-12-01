@@ -69,7 +69,8 @@ DOC_PROMPT = """Tài liệu "{name}", phần {index}/{total}{pages}. Hôm nay l�
 Liệt kê MỌI đầu việc trong phần này (việc phải làm, nhiệm vụ được giao, hạng mục đang triển khai, việc đã xong),
 kể cả khi danh sách dài, cùng các quyết định và rủi ro. Mỗi việc một mục, không gộp nhiều việc làm một.
 Nghĩa vụ chung được trích từ luật, quy định, quy trình chung không phải đầu việc của dự án.
-"ten" tóm tắt tối đa 15 từ, bắt đầu bằng động từ; ý phụ đưa vào "chi_tiet". Người phụ trách, hạn, tiến độ chỉ ghi khi
+"ten" tóm tắt tối đa 15 từ, bắt đầu bằng động từ, giữ mã dự án / hợp đồng, tên đơn vị, khách hàng, địa bàn của việc
+để phân biệt các việc cùng loại; ý phụ đưa vào "chi_tiet". Người phụ trách, hạn, tiến độ chỉ ghi khi
 văn bản nêu rõ. "phu_trach" là người được giao làm việc; người / bộ phận ghi ở cột hoặc câu "phối hợp", "hỗ trợ", người
 góp ý, khách hàng, đầu mối phía khách, người duyệt không phải người phụ trách: người phối hợp ghi vào "phoi_hop". Tài
 liệu là kế hoạch của một người (tiêu đề, đầu trang hoặc tên file ghi tên người đó) mà dòng không ghi riêng người được
@@ -106,7 +107,8 @@ việc của cả phần sau khi đọc lại. Trả về đúng một JSON cùn
 """ + ITEM_FORMAT
 
 SAME_PROMPT = """Các cặp đầu việc dưới đây có tên gần giống nhau. Với mỗi cặp, cho biết có phải CÙNG MỘT việc không
-(cùng nội dung công việc, chỉ khác cách viết hoặc đã cập nhật thêm).
+(cùng nội dung công việc, chỉ khác cách viết hoặc đã cập nhật thêm). Cùng một bước nhưng cho hợp đồng, dự án, khách hàng
+hay địa bàn khác (ghi trong ngoặc) là hai việc khác nhau.
 {pairs}
 Trả về đúng một JSON: {{"cung_viec": [số thứ tự các cặp là cùng một việc]}}"""
 
@@ -264,31 +266,34 @@ async def same_tasks(pairs: list[tuple[str, str]]) -> set[int]:
     return same
 
 
+def _described(item: dict) -> str:
+    """The name with its details: two tasks of the same name for different contracts / places differ here."""
+    details = '; '.join(item.get('chi_tiet') or [])
+    return f'{item["ten"]} ({details})' if details else item['ten']
+
+
 async def dedupe_items(items: list[dict]) -> list[dict]:
-    """Repeats inside one file (a second read listing a task again, a summary repeating the body): the same table
-    key or the same name is one task; names only alike are one task when the model says so. The fuller one stays."""
+    """Repeats inside one file (a second read listing a task again, a summary repeating the body). Only the same table
+    row read twice (same key: sheet and row) is merged by code, since it is the same cell. Any other repeat, the same
+    name included, is one task only when the model says so, shown with its details (the same step for another
+    contract is another task). The fuller one stays."""
     kept: list[dict] = []
     pending: list[tuple[dict, dict]] = []
     for item in items:
-        twin = next(
-            (
-                k for k in kept
-                if (item.get('khoa') and item.get('khoa') == k.get('khoa'))
-                or (not item.get('khoa') and not k.get('khoa') and normalize_key(item['ten']) == normalize_key(k['ten']))
-            ),
-            None,
-        )
+        twin = next((k for k in kept if item.get('khoa') and item.get('khoa') == k.get('khoa')), None)
         if twin:
             _fill(twin, item)
             continue
         alike = None if item.get('khoa') else next(
-            (k for k in kept if not k.get('khoa') and similarity(item['ten'], k['ten']) >= 0.6), None
+            (k for k in kept if not k.get('khoa') and (
+                normalize_key(item['ten']) == normalize_key(k['ten']) or similarity(item['ten'], k['ten']) >= 0.6)),
+            None,
         )
         kept.append(item)
         if alike:
             pending.append((item, alike))
     if pending:
-        same = await same_tasks([(a['ten'], b['ten']) for a, b in pending])
+        same = await same_tasks([(_described(a), _described(b)) for a, b in pending])
         for index in sorted(same, reverse=True):
             item, twin = pending[index]
             _fill(twin, item)
