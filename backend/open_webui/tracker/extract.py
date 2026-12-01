@@ -26,7 +26,7 @@ from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, normalize
 
 log = logging.getLogger(__name__)
 
-EXTRACT_VERSION = 31
+EXTRACT_VERSION = 32
 SEGMENT_CHARS = 12_000
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
@@ -49,7 +49,8 @@ IMAGE_TEXT_PROMPT = (
 )
 
 ITEM_FORMAT = """{{"hang_muc": [{{"ten": "tên việc ngắn gọn, đủ nghĩa",
-  "phu_trach": ["tên người hoặc đơn vị được giao, bỏ danh xưng và mô tả kèm theo (vd 'anh Việt system onsite' -> 'Việt')"],
+  "phu_trach": ["tên người hoặc đơn vị ĐƯỢC GIAO làm, bỏ danh xưng và mô tả kèm theo (vd 'anh Việt system onsite' -> 'Việt')"],
+  "phoi_hop": ["người / bộ phận chỉ phối hợp, hỗ trợ việc, không phải người được giao"],
   "han": "YYYY-MM-DD hoặc null",
   "han_goc": "chép đúng chữ ghi hạn trong văn bản hoặc null",
   "trang_thai": "chua_bat_dau|dang_lam|bi_chan|tam_dung|hoan_thanh", "tien_do": số phần trăm hoặc null,
@@ -69,7 +70,10 @@ Liệt kê MỌI đầu việc trong phần này (việc phải làm, nhiệm v�
 kể cả khi danh sách dài, cùng các quyết định và rủi ro. Mỗi việc một mục, không gộp nhiều việc làm một.
 Nghĩa vụ chung được trích từ luật, quy định, quy trình chung không phải đầu việc của dự án.
 "ten" tóm tắt tối đa 15 từ, bắt đầu bằng động từ; ý phụ đưa vào "chi_tiet". Người phụ trách, hạn, tiến độ chỉ ghi khi
-văn bản nêu rõ.
+văn bản nêu rõ. "phu_trach" là người được giao làm việc; người / bộ phận ghi ở cột hoặc câu "phối hợp", "hỗ trợ", người
+góp ý, khách hàng, đầu mối phía khách, người duyệt không phải người phụ trách: người phối hợp ghi vào "phoi_hop". Tài
+liệu là kế hoạch của một người (tiêu đề, đầu trang hoặc tên file ghi tên người đó) mà dòng không ghi riêng người được
+giao thì để "phu_trach" rỗng: hệ thống hỏi xem kế hoạch là của ai.
 Dòng [trang N] đánh dấu trang bắt đầu. Trả về đúng một JSON:
 """ + ITEM_FORMAT + """
 Không suy diễn thông tin không có trong văn bản: thiếu thì để null hoặc []. Không có gì thì trả về các danh sách rỗng."""
@@ -195,11 +199,22 @@ def _clean_item(raw: dict) -> Optional[dict]:
     data['han_goc'] = str(raw.get('han_goc') or '').strip()[:60] or None
     data['tien_do_goc'] = str(raw.get('tien_do_goc') or '').strip()[:60] or None
     data['chi_tiet'] = [str(d).strip()[:300] for d in raw.get('chi_tiet') or [] if str(d).strip()][:3]
+    helpers = support_of(raw)
+    if helpers:
+        data['chi_tiet'].append(helpers)
     page = raw.get('trang')
     data['trang'] = int(page) if str(page or '').strip().isdigit() else None
     if not raw.get('trang_thai'):
         data['trang_thai'] = 'chua_bat_dau' if not data['tien_do'] else 'dang_lam'
     return data
+
+
+def support_of(raw: dict) -> str:
+    """The people the model read as only helping ("người phối hợp"): kept as a detail of the item, never as owners."""
+    names = [' '.join(str(n).split()) for n in raw.get('phoi_hop') or [] if str(n).strip()] if isinstance(raw, dict) else []
+    owners = {normalize_key(o) for o in raw.get('phu_trach') or [] if isinstance(o, str)} if isinstance(raw, dict) else set()
+    names = [n for n in dict.fromkeys(names) if normalize_key(n) not in owners][:8]
+    return f'Phối hợp: {", ".join(names)}'[:300] if names else ''
 
 
 def check_against_text(item: dict, text: str) -> dict[str, int]:
@@ -506,6 +521,8 @@ kỳ, dự án) áp dụng cho các dòng, và dòng nào là việc. Mỗi dòn
   "Việt"; "Long (BE)" → "Long"). Người góp ý, người yêu cầu, khách hàng, đầu mối phía khách, người duyệt không phải người
   phụ trách; câu mô tả cách làm ("PM phối hợp") không phải giao việc. Ô nhiều tên ("BA / FE Lead", "Hà, Nam") tách từng
   tên. "nhom": những tên trong "phu_trach" là team, phòng ban hoặc chức vụ.
+- "phoi_hop": người / team chỉ phối hợp, hỗ trợ (cột "người phối hợp", "bộ phận hỗ trợ"...), không phải người được giao;
+  không đưa họ vào "phu_trach".
 - "han_goc": chép đúng chữ ghi hạn của việc; "han": ngày đó dạng YYYY-MM-DD. Hạn không phải một ngày ("Hàng tháng",
   "Khi đóng dự án") thì "han" null và ghi vào chi tiết. Ngày bắt đầu không phải hạn. Excel có thể đã đảo ngày / tháng
   (ô 2026-02-11 trong khi các ô khác là tháng 11): khi chắc chắn, ghi ngày đúng vào "han" và chép ô gốc vào "han_goc".
@@ -522,7 +539,7 @@ Trả về đúng một JSON:
 {{"sheet_khong_doc": [{{"sheet": "...", "ly_do": "..."}}],
  "khong_phai_viec": [{{"sheet": "...", "dong": [12, 13]}}],
  "viec": [{{"sheet": "...", "dong": 19, "cac_dong": [], "ma": "... hoặc null", "ten": "...", "chi_tiet": ["..."],
-           "phu_trach": ["..."], "nhom": ["..."], "han_goc": "... hoặc null", "han": "YYYY-MM-DD hoặc null",
+           "phu_trach": ["..."], "nhom": ["..."], "phoi_hop": ["..."], "han_goc": "... hoặc null", "han": "YYYY-MM-DD hoặc null",
            "trang_thai": "... hoặc null", "tien_do": số hoặc null, "tien_do_goc": "... hoặc null",
            "hoan_thanh_goc": "... hoặc null", "hoan_thanh_luc": "YYYY-MM-DD hoặc null", "vuong_mac": "... hoặc null"}}],
  "de_xuat": [{{"sheet": "...", "dong": 19, "ten": "...", "yeu_cau": "..."}}]}}"""
@@ -1207,10 +1224,14 @@ def _checked_task(
             if progress is not None else 'chua_bat_dau'
         )
     code = ' '.join(str(raw.get('ma') or '').split())[:80]
+    details = [' '.join(str(d).split())[:300] for d in raw.get('chi_tiet') or [] if str(d).strip()][:MAX_DETAILS]
+    helpers = support_of({**raw, 'phoi_hop': [h for h in raw.get('phoi_hop') or [] if _written_in(' '.join(str(h).split()), folded)]})
+    if helpers:
+        details.append(helpers)
     return {
         'sheet': sheet_name, 'dong': number, 'cac_dong': rows[1:], 'ma': code if code and _written_in(code, folded) else None,
         'ten': title,
-        'chi_tiet': [' '.join(str(d).split())[:300] for d in raw.get('chi_tiet') or [] if str(d).strip()][:MAX_DETAILS],
+        'chi_tiet': details,
         'phu_trach': owners, 'doi_nhom': teams, 'chua_khop': unmatched, 'han': due, 'trang_thai': status, 'tien_do': progress,
         'hoan_thanh_luc': done if status == 'hoan_thanh' else None,
         'vuong_mac': ' '.join(str(raw.get('vuong_mac') or '').split())[:300] or None,

@@ -81,9 +81,11 @@ Dòng nào là việc cần theo dõi? {note}
 - Dòng không ghi vào mục nào là bỏ qua. Chỉ bỏ dòng đã hủy hoặc không phải việc, và dòng tiêu đề nhóm của các bước
   con bên dưới khi các bước con đó đã được chọn.
 - Mỗi mã dòng nằm trong nhiều nhất một mục.
-- "owner_if_missing": dòng không ghi người phụ trách là việc của ai, theo tin nhắn, trao đổi quanh đó và tên tệp: "self" khi người gửi
-  báo cáo / cập nhật việc của chính mình ("báo cáo của em"); "named" khi tin hoặc tên tệp nêu người / nhóm khác
-  ("names" chép đúng như trong tin hoặc tên tệp); "none" khi không rõ.
+- "owner_if_missing": dòng không ghi người được giao (kể cả dòng chỉ ghi người phối hợp, hỗ trợ) là việc của ai, theo
+  tin nhắn, trao đổi quanh đó và tên tệp: "self" khi người gửi báo cáo / cập nhật việc của chính mình ("báo cáo của em",
+  "file công việc của tôi"); "named" khi tin hoặc tên tệp nêu đây là kế hoạch / việc của người hoặc nhóm khác ("file công
+  việc của nhân sự A", "KHCV_Tháng 12_A") ("names" chép đúng như trong tin hoặc tên tệp); "none" khi không rõ. Người
+  phối hợp không phải người được giao.
 Chỉ ghi mã dòng và id, không chép lại nội dung. Trả về JSON đúng thứ tự:
 {{"reason": "...", "owner_if_missing": {{"type": "self|named|none", "names": []}},
  "existing": {{"f3": "<id>"}}, "closed": {{"f4": "<id>"}}, "reopen": {{"f5": "<id>"}}, "new": {{"<đối tượng>": ["f1", "f2"]}},
@@ -456,6 +458,7 @@ def apply_choices(
                 item = _item_from_row(row, value, message_id, day, ctx, sender_id)
                 if owners and not item.phu_trach:
                     _give(item, owners)
+                _drop_owner_label(item, value)
                 if kind == 'planned':
                     review.append(to_review(item, f'Bước dự kiến trong tệp {file_name}, chưa triển khai'))
                     counts['planned'] += 1
@@ -495,6 +498,15 @@ def _reopen(state, row: dict, entry: dict, message_id: str, day: str, ctx, sende
     item.ten = entry.get('ten') or item.ten
     item.chi_tiet = [*item.chi_tiet[:5], f'Mở lại việc đã {"hủy" if entry.get("archive_kind") == "huy" else "đóng"} ngày {closed_on}: {entry.get("ten")}']
     state.hang_muc.append(item)
+
+
+def _drop_owner_label(item: WorkItem, label: str) -> None:
+    """The group the model gave the row is added to the title to tell apart tasks of the same name ("… – OPP12"); when
+    the group is the person the task is given to, it says nothing the owner does not, and is taken off again."""
+    suffix = f' – {label}' if label else ''
+    owners = {normalize_key(n) for n in item.phu_trach}
+    if suffix and item.ten.endswith(suffix) and normalize_key(label) in owners:
+        item.ten = item.ten[: -len(suffix)]
 
 
 def _sources(row: dict, message_id: str) -> list[str]:

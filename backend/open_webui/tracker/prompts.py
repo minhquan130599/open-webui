@@ -28,7 +28,7 @@ SYSTEM_PROMPT = """Bạn theo dõi tiến độ dự án; mỗi kênh chat là m
    - named: người được nêu tên / @tag phải làm; "names" chép đúng như trong tin. Người được xin ý kiến, được báo cáo, được hỏi, được trao đổi cùng hay được gửi tới không phải người làm.
    - role: giao theo chức vụ / nhóm ("các AM", "team SOC") -> "role": "AM"; không tự đoán ai giữ chức vụ.
    - everyone: chỉ khi tin giao cho tất cả ("mọi người", "toàn team").
-   - self: người gửi tự nhận hoặc tự báo việc của mình ("em làm X", "đã xin ý kiến anh Y").
+   - self: người gửi tự nhận hoặc tự báo việc của mình ("em làm X", "đã xin ý kiến anh Y"), kể cả khi người gửi liệt kê việc mình đang theo dõi, đôn đốc mà không giao cho ai; người được giục, được nhắc, được gửi danh sách để phối hợp không phải người làm.
    "outside": chỉ khi người / đơn vị ngoài công ty (khách hàng, đối tác như "PH04") là người phải làm; khách hàng được phục vụ và đầu mối phía khách không phải người làm.
    Đổi người của việc đang có: "replace": true khi giao lại / thay người (ghi người sau khi đổi); bỏ "replace" khi chỉ thêm người.
    THÀNH VIÊN KÊNH chỉ để nhận ra tên viết tắt / không dấu, không dùng để điền người. Tin phân công chức vụ ("AM: @A, @B") ghi vào "roles".
