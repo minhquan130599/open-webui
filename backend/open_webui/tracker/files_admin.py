@@ -121,6 +121,7 @@ async def rebuild_channel(channel_id: str, reread_files: bool = False) -> dict:
         if row is None:
             raise LookupError('tracker')
         _, files = await _channel_files(db, channel_id)
+        stale: list = []  # cached file readings dropped (only when the files are read again)
         if reread_files:
             # Cached extractions of the channel's files, so they are read again with the current settings.
             cached = (
