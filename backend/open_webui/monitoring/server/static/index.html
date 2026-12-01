@@ -176,7 +176,7 @@
 (() => {
   const TABS = [
     ['overview', 'Tổng quan'], ['trace', 'Chi tiết lượt'], ['load', 'Người dùng & tải'], ['tokens', 'Token'], ['models', 'Tốc độ model'], ['tools', 'Function call'],
-    ['knowledge', 'Kiến thức'], ['files', 'Xử lý file'], ['tracker', 'Tracker'], ['reports', 'Báo cáo định kỳ'], ['terminal', 'Terminal'], ['system', 'Thành phần & tài nguyên'],
+    ['knowledge', 'Kiến thức'], ['files', 'Xử lý file'], ['tracker', 'Tracker'], ['channels', 'Kênh'], ['reports', 'Báo cáo định kỳ'], ['terminal', 'Terminal'], ['system', 'Thành phần & tài nguyên'],
   ];
   const RANGES = [['1h', '1 giờ'], ['24h', '24 giờ'], ['7d', '7 ngày'], ['30d', '30 ngày'], ['90d', '90 ngày']];
   const TASK_LABELS = {
@@ -2099,7 +2099,151 @@
     load(); return true;
   }
 
-  const RENDER = { files: renderFiles, trace: renderTrace, overview: renderOverview, load: renderLoad, tokens: renderTokens, models: renderModels, tools: renderTools, knowledge: renderKnowledge, tracker: renderTracker, reports: renderReports, terminal: renderTerminal, system: renderSystem };
+
+  // ---------- Kênh: every message of a channel as on the main page, the items each one made, the totals ----------
+  // For checking a channel by hand when something looks wrong. Stored data only (no model call); the content of
+  // messages needs the reveal key or an edit session, like the review of the Tracker tab.
+  const ch = { list: null, filter: '', id: store('mon.ch') || '', data: null, error: '', loading: false, sub: 'messages', status: '', listError: '' };
+  const CH_SUBS = [['messages', 'Tin nhắn'], ['items', 'Đầu việc'], ['waiting', 'Chờ duyệt'], ['archive', 'Đã đóng / hủy'], ['flags', 'Cờ cần xem'], ['model', 'Các lượt model']];
+
+  function chBatchesHtml(d) {
+    return (d.batches || []).map((b) => {
+      const answers = (b.answers || []).filter((a) => a && a.tin).map((a) => {
+        const refs = Object.entries(a.so_tin || {}).map(([r, x]) => `${r}=${x}`).join(', ');
+        return `<div style="margin-top:6px"><div class="muted" style="font-size:11.5px">Đọc ${esc(refs)}</div><pre style="white-space:pre-wrap;font-size:11.5px;background:var(--panel2, rgba(127,127,127,.08));border-radius:8px;padding:6px 8px;max-height:360px;overflow:auto">${esc(JSON.stringify(a.thay_doi || {}, null, 2))}</pre></div>`;
+      }).join('');
+      const files = (b.files || []).filter((f) => f && f.loai).map((f) => `<div class="muted" style="font-size:11.5px;margin-top:6px">Tệp <b>${esc(f.name || f.tep || '')}</b>: ${esc((f.loai || {}).type || '')} — ${esc((f.loai || {}).reason || '')} · ${f.rows || 0} dòng, ${f.new || 0} việc mới, ${f.existing || 0} việc đã có</div>`).join('');
+      return `<details style="border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin-bottom:6px"><summary style="cursor:pointer;font-size:12.5px"><b>${when(b.created_at)}</b> — ${esc((b.summary || '').slice(0, 200))}</summary>${files}${answers || (files ? '' : '<div class="muted" style="font-size:12px">Lượt này không lưu câu trả lời của model.</div>')}${b.counts ? `<div class="muted" style="font-size:11px">Giao việc / kiểm tra: ${esc(JSON.stringify(b.counts))}</div>` : ''}</details>`;
+    }).join('') || '<span class="muted">Không có lượt nào được lưu.</span>';
+  }
+
+  function chDetailHtml(row) {
+    if (!ch.id) return '<div class="muted" style="padding:20px">Chọn một kênh bên trái để xem toàn bộ tin nhắn và đầu việc.</div>';
+    if (ch.loading) return '<div style="padding:20px"><span class="spin"></span> Đang tải kênh…</div>';
+    if (ch.error) return `<div class="error-box">${esc(ch.error)}</div>`;
+    const d = ch.data;
+    if (!d) return `<button class="btn primary" type="button" data-ch-open="${esc(ch.id)}">Mở kênh đã xem lần trước</button>`;
+    const items = (d.items || []).map((it, i) => ({ ...it, no: `V${i + 1}` }));
+    const msgs = d.messages || [];
+    const users = msgs.filter((m) => !m.ai);
+    const made = {};
+    items.forEach((it) => new Set((it.src || []).map((s) => s.ref).filter(Boolean)).forEach((r) => (made[r] = made[r] || []).push(it)));
+    const byStatus = {};
+    items.forEach((it) => { const k = it.trang_thai || 'dang_lam'; byStatus[k] = (byStatus[k] || 0) + 1; });
+    const flagged = items.filter((it) => (it.flags || []).length);
+    const noItems = users.filter((m) => !(made[m.no] || []).length).length;
+    const stat = (label, value, tone = '') => `<div style="border:1px solid var(--line);border-radius:10px;padding:6px 10px;min-width:110px"><div class="muted" style="font-size:11px">${label}</div><div style="font-size:17px;font-weight:600${tone ? `;color:${tone}` : ''}">${value}</div></div>`;
+    const stats = `<div style="display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 10px">
+        ${stat('Tin người dùng', n(users.length))}${stat('Câu trả lời AI', n(msgs.length - users.length))}
+        ${stat('Tin không sinh việc', n(noItems))}${stat('Việc đang mở', n(items.length))}
+        ${Object.entries(byStatus).map(([k, v]) => stat(esc(TX_STATUS[k] || k), n(v))).join('')}
+        ${stat('Chờ duyệt', n((d.waiting || []).length), (d.waiting || []).length ? 'var(--violet)' : '')}
+        ${stat('Đã đóng / hủy', n((d.archive || []).length))}
+        ${stat('Cờ cần xem', n(flagged.length), flagged.length ? 'var(--amber, #d29922)' : '')}
+        ${stat('Lượt model', n((d.batches || []).length))}
+      </div>
+      ${row && (row.fail_count || row.pending_count || row.rebuilding) ? `<div class="notice ${row.fail_count ? 'error-box' : 'info'}" style="margin-bottom:8px;font-size:12.5px">${row.pending_count ? `Còn ${n(row.pending_count)} tin chờ tổng hợp. ` : ''}${row.rebuilding ? `Đang tổng hợp lại: đã đọc ${n(row.rebuild_read || 0)}/${n(row.messages || 0)} tin. ` : ''}${row.fail_count ? `Lỗi gần nhất (${row.fail_count} lần): ${esc(row.last_error || '')}` : ''}</div>` : ''}`;
+    const subs = CH_SUBS.map(([k, l]) => {
+      const count = k === 'messages' ? msgs.length : k === 'items' ? items.length : k === 'waiting' ? (d.waiting || []).length : k === 'archive' ? (d.archive || []).length : k === 'flags' ? flagged.length : (d.batches || []).length;
+      return `<button class="btn${ch.sub === k ? ' primary' : ''}" type="button" data-ch-sub="${k}">${l} (${n(count)})</button>`;
+    }).join(' ');
+    const itemChip = (it) => `<button class="btn" type="button" data-ch-go="v-${it.no}" style="padding:0 6px;font-size:11px${(it.flags || []).length ? ';border-color:var(--amber, #d29922)' : ''}" title="${esc(TX_STATUS[it.trang_thai] || it.trang_thai || '')}">${it.no} ${esc((it.ten || '').slice(0, 48))}</button>`;
+    const srcChip = (s) => (s.kind === 'msg' && s.ref ? `<button class="btn" type="button" data-ch-go="m-${esc(s.ref)}" style="padding:0 6px;font-size:11px">${esc(s.label)}</button>` : `<span class="muted" style="font-size:11.5px">${esc(s.label)}${s.ref ? ` (gửi ở ${esc(s.ref)})` : ''}</span>`);
+    let body = '';
+    if (ch.sub === 'messages') {
+      // As on the main page: by day, replies in a thread under the message that started it.
+      const replies = {};
+      msgs.forEach((m) => { if (m.parent_id) (replies[m.parent_id] = replies[m.parent_id] || []).push(m); });
+      const ids = new Set(msgs.map((m) => m.id));
+      const one = (m, nested) => {
+        const mine = made[m.no] || [];
+        const files = (m.files || []).filter((f) => f && f.name);
+        return `<div id="ch-m-${m.no || m.id}" style="border:1px solid var(--line);border-radius:10px;padding:7px 10px;margin:${nested ? '6px 0 0 22px' : '0 0 8px'};${m.ai ? 'background:rgba(127,127,127,.06)' : ''}">
+          <div style="font-size:12px">${m.no ? `<b style="color:var(--blue)">${m.no}</b> ` : ''}<b>${esc(m.ai ? 'AI (Knight)' : m.user_name || '?')}</b> <span class="muted">${when(m.created_at)}</span>${mine.length ? ` <span class="pill ok">${mine.length} việc</span>` : m.ai ? '' : ' <span class="pill">không sinh việc</span>'}</div>
+          <div style="white-space:pre-wrap;font-size:12.5px;margin-top:3px;max-height:22em;overflow:auto">${esc(m.content || '')}</div>
+          ${files.length ? `<div class="muted" style="font-size:11.5px;margin-top:3px">📎 ${files.map((f) => esc(f.name)).join(' · ')}</div>` : ''}
+          ${mine.length ? `<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:4px">${mine.map(itemChip).join('')}</div>` : ''}
+          ${(replies[m.id] || []).map((r) => one(r, true)).join('')}
+        </div>`;
+      };
+      let day = '';
+      body = msgs.filter((m) => !m.parent_id || !ids.has(m.parent_id)).map((m) => {
+        const d0 = new Date(m.created_at).toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+        const sep = d0 !== day ? `<div class="muted" style="font-size:11.5px;font-weight:600;margin:12px 0 6px;text-align:center">— ${d0} —</div>` : '';
+        day = d0;
+        return sep + one(m, false);
+      }).join('') || '<span class="muted">Kênh chưa có tin nhắn.</span>';
+    } else if (ch.sub === 'items' || ch.sub === 'flags') {
+      const list = ch.sub === 'flags' ? flagged : items.filter((it) => !ch.status || (it.trang_thai || 'dang_lam') === ch.status);
+      const filters = ch.sub === 'items' ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px"><button class="btn${!ch.status ? ' primary' : ''}" type="button" data-ch-status="">Tất cả (${items.length})</button>${Object.entries(byStatus).map(([k, v]) => `<button class="btn${ch.status === k ? ' primary' : ''}" type="button" data-ch-status="${k}">${esc(TX_STATUS[k] || k)} (${v})</button>`).join('')}</div>` : '<div class="muted" style="font-size:12px;margin-bottom:6px">Cờ do code tính từ dữ liệu đã lưu, chỉ để biết chỗ nên xem; không tự sửa gì.</div>';
+      body = filters + table([
+        { label: '#', render: (it) => `<b class="muted" id="ch-v-${it.no}">${it.no}</b>` },
+        { label: 'Việc', render: (it) => `<b>${esc(it.ten)}</b>${(it.flags || []).map((f) => ` <span class="pill warn">${esc(f)}</span>`).join('')}${it.vuong_mac ? `<div class="muted" style="font-size:11.5px">Vướng: ${esc(it.vuong_mac)}</div>` : ''}` },
+        { label: 'Trạng thái', render: (it) => `${esc(TX_STATUS[it.trang_thai] || it.trang_thai || '')}${it.tien_do != null ? ` · ${it.tien_do}%` : ''}` },
+        { label: 'Hạn', render: (it) => esc(it.han || '—') },
+        { label: 'Phụ trách', render: (it) => esc((it.phu_trach || []).join(', ') || (it.chua_giao ? 'chưa giao' : '—')) + (it.nhom ? `<div class="muted" style="font-size:11px">nhóm ${esc(it.nhom)}</div>` : '') },
+        { label: 'Nguồn', render: (it) => (it.src || []).map(srcChip).join(' ') || '—' },
+      ], list, 'Không có việc.');
+    } else if (ch.sub === 'waiting') {
+      body = table([
+        { label: 'Việc chờ duyệt', render: (w) => `<b>${esc(w.ten || '')}</b>${w.ly_do ? `<div class="muted" style="font-size:11.5px">${esc(w.ly_do)}</div>` : ''}` },
+        { label: 'Phụ trách đọc được', render: (w) => esc((w.phu_trach_doc_duoc || w.phu_trach || []).join(', ') || '—') },
+        { label: 'Hạn', render: (w) => esc(w.han || '—') },
+      ], d.waiting || [], 'Không có việc chờ duyệt.');
+    } else if (ch.sub === 'archive') {
+      body = table([
+        { label: 'Việc', render: (a) => esc(a.ten || '') },
+        { label: '', render: (a) => (a.kind === 'huy' ? '<span class="pill err">đã hủy</span>' : '<span class="pill ok">đã đóng</span>') },
+      ], d.archive || [], 'Chưa có việc đóng / hủy.');
+    } else {
+      body = chBatchesHtml(d);
+    }
+    return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b style="font-size:15px">#${esc(d.channel || '')}</b><span class="muted" style="font-size:12px">tổng hợp lần cuối ${d.processed_at ? when(d.processed_at) : '—'} <button class="btn" type="button" data-ch-reload>Tải lại</button></span></div>${stats}<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">${subs}</div><div id="ch-body">${body}</div>`;
+  }
+
+  async function renderChannels() {
+    try { ch.list = (await api('/api/tracker/channels')).items || []; ch.listError = ''; } catch (err) { ch.listError = err.message; ch.list = ch.list || []; }
+    const q = ch.filter.toLowerCase();
+    const shown = ch.list.filter((r) => !q || (r.channel || '').toLowerCase().includes(q)).sort((a, b) => (a.channel || '').localeCompare(b.channel || ''));
+    const row = ch.list.find((r) => r.channel_id === ch.id);
+    const list = shown.map((r) => `<button type="button" data-ch-open="${esc(r.channel_id)}" style="display:block;width:100%;text-align:left;border:1px solid ${r.channel_id === ch.id ? 'var(--blue)' : 'var(--line)'};border-radius:10px;padding:6px 9px;margin-bottom:5px;background:none;color:inherit;cursor:pointer">
+        <div style="font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">#${esc(r.channel || r.channel_id)}</div>
+        <div class="muted" style="font-size:11px">${n(r.messages)} tin · ${n(r.open_items)} việc · ${n(r.archived_items)} đóng/hủy${r.running ? ' · <span class="spin"></span>' : ''}${r.rebuilding ? ' · đang tổng hợp lại' : ''}${r.pending_count ? ` · <span style="color:var(--amber, #d29922)">${n(r.pending_count)} chờ</span>` : ''}${r.fail_count ? ' · <span style="color:var(--red)">lỗi</span>' : ''}</div></button>`).join('') || '<span class="muted">Không có kênh.</span>';
+    return `${ch.listError ? `<div class="card error-box">${esc(ch.listError)}</div>` : ''}<div class="card" style="display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);gap:14px;align-items:start">
+      <div><input id="ch-q" class="btn" style="width:100%;margin-bottom:8px;text-align:left" placeholder="Tìm kênh (${ch.list.length})…" value="${esc(ch.filter)}"><div style="max-height:calc(100vh - 220px);overflow:auto">${list}</div></div>
+      <div id="ch-detail" style="min-width:0">${chDetailHtml(row)}</div></div>`;
+  }
+
+  function drawChDetail() {
+    const box = document.getElementById('ch-detail');
+    if (box) box.innerHTML = chDetailHtml((ch.list || []).find((r) => r.channel_id === ch.id));
+  }
+
+  async function openChannel(id) {
+    if (!askRevealKey()) return;
+    ch.id = id; store('mon.ch', id); ch.loading = true; ch.error = ''; ch.data = null; ch.status = '';
+    document.querySelectorAll('[data-ch-open]').forEach((x) => (x.style.borderColor = x.dataset.chOpen === id ? 'var(--blue)' : 'var(--line)'));
+    drawChDetail();
+    try { ch.data = await api(`${fpBase()}/tracker/channels/${encodeURIComponent(id)}/review`, { headers: fpHeaders() }); }
+    catch (err) { if (!editor.token) fp.key = ''; ch.error = err.message; }
+    ch.loading = false;
+    drawChDetail();
+  }
+
+  function chGo(target) {
+    const kind = target.startsWith('v-') ? 'items' : 'messages';
+    if (ch.sub !== kind) { ch.sub = kind; ch.status = ''; drawChDetail(); }
+    setTimeout(() => {
+      const el = document.getElementById(`ch-${target}`);
+      if (!el) return;
+      const box = el.closest('tr') || el;
+      document.querySelectorAll('[data-ch-hl]').forEach((x) => { x.style.background = ''; x.removeAttribute('data-ch-hl'); });
+      box.style.background = 'rgba(255, 214, 10, .2)'; box.setAttribute('data-ch-hl', '1');
+      box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 40);
+  }
+
+  const RENDER = { channels: renderChannels, files: renderFiles, trace: renderTrace, overview: renderOverview, load: renderLoad, tokens: renderTokens, models: renderModels, tools: renderTools, knowledge: renderKnowledge, tracker: renderTracker, reports: renderReports, terminal: renderTerminal, system: renderSystem };
 
   async function load() {
     const main = $('#main');
@@ -2125,10 +2269,16 @@
   function schedule() {
     clearInterval(timer);
     // Skip a refresh while the viewer is typing (search, reveal key), so the input is not wiped.
-    if ($('#auto').checked) timer = setInterval(() => document.visibilityState === 'visible' && !document.activeElement?.matches('input, select') && !(tab === 'system' && editor.open) && !(tab === 'knowledge' && filePanels.tab.viewer) && !(tab === 'files' && fp.view) && !(tab === 'reports' && (rp.edit || rp.settings)) && !(tab === 'terminal' && tm.egress) && load(), 30000);
+    if ($('#auto').checked) timer = setInterval(() => document.visibilityState === 'visible' && !document.activeElement?.matches('input, select') && !(tab === 'system' && editor.open) && !(tab === 'knowledge' && filePanels.tab.viewer) && !(tab === 'files' && fp.view) && !(tab === 'channels' && ch.id) && !(tab === 'reports' && (rp.edit || rp.settings)) && !(tab === 'terminal' && tm.egress) && load(), 30000);
   }
 
   document.addEventListener('input', (e) => {
+    if (e.target.id === 'ch-q') {
+      ch.filter = e.target.value;
+      const q = ch.filter.toLowerCase();
+      document.querySelectorAll('[data-ch-open]').forEach((x) => { x.style.display = !q || x.textContent.toLowerCase().includes(q) ? '' : 'none'; });
+      return;
+    }
     if (e.target.id === 'trace-q') { clearTimeout(window.__tq); window.__tq = setTimeout(() => { traceQuery = e.target.value; traceId = ''; load().then(() => { const el = $('#trace-q'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }); }, 400); }
   });
   document.addEventListener('click', async (e) => {
@@ -2150,6 +2300,11 @@
     }
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.dataset.chOpen) { await openChannel(b.dataset.chOpen); return; }
+    if (b.dataset.chSub) { ch.sub = b.dataset.chSub; ch.status = ''; drawChDetail(); return; }
+    if (b.dataset.chStatus !== undefined) { ch.status = b.dataset.chStatus; drawChDetail(); return; }
+    if (b.dataset.chGo) { chGo(b.dataset.chGo); return; }
+    if (b.dataset.chReload !== undefined) { await openChannel(ch.id); return; }
     if (b.dataset.txReview) { await openChannelReview(b.dataset.txReview); return; }
     if (b.dataset.txReviewClose !== undefined) { tx.review = null; drawTxReview(); return; }
     if (b.dataset.txReviewTab) { tx.review.tab = b.dataset.txReviewTab; drawTxReview(); return; }

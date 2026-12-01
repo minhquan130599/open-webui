@@ -474,7 +474,7 @@ async def _review(channel_id: str) -> dict:
                   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(m.data::jsonb->'files') = 'array'
                                                  THEN m.data::jsonb->'files' ELSE '[]'::jsonb END) f) AS files
            FROM message m LEFT JOIN "user" u ON u.id = m.user_id
-           WHERE m.channel_id = :channel ORDER BY m.created_at LIMIT 2000""",
+           WHERE m.channel_id = :channel ORDER BY m.created_at LIMIT 5000""",
         channel=channel_id,
     )
     number, file_names, sent_day = {}, {}, {}
@@ -486,7 +486,7 @@ async def _review(channel_id: str) -> dict:
             if f.get('id'):
                 file_names[f['id']] = (f.get('name') or f['id'], number.get(m['id']))
         m['no'] = number.get(m['id'])
-        m['content'] = (m['content'] or '')[: 600 if m['ai'] else 6000]
+        m['content'] = (m['content'] or '')[:8000]
 
     def source(s: str) -> dict:
         if s.startswith('msg:'):
