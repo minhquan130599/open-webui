@@ -10,8 +10,10 @@ all, whatever they send; the only thing read from them is a link code made by th
 in the t.me link), which emails a 6-digit code to the owner's account, and the link is made only when that code is
 entered on the web page that is waiting.
 
-Messages go Telegram -> channel: they are posted under the owner's name as ordinary channel messages (marked as
-sent from Telegram).
+Two-way chat: messages are posted under the owner's name as ordinary channel messages (marked as sent from
+Telegram). Like on the web, Knight answers only when called (@Knight typed in Telegram, or a reply to one of its
+answers); its answer is sent back to the Telegram chat. What else the channel sends back is the admin's choice
+(relay.py). Replying in Telegram to a message the bot relayed writes in that message's thread.
 
 Many users at once: each update is handled in its own task; `telegram.rate_per_minute` messages per user per
 minute; sends go through one rate limiter (api.py).
@@ -24,10 +26,10 @@ import time
 from typing import Optional
 
 from open_webui.reports.models import Locks
-from open_webui.telegram import access, api, ask
+from open_webui.telegram import access, api, ask, relay
 from open_webui.telegram import keyboards as kb
 from open_webui.telegram.bots import BotModel, Bots
-from open_webui.telegram.models import Accounts, Sessions
+from open_webui.telegram.models import Accounts, MessageMap, Sessions
 from open_webui.telegram.settings import get_settings
 
 log = logging.getLogger(__name__)
@@ -48,7 +50,10 @@ HELP = (
     '<b>Cách dùng bot NCS AI trên Telegram</b>\n'
     f'• {ABOUT}\n'
     f'• Bấm <b>{kb.CHOOSE_CHANNEL}</b> (hoặc gõ /kenh, /kenh tên để tìm) rồi gửi tin nhắn: tin được đăng vào kênh '
-    'dưới tên bạn, có nhãn "Gửi từ Telegram".\n'
+    'dưới tên bạn như tin nhắn thường, có nhãn "Gửi từ Telegram".\n'
+    '• Muốn Knight trả lời thì gọi tên trong tin, ví dụ <code>@Knight tiến độ dự án thế nào?</code>; câu trả lời '
+    'được gửi về đây. Trả lời (reply) vào câu trả lời của Knight để hỏi tiếp trong cùng luồng.\n'
+    '• Trả lời (reply) vào một tin bot chuyển từ kênh về: tin của bạn vào đúng luồng của tin đó.\n'
     '• Có thể gửi file hoặc ảnh (tối đa 20 MB), chú thích đi kèm thành nội dung tin.\n'
     '• Tự xóa lịch sử chat: chọn ở web, <b>Cài đặt → Tài khoản → Telegram</b>.\n'
     f'• <b>{kb.SETTINGS}</b> (/caidat) để xem tài khoản hoặc hủy liên kết.\n'
@@ -394,9 +399,10 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
         await ctx.send('Nút này không còn dùng. Chọn kênh rồi gửi tin nhắn vào kênh đó.', _keyboard(ctx))
         return
 
-    channel = await _current_channel(ctx)
+    channel, parent_id, reply_to_id = await _target(ctx, message)
     if not channel:
-        await ctx.send(DIRECT_NOTE, _keyboard(ctx))
+        if channel is None:
+            await ctx.send(DIRECT_NOTE, _keyboard(ctx))
         return
 
     files = []
@@ -418,8 +424,12 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
     if len(text) > TEXT_LIMIT:
         await ctx.send(f'Tin nhắn dài quá ({len(text)} ký tự). Rút gọn dưới {TEXT_LIMIT} ký tự, hoặc gửi nội dung dạng file.')
         return
+    request = await ctx.request()
+    entities = message.get('entities') or message.get('caption_entities') or []
+    content, called = ask.mention_models(text, entities, await ask.allowed_models(request, ctx.user)) if entities else (text, 0)
     try:
-        await ask.post_to_channel(await ctx.request(), ctx.user, channel, text, files)
+        posted = await ask.post_to_channel(request, ctx.user, channel, content, files, parent_id, reply_to_id)
+        answers = await ask.answer_in_channel(request, channel, posted, ctx.user)
     except Exception as error:
         detail = getattr(error, 'detail', None) or str(error)
         log.warning('Telegram: posting into channel %s failed for %s: %s', channel.id, ctx.user.id, detail)
@@ -429,7 +439,52 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
     data['recent'] = [channel.id, *[i for i in data.get('recent', []) if i != channel.id]][:4]
     ctx.session.data = data
     await Sessions.save(ctx.session)
-    await ctx.send(f'✅ Đã gửi vào <b>#{html.escape(channel.name)}</b>.', _keyboard(ctx))
+    where = f'<b>#{html.escape(channel.name)}</b>' + (' (trong luồng)' if parent_id else '')
+    if answers:
+        follow = settings['telegram.relay'] != 'off'
+        await ctx.send(f'✅ Đã gửi vào {where}. ' + ('Knight đang trả lời…' if follow else 'Knight trả lời trong kênh trên web.'), _keyboard(ctx))
+        for answer in answers:
+            relay.asked_from_telegram(answer['message_id'], ctx.user.id)
+            if follow:
+                _spawn(_send_answer(ctx, channel, answer['message_id']))
+        return
+    if called:
+        await ctx.send(f'✅ Đã gửi vào {where}, nhưng AI không trả lời được trong kênh này (model không còn quyền dùng?).', _keyboard(ctx))
+        return
+    await ctx.send(f'✅ Đã gửi vào {where}.', _keyboard(ctx))
+
+
+async def _target(ctx: Ctx, message: dict):
+    """Where the message goes: replying to a message the bot relayed -> that message's channel and thread; else the
+    channel chosen in the bot. Returns (channel, parent_id, reply_to_id); channel False when the user was told why."""
+    replied = message.get('reply_to_message') or {}
+    if replied.get('message_id'):
+        mapped = await MessageMap.get(ctx.bot.bot_id, str(ctx.chat_id), int(replied['message_id']))
+        if mapped and mapped.target == 'channel':
+            channel = await ask.get_channel_for(ctx.user, mapped.target_id, ctx.settings)
+            if not channel:
+                await ctx.send('Bạn không còn gửi được vào kênh của tin này.', _keyboard(ctx))
+                return False, None, None
+            return channel, mapped.thread_id or mapped.message_id, mapped.message_id
+    return await _current_channel(ctx), None, None
+
+
+async def _send_answer(ctx: Ctx, channel, answer_id: str) -> None:
+    """Follow an answer of Knight to the user's message and send it here once complete."""
+    try:
+        await api.chat_action(ctx.token, ctx.chat_id, 'typing')
+        done = await relay.follow_answer(answer_id, channel.id, ctx.settings['telegram.answer_minutes'])
+        if not done:
+            await ctx.send(f'⌛ Knight chưa trả lời xong trong #{html.escape(channel.name)}. Xem câu trả lời trên web.')
+            return
+        error = (done.meta or {}).get('error') or (done.data or {}).get('error')
+        if error and not (done.content or '').strip():
+            await ctx.send(f'⚠️ Knight không trả lời được: {html.escape(str(error)[:300])}')
+            return
+        author = (done.meta or {}).get('model_name') or (done.meta or {}).get('model_id') or 'AI'
+        await relay.deliver(ctx.user.id, channel, done, author, True)
+    except Exception:
+        log.exception('Telegram: sending the answer %s failed', answer_id)
 
 
 async def _current_channel(ctx: Ctx):
@@ -606,8 +661,8 @@ async def _choose_channel(ctx: Ctx, channel_id: str) -> None:
     await Sessions.save(ctx.session)
     await ctx.send(
         f'📁 Đang gửi vào <b>#{html.escape(channel.name)}</b>.\n'
-        'Tin nhắn, file và ảnh bạn gửi ở đây sẽ được đăng vào kênh dưới tên bạn (thành viên kênh thấy được, có nhãn '
-        '"Gửi từ Telegram").',
+        'Tin nhắn, file và ảnh bạn gửi ở đây được đăng vào kênh dưới tên bạn như tin nhắn thường (có nhãn "Gửi từ '
+        'Telegram"). Gọi <code>@Knight</code> trong tin để Knight trả lời; câu trả lời được gửi về đây.',
         kb.channel_keyboard(channel.name),
     )
 

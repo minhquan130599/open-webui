@@ -1885,6 +1885,13 @@ async def new_message_handler(request: Request, id: str, form_data: MessageForm,
                     )
             if not (message.meta or {}).get('model_id'):
                 await tracker_hooks.on_channel_activity(channel.id)
+            # Two-way Telegram: the message goes to the members' own bots as the admin chose (runs aside).
+            try:
+                from open_webui.telegram import relay as telegram_relay
+
+                telegram_relay.on_channel_message(channel, message)
+            except Exception:
+                log.debug('Telegram relay could not start', exc_info=True)
             return message, channel
         else:
             raise Exception('Error creating message')

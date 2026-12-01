@@ -1,9 +1,11 @@
-"""Posting into channels from Telegram as the linked user, through the same code paths as the web.
+"""Chatting with channels from Telegram as the linked user, through the same code paths as the web.
 
-The bot no longer talks with the AI: a message sent to the bot is posted into the channel the user chose, under
-the user's name, as an ordinary message (marked meta.source = 'telegram' so the web shows where it came from).
-It never starts an AI answer, even when it mentions a model, and nothing posted in the channel is sent back to
-Telegram. Permissions are the web's: channel write access checked by new_message_handler.
+A message sent to the bot is posted into the channel the user chose (or, when it replies to a relayed message,
+into that message's thread), under the user's name, as an ordinary message (meta.source = 'telegram' so the web
+shows where it came from). Like on the web, the AI answers only when the message calls a model (@Knight) or replies
+to an answer of the AI. A model is called with Telegram's own mention entity (@Knight typed in Telegram) whose name
+is a model the user may use; any other text is left as it is. Permissions are the web's: channel write access
+checked by new_message_handler, models filtered for the user.
 """
 
 import io
@@ -13,6 +15,60 @@ from typing import Optional
 from open_webui.models.users import UserModel
 
 log = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------- models
+
+
+async def allowed_models(request, user: UserModel) -> list[dict]:
+    """Models the user may call (the web's filter), without hidden ones and terminal agents."""
+    from open_webui.utils.models import get_all_models, get_filtered_models
+
+    models = await get_filtered_models(await get_all_models(request, user=user), user)
+    out = []
+    for model in models:
+        meta = (model.get('info') or {}).get('meta') or {}
+        if meta.get('hidden') or str(model.get('id', '')).startswith('agent:') or model.get('arena'):
+            continue
+        out.append(model)
+    return out
+
+
+def _utf16_to_index(text: str, offset: int) -> int:
+    """Telegram counts entity offsets in UTF-16 code units; Python indexes code points."""
+    units = 0
+    for index, char in enumerate(text):
+        if units >= offset:
+            return index
+        units += 2 if ord(char) > 0xFFFF else 1
+    return len(text)
+
+
+def _key(name: str) -> str:
+    return ''.join((name or '').split()).lower()
+
+
+def mention_models(text: str, entities: list, models: list[dict]) -> tuple[str, int]:
+    """Telegram's mention entities (@Knight) that name a model the user may use become the web's model mention
+    (<@M:id|Name>), so the channel answers as when the model is called on the web. Returns (text, models called)."""
+    by_name: dict[str, dict] = {}
+    for model in models:
+        for name in (model.get('id'), model.get('name')):
+            if name:
+                by_name.setdefault(_key(name), model)
+    spans = []
+    for entity in entities or []:
+        if entity.get('type') != 'mention':
+            continue
+        start = _utf16_to_index(text, int(entity.get('offset', 0)))
+        end = _utf16_to_index(text, int(entity.get('offset', 0)) + int(entity.get('length', 0)))
+        model = by_name.get(_key(text[start:end].lstrip('@')))
+        if model:
+            spans.append((start, end, model))
+    for start, end, model in sorted(spans, key=lambda span: span[0], reverse=True):
+        name = (model.get('name') or model['id']).replace('|', ' ').replace('>', ' ')
+        text = f'{text[:start]}<@M:{model["id"]}|{name}>{text[end:]}'
+    return text, len(spans)
 
 
 # ---------------------------------------------------------------- channels
@@ -120,16 +176,20 @@ async def save_upload(request, user: UserModel, name: str, data: bytes, content_
 # ---------------------------------------------------------------- posting
 
 
-async def post_to_channel(request, user: UserModel, channel, text: str, files: Optional[list] = None):
-    """Post the message in the channel under the user's name; no AI answer is started (model_response_handler and
-    the channel apps are not called), members are notified like for a message written on the web."""
+async def post_to_channel(request, user: UserModel, channel, text: str, files: Optional[list] = None,
+                          parent_id: Optional[str] = None, reply_to_id: Optional[str] = None):
+    """Post the message in the channel (or a thread of it) under the user's name; members are notified like for a
+    message written on the web. The AI is not started here (answer_in_channel)."""
     from open_webui.models.channels import Channels
     from open_webui.models.messages import MessageForm
     from open_webui.routers.channels import check_channels_access, new_message_handler, send_notification
     from open_webui.socket.main import get_user_ids_from_room
 
     await check_channels_access(request, user)
-    form = MessageForm(content=text, data={'files': files} if files else {}, meta={'source': 'telegram'})
+    form = MessageForm(
+        content=text, parent_id=parent_id, reply_to_id=reply_to_id,
+        data={'files': files} if files else {}, meta={'source': 'telegram'},
+    )
     message, channel = await new_message_handler(request, channel.id, form, user, None)
     for file in files or []:
         try:
@@ -141,3 +201,13 @@ async def post_to_channel(request, user: UserModel, channel, text: str, files: O
     except Exception:
         log.debug('Telegram: channel notification failed', exc_info=True)
     return message
+
+
+async def answer_in_channel(request, channel, message, user: UserModel) -> list[dict]:
+    """Start the answers of the models the message calls (or of the model it replies to), exactly like the web.
+    Returns one entry per answer started: {'message_id', 'thread_id', 'task_ids'}; empty when nothing is called."""
+    from open_webui.routers.channels import model_response_handler
+
+    collected: list = []
+    await model_response_handler(request, channel, message, user, collect=collected)
+    return collected
