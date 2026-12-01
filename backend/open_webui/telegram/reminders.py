@@ -1,4 +1,4 @@
-"""Due-date reminders by Telegram, for people who switched them on (Settings → Notifications, off by default),
+"""Due-date reminders by Telegram, for people who did not switch them off (Settings → Notifications),
 set their own bot and linked their Telegram. The same items as the reminder email (due today, tomorrow, and overdue
 ones riding along), sent by the person's own bot to their private chat; the message is logged, so the bot's
 auto-delete removes it too when the person chose so."""
@@ -8,7 +8,8 @@ import logging
 
 log = logging.getLogger(__name__)
 
-# User setting (settings.ui) that turns Telegram reminders on for one person; off when absent.
+# User setting (settings.ui): False turns Telegram reminders off for one person; on when absent (having an own bot
+# and a linked Telegram is already a choice to receive them).
 USER_OPT_IN = 'trackerTelegramReminders'
 LABELS = {'today': 'Đến hạn hôm nay', 'tomorrow': 'Đến hạn ngày mai', 'overdue': 'Quá hạn'}
 
@@ -48,7 +49,7 @@ async def send_reminders(by_user: dict[str, list]) -> dict:
         account, user, bot = accounts.get(user_id), users.get(user_id), bots.get(user_id)
         ui = ((user.settings.model_dump() if hasattr(user.settings, 'model_dump') else user.settings) or {}).get('ui') if user else {}
         token = bot.token if bot else ''
-        if not account or not user or not token or not (ui or {}).get(USER_OPT_IN) or not entries:
+        if not account or not user or not token or (ui or {}).get(USER_OPT_IN) is False or not entries:
             result['skipped'] += 1
             continue
         try:

@@ -37,8 +37,9 @@
 
 	let notificationEnabled = false;
 	let trackerEmailReminders = true;
-	// Reminders by Telegram (off by default): needs a linked Telegram; switching on without one offers to link it.
-	let trackerTelegramReminders = false;
+	// Reminders by Telegram (on unless turned off): they go through the own bot to the linked Telegram; switching on
+	// without them offers to set them up.
+	let trackerTelegramReminders = true;
 	let telegram: TelegramMe | null = null;
 	let showTelegramLink = false;
 
@@ -46,7 +47,7 @@
 		saveSettings({ trackerTelegramReminders });
 		if (!trackerTelegramReminders) return;
 		telegram = await getTelegramMe(localStorage.token).catch(() => telegram);
-		if (!telegram?.account) showTelegramLink = true;
+		if (!telegram?.account || !telegram?.bot) showTelegramLink = true;
 	};
 	let notificationSound = true;
 	let notificationSoundType: NotificationSoundStyle = 'chime';
@@ -220,7 +221,7 @@
 	onMount(async () => {
 		notificationEnabled = $settings.notificationEnabled ?? false;
 		trackerEmailReminders = $settings?.trackerEmailReminders ?? true;
-		trackerTelegramReminders = $settings?.trackerTelegramReminders ?? false;
+		trackerTelegramReminders = $settings?.trackerTelegramReminders ?? true;
 		telegram = await getTelegramMe(localStorage.token).catch(() => null);
 		notificationSound = $settings?.notificationSound ?? true;
 		const savedSound = $settings?.notificationSoundType ?? 'chime';

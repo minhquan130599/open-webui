@@ -58,6 +58,7 @@
 	import AdminCodeExecution from '$lib/components/admin/Settings/CodeExecution.svelte';
 	import AdminReports from '$lib/components/admin/Settings/Reports.svelte';
 	import AdminTelegram from '$lib/components/admin/Settings/Telegram.svelte';
+	import AdminReminders from '$lib/components/admin/Settings/Reminders.svelte';
 	import AdminInterface from '$lib/components/admin/Settings/Interface.svelte';
 	import AdminAudio from '$lib/components/admin/Settings/Audio.svelte';
 	import AdminImages from '$lib/components/admin/Settings/Images.svelte';
@@ -357,6 +358,12 @@
 			titleKey: 'settings.admin.reports.title',
 			title: $i18n.t('settings.admin.reports.title'),
 			searchPrefixes: ['settings.admin.reports.']
+		},
+		{
+			id: 'admin:reminders',
+			titleKey: 'settings.admin.reminders.title',
+			title: $i18n.t('settings.admin.reminders.title'),
+			searchPrefixes: ['settings.admin.reminders.']
 		},
 		{
 			id: 'admin:telegram',
@@ -958,6 +965,8 @@
 				<AdminCodeExecution saveHandler={adminConfigSaveHandler} />
 			{:else if selectedTab === 'admin:reports'}
 				<AdminReports saveHandler={adminConfigSaveHandler} />
+			{:else if selectedTab === 'admin:reminders'}
+				<AdminReminders saveHandler={adminConfigSaveHandler} />
 			{:else if selectedTab === 'admin:telegram'}
 				<AdminTelegram saveHandler={adminConfigSaveHandler} />
 			{:else if selectedTab === 'admin:interface'}

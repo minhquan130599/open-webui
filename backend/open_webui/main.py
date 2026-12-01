@@ -493,6 +493,10 @@ async def lifespan(app: FastAPI):
         from open_webui.reports.service import report_loop
 
         app.state.report_loop = asyncio.create_task(report_loop())
+    # Scheduled reminders ("Nhắc việc định kỳ"): one worker sends what is due (a lease in report_lock).
+    from open_webui.remind.service import remind_loop
+
+    app.state.remind_loop = asyncio.create_task(remind_loop())
 
     if await Config.get('models.base_models_cache'):
         try:
@@ -596,6 +600,8 @@ async def lifespan(app: FastAPI):
         app.state.tracker_reminder_loop.cancel()
     if hasattr(app.state, 'report_loop'):
         app.state.report_loop.cancel()
+    if hasattr(app.state, 'remind_loop'):
+        app.state.remind_loop.cancel()
     if hasattr(app.state, 'perf_load_sampler'):
         app.state.perf_load_sampler.cancel()
     if hasattr(app.state, 'monitor_config_watch'):
@@ -927,6 +933,9 @@ app.include_router(tracker_router.router, prefix='/api/v1/tracker', tags=['track
 from open_webui.reports import router as reports_router
 
 app.include_router(reports_router.router, prefix='/api/v1/reports', tags=['reports'])
+from open_webui.remind import router as remind_router
+
+app.include_router(remind_router.router, prefix='/api/v1/reminders', tags=['reminders'])
 from open_webui.telegram import router as telegram_router
 
 app.include_router(telegram_router.router, prefix='/api/v1/telegram', tags=['telegram'])
