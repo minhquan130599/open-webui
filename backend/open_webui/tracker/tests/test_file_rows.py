@@ -272,10 +272,9 @@ def test_unclear_rows_are_asked_again_and_two_rows_never_share_an_item(monkeypat
         asked.append(prompt)
         if len(asked) == 1:  # f1 and f2 both on e1, f3 left out (skipped)
             return {'reason': 'f3 không phải việc', 'existing': {'f1': 'e1', 'f2': 'e1'}}
-        # Asked again for the two rows only, with its own reading kept so it does not turn its answer around.
-        assert 'Lần trước bạn nhận định: "f3 không phải việc"' in prompt and '[f3]' not in prompt
-        assert 'việc #e1 "Bước 1"' in prompt
-        return {'existing': {'f1': 'e1'}, 'new': {'': ['f2']}}
+        # Asked in a small question with only that item and the two rows that went to it (r1 = f1, r2 = f2).
+        assert 'e1 | Bước 1' in prompt and '[r1]' in prompt and '[r2]' in prompt and '[r3]' not in prompt
+        return {'chinh_la': 'r1', 'ly_do': 'r2 là bước khác'}
 
     async def no_neighbours(items, part):
         return list(range(len(items)))

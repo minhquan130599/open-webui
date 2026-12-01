@@ -494,6 +494,80 @@ async def _cover_messages(
     return still
 
 
+# A message the update put in "no_task" is asked about once more, alone (no item list): a short question is read more
+# closely than one message among many. Only messages that tag a person (<@U:…> markup the interface writes) are
+# asked, a markup check, not a reading of the words; what the message means stays the model's call. Work found
+# this way waits for a manager (the waiting list), it never goes into the progress by itself.
+SECOND_LOOK_PROMPT = """Tin nhắn trong kênh dự án "{channel}", gửi bởi {sender} ngày {day}:
+<du_lieu>
+{text}
+</du_lieu>
+Tin này có giao việc cho ai, hoặc báo một việc cụ thể đã làm / đang làm không? Phần nhờ trợ lý AI làm (tra cứu, tổng
+hợp, soạn văn bản, nhắc, tạo file) không phải việc; việc giao cho người hay việc người gửi báo trong tin đó vẫn là việc.
+Trả về đúng một JSON: {{"viec": [{{"ten": "tên việc ngắn, bắt đầu bằng động từ", "nguoi": ["tên như trong tin"],
+"han": "YYYY-MM-DD hoặc null"}}], "ly_do": "một câu"}} ("viec" rỗng khi không có)."""
+SECOND_LOOK_PARALLEL = 4
+SECOND_LOOK_MAX = 20  # per update call
+
+
+def _worth_second_look(original, text: str = '') -> bool:
+    from open_webui.utils.channels import extract_mentions
+
+    return any(m['id_type'] == 'U' for m in extract_mentions(getattr(original, 'content', '') or ''))
+
+
+async def _second_look(
+    channel_name: str, delta, readable: dict, raw: dict, counts: dict, answers: list[dict], day: str,
+) -> list[dict]:
+    """Waiting entries for the work found in messages the update said had none (see SECOND_LOOK_PROMPT)."""
+    import asyncio
+
+    asked = [ref for ref in delta.khong_viec if ref in readable
+             and _worth_second_look(raw.get(readable[ref].id), readable[ref].content)][:SECOND_LOOK_MAX]
+    if not asked:
+        return []
+    semaphore = asyncio.Semaphore(SECOND_LOOK_PARALLEL)
+
+    async def one(ref: str) -> list[dict]:
+        message = readable[ref]
+        text = '\n'.join([message.content or '', *message.attachments])[:4000]
+        prompt = SECOND_LOOK_PROMPT.format(channel=channel_name, sender=message.user_name, text=text,
+                                           day=format_time(message.created_at, TZ)[:10])
+        async with semaphore:
+            try:
+                reply = await llm.generate_text(
+                    [{'role': 'user', 'content': prompt}], max_tokens=600, purpose='tracker_second_look'
+                )
+                answer = llm.extract_json(reply)
+            except Exception as error:
+                log.info('Tracker: second look at %s failed: %s', ref, error)
+                return []
+        if not isinstance(answer, dict):
+            return []
+        answers.append({'xem_lai_tin': ref, 'tra_loi': answer})
+        folded = f' {normalize_key(text)} '
+        out = []
+        for work in answer.get('viec') or []:
+            if not isinstance(work, dict) or not str(work.get('ten') or '').strip():
+                continue
+            # Names kept only when written in the message (the manager assigns; nobody is assigned here).
+            people = [str(n).strip() for n in work.get('nguoi') or []
+                      if str(n).strip() and f' {normalize_key(str(n))} ' in folded]
+            due = str(work.get('han') or '').strip()
+            out.append(PendingItem(
+                id=new_item_id(), ten=_clip_text(str(work['ten']), 160), chua_giao=True,
+                han=due if len(due) == 10 and due[4] == '-' and due[7] == '-' else None,
+                tao_luc=day, cap_nhat_luc=day, tin_lien_quan=[f'msg:{message.id}'], phu_trach_doc_duoc=people,
+                ly_do=f'Tin bị xếp "không có việc", xem lại thấy có thể là việc: {_clip_text(answer.get("ly_do"), 200)}',
+            ).model_dump())
+        return out
+
+    found = [entry for entries in await asyncio.gather(*(one(ref) for ref in asked)) for entry in entries]
+    counts['tin_xem_lai'] = counts.get('tin_xem_lai', 0) + len(asked)
+    counts['viec_cho_tu_xem_lai'] = counts.get('viec_cho_tu_xem_lai', 0) + len(found)
+    return found
+
+
 def _clip_text(text: Optional[str], limit: int) -> str:
     text = ' '.join((text or '').split())
     return text if len(text) <= limit else text[:limit] + '…'
@@ -1236,6 +1310,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     chua_giao=True, tao_luc=day, cap_nhat_luc=day, tin_lien_quan=[f'msg:{message.id}'],
                     ly_do='AI chưa ghi nhận kết quả cho tin này',
                 ).model_dump())
+            looking = time.monotonic()
+            pending += await _second_look(channel.name, delta, readable, raw, counts, answers, day)
+            llm.note_time('xem_lai_tin', time.monotonic() - looking)
             promoted |= _promote_waiting(state, delta)
             ref_sources, ref_days, sender_of = {}, {}, {}
             for ref, source in ref_map.items():

@@ -91,6 +91,21 @@ Chỉ ghi mã dòng và id, không chép lại nội dung. Trả về JSON đún
  "existing": {{"f3": "<id>"}}, "closed": {{"f4": "<id>"}}, "reopen": {{"f5": "<id>"}}, "new": {{"<đối tượng>": ["f1", "f2"]}},
  "planned": {{"<đối tượng>": ["f6"]}}}}"""
 
+# One listed item that several rows went to, or a row of one person's plan that went to another person's item: a
+# small question with only that item and those rows, so the model compares them closely instead of among 30 rows and
+# a hundred items. The model decides; code only notices the clash and applies the answer.
+VERIFY_PROMPT = """Tệp "{name}" gửi vào kênh "{channel}" ({sender}: {message}).
+<du_lieu>
+Việc đang có trong kênh (id | tên | phụ trách | hạn | trạng thái):
+{item}
+Các dòng của tệp vừa được ghép vào việc này:
+{rows}
+</du_lieu>
+Dòng nào CHÍNH LÀ việc đang có này (cùng một việc, chỉ khác cách viết hoặc đã cập nhật thêm)? Nhiều nhất một dòng;
+các dòng còn lại là việc khác (bước khác, việc của đối tượng hay người khác).
+Trả về đúng một JSON: {{"chinh_la": "r1" hoặc null, "ly_do": "một câu"}}"""
+VERIFY_PARALLEL = 4
+
 # The rows whose answer did not hold together (a row in two places, two rows on one item, a row left out, an unknown
 # id), asked again once with what was wrong; the model decides again, code never picks one of the answers.
 RECHECK_NOTE = """
@@ -316,17 +331,33 @@ def check_answer(answer: dict, refs: dict, item_ids: set[str], closed_ids: set[s
     return decided, problems
 
 
-def _shared_items(parts: list[dict], names: dict[str, str]) -> dict[tuple[int, str], str]:
-    """Rows that went to the same listed item (in one part or in several): each listed item matches one row."""
+def _owner_keys(names) -> set[str]:
+    return {normalize_key(n) for n in names or [] if str(n).strip()}
+
+
+def _clashes(parts: list[dict], by_id: dict) -> dict[str, list[tuple[int, str]]]:
+    """Listed items whose match is worth a second look: several rows went to one item, or a row of someone's plan
+    (owner written in the row, or the plan's owner the model read from the message) went to an item of other people.
+    Only the data is compared; whether the row is the item stays the model's call (choose_rows: verify)."""
     claimed: dict[str, list[tuple[int, str]]] = {}
     for index, part in enumerate(parts):
         for ref, (kind, value) in part['decided'].items():
-            if kind == 'existing':
+            if kind == 'existing' and value in by_id:
                 claimed.setdefault(value, []).append((index, ref))
-    return {
-        place: f'cùng với {len(places) - 1} dòng khác được ghép vào việc #{item_id} "{_clip(names.get(item_id), 80)}"'
-        for item_id, places in claimed.items() if len(places) > 1 for place in places
-    }
+    out = {}
+    for item_id, places in claimed.items():
+        if len(places) > 1:
+            out[item_id] = places
+            continue
+        index, ref = places[0]
+        item_owners = _owner_keys(by_id[item_id].phu_trach)
+        row_owners = _owner_keys(parts[index]['refs'][ref].get('phu_trach'))
+        plan_owner = parts[index]['answer'].get('owner_if_missing') if isinstance(parts[index].get('answer'), dict) else None
+        plan_names = _owner_keys(plan_owner.get('names') if isinstance(plan_owner, dict) else [])
+        owners = row_owners or plan_names
+        if owners and item_owners and not owners & item_owners:
+            out[item_id] = places
+    return out
 
 
 async def choose_rows(
@@ -334,7 +365,8 @@ async def choose_rows(
     closed: Optional[list[dict]] = None, context: Optional[str] = None, sent: str = '',
 ) -> list[dict]:
     """The model's choice for every part of the rows: [{'refs', 'answer', 'decided', 'unresolved', 'shown'}].
-    An answer that does not hold together (check_answer, _shared_items) is asked again once for those rows only;
+    An answer that does not hold together (check_answer) is asked again once for those rows only; items several rows
+    went to, or a row of one person's plan matched to another person's item, are asked one by one (VERIFY_PROMPT);
     rows still unclear stay unresolved: counted and shown in the record, never guessed at."""
     parts = [rows[i : i + ROWS_PER_CALL] for i in range(0, len(rows), ROWS_PER_CALL)]
     semaphore = asyncio.Semaphore(PARALLEL_CALLS)
@@ -372,9 +404,6 @@ async def choose_rows(
         return {'refs': refs, 'answer': answer, 'decided': decided, 'problems': problems, 'shown': shown}
 
     results = list(await asyncio.gather(*(first(part) for part in parts)))
-    for (index, ref), why in _shared_items(results, names).items():
-        results[index]['decided'].pop(ref, None)
-        results[index]['problems'][ref] = why
 
     async def again(result: dict) -> None:
         problems = result.pop('problems')
@@ -389,9 +418,34 @@ async def choose_rows(
         result['unresolved'] = still
 
     await asyncio.gather(*(again(result) for result in results))
-    for (index, ref), why in _shared_items(results, names).items():  # the second answers may still share an item
-        results[index]['decided'].pop(ref, None)
-        results[index]['unresolved'][ref] = why
+    by_id = {i.id: i for i in items}
+    clashes = _clashes(results, by_id)
+    if clashes:
+        verify_semaphore = asyncio.Semaphore(VERIFY_PARALLEL)
+
+        async def verify(item_id: str, places: list[tuple[int, str]]) -> None:
+            labels = {f'r{n + 1}': place for n, place in enumerate(places)}
+            prompt = VERIFY_PROMPT.format(
+                name=name, channel=channel, sender=sender, message=_clip(message, 300) or '(không có chữ)',
+                item=_item_line(by_id[item_id]),
+                rows='\n'.join(row_line(label, results[i]['refs'][ref]) for label, (i, ref) in labels.items()),
+            )
+            async with verify_semaphore:
+                answer = await _ask(prompt, 300)
+            chosen = _ref(answer.get('chinh_la')) if answer.get('chinh_la') not in (None, '', 'null') else ''
+            asked = {'viec': item_id, 'dong': {label: results[i]['refs'][ref].get('key') or ref for label, (i, ref) in labels.items()},
+                     'tra_loi': answer}
+            results[places[0][0]].setdefault('verify', []).append(asked)
+            if chosen and chosen not in labels or not answer:
+                for i, ref in places:
+                    results[i]['decided'].pop(ref, None)
+                    results[i]['unresolved'][ref] = (f'ghép vào việc #{item_id} "{_clip(names.get(item_id), 80)}", '
+                                                     'hỏi lại vẫn chưa rõ')
+                return
+            for label, (i, ref) in labels.items():
+                results[i]['decided'][ref] = ('existing', item_id) if label == chosen else ('new', '')
+
+        await asyncio.gather(*(verify(item_id, places) for item_id, places in clashes.items()))
     return results
 
 
@@ -575,6 +629,8 @@ def record(name: str, kind: dict, choices: list[dict], counts: dict) -> dict:
         'tra_loi': [c['answer'] for c in choices],
         # Rows asked again because the first answer did not hold together, and those still unclear (not applied).
         **({'hoi_lai': [c['recheck'] for c in choices if c.get('recheck')]} if any(c.get('recheck') for c in choices) else {}),
+        # Items several rows (or another person's plan) went to, asked one by one: the rows and the model's answer.
+        **({'xac_nhan': [v for c in choices for v in c.get('verify') or []]} if any(c.get('verify') for c in choices) else {}),
         **({'chua_ro': {f'{i}:{ref}': why for i, c in enumerate(choices) for ref, why in (c.get('unresolved') or {}).items()}}
            if any(c.get('unresolved') for c in choices) else {}),
         # Which row each ref of each answer was (f1 -> "sheet "X" dòng 5"), to check the answers row by row.
