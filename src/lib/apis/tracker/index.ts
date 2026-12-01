@@ -36,10 +36,12 @@ export type TrackerEntry = {
 	nguon: string[];
 };
 
-// A work item read without a message it could be traced to: not in the progress until a manager confirms it.
+// Work kept out of the progress (and its totals) until a manager adds it or deletes it, or a message assigns it:
+// a file's steps not deployed yet, an item read without a source, anything the system would otherwise remove.
 export type TrackerPendingItem = TrackerWorkItem & {
-	tin_lien_quan: string[]; // "msg:<id>" of the messages read in that update, one of which gave it
-	phu_trach_doc_duoc: string[]; // owners as the AI read them; nobody is assigned before confirming
+	tin_lien_quan: string[]; // its sources: "msg:<id>", and for a file row "file:<id>" / "table:…"
+	phu_trach_doc_duoc: string[]; // owners as the AI read them
+	ly_do?: string; // why it waits ("Bước dự kiến trong tệp X, chưa triển khai")
 };
 
 export type TrackerProjectState = {
@@ -189,6 +191,23 @@ export const confirmPendingTrackerItem = async (
 
 export const deletePendingTrackerItem = async (token: string, channelId: string, itemId: string) =>
 	request(token, `${channelPath(channelId)}/pending/${encodeURIComponent(itemId)}`, 'DELETE');
+
+// Add several waiting items to the progress (confirm) or delete them, at once.
+export const resolvePendingTrackerItems = async (
+	token: string,
+	channelId: string,
+	ids: string[],
+	confirm: boolean
+): Promise<{ status: boolean; count: number }> =>
+	request(token, `${channelPath(channelId)}/pending/resolve`, 'POST', { ids, confirm });
+
+// Set (YYYY-MM-DD) or clear (null) the due date of an open or waiting item by hand.
+export const setTrackerItemDue = async (
+	token: string,
+	channelId: string,
+	itemId: string,
+	han: string | null
+) => request(token, `${channelPath(channelId)}/items/${encodeURIComponent(itemId)}/due`, 'POST', { han });
 
 export type WorkBucket = 'overdue' | 'today' | 'week' | 'later' | 'no_due' | 'done';
 

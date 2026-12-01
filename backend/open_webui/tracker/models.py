@@ -442,13 +442,15 @@ class TrackerTable:
         reread_done: Optional[set[str]] = None,
         pending: Optional[list[dict]] = None,
         reopened: Optional[set[str]] = None,
+        promoted: Optional[set[str]] = None,
         db: Optional[AsyncSession] = None,
     ) -> bool:
         """Store a processed batch if the lease is still ours, and requeue if messages remain.
 
         retry_after_ns > 0 means the remaining messages are waiting on something (file extraction), so the
         channel is retried after that delay instead of immediately. reread_done: files read again in this run.
-        pending: new items read without a source, added to the waiting list (schema.PendingItem).
+        pending: entries added to the waiting list (schema.PendingItem); promoted: waiting entries a message of this
+        run made open items (they leave the waiting list).
         """
         now = time.time_ns()
         async with get_async_db_context(db) as db:
@@ -476,12 +478,12 @@ class TrackerTable:
                 if len(kept) != len(row.archive or []):
                     row.archive = kept or None
             if row.rebuild is not None:
-                self._store_rebuild(row, state, watermark, edit_watermark, remaining, pending, now, channel_id)
+                self._store_rebuild(row, state, watermark, edit_watermark, remaining, pending, now, channel_id, promoted)
             elif state is not None:
                 # Closes/reopens by the channel owner may have happened while the LLM was running.
                 merged = reconcile(state, row.state, row.archive, merged_away or set())
                 # The waiting list as stored now (confirmed / deleted meanwhile) plus this run's.
-                merged['cho_xac_nhan'] = merge_pending(row.state, merged, row.archive, pending or [])
+                merged['cho_xac_nhan'] = merge_pending(row.state, merged, row.archive, pending or [], promoted)
                 # A file marked while the LLM was running: its items are in this run's result, keep them out.
                 skip = (row.file_marks or {}).get('skip')
                 if skip:
@@ -530,6 +532,7 @@ class TrackerTable:
         pending: Optional[list[dict]],
         now: int,
         channel_id: str,
+        promoted: Optional[set[str]] = None,
     ) -> None:
         """A rebuild run's result goes to row.rebuild; once no message is left after its watermark, it replaces the
         state in use in one step (users, reminders and reports never see a half-read channel)."""
@@ -538,7 +541,7 @@ class TrackerTable:
             # Items closed or cancelled meanwhile stay closed; the waiting list is the rebuild's own.
             archived_ids = {e.get('id') for e in row.archive or [] if e.get('id')}
             fresh = {**state, 'hang_muc': [i for i in state.get('hang_muc') or [] if i.get('id') not in archived_ids]}
-            fresh['cho_xac_nhan'] = merge_pending(shadow.get('state'), fresh, row.archive, pending or [])
+            fresh['cho_xac_nhan'] = merge_pending(shadow.get('state'), fresh, row.archive, pending or [], promoted)
             shadow['state'] = fresh
         shadow['watermark'] = watermark
         shadow['edit_watermark'] = max(shadow.get('edit_watermark') or 0, edit_watermark)
@@ -683,7 +686,7 @@ class TrackerTable:
             state.cho_xac_nhan = [p for p in state.cho_xac_nhan if p.id != item_id]
             result = ''
             if confirm:
-                data = entry.model_dump(exclude={'tin_lien_quan', 'phu_trach_doc_duoc'})
+                data = entry.model_dump(exclude={'tin_lien_quan', 'phu_trach_doc_duoc', 'ly_do'})
                 # Its messages become its sources, so it can be traced and retracted like any other item.
                 item = WorkItem.model_validate({**data, 'nguon': list(entry.tin_lien_quan), 'cap_nhat_luc': _today()})
                 state.hang_muc.append(item)

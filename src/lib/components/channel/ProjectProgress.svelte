@@ -18,7 +18,10 @@
 		getTrackerState,
 		refreshTrackerState,
 		reopenTrackerItem,
+		resolvePendingTrackerItems,
+		setTrackerItemDue,
 		type TrackerItem,
+		type TrackerPendingItem,
 		type TrackerState,
 		type TrackerWorkItem
 	} from '$lib/apis/tracker';
@@ -39,7 +42,7 @@
 
 	const POLL_MS = 20_000;
 
-	type Filter = 'all' | 'mine' | 'overdue' | 'blocked' | 'active' | 'done' | 'unassigned';
+	type Filter = 'all' | 'mine' | 'overdue' | 'blocked' | 'active' | 'done' | 'unassigned' | 'waiting';
 
 	let tracker: TrackerState | null = null;
 	let items: TrackerItem[] = [];
@@ -78,6 +81,30 @@
 	let assignFor: TrackerWorkItem | null = null;
 	let assignIds: string[] = [];
 	let assignRemember = true;
+	// Due date set by hand (an open item or a waiting one).
+	let dueFor: TrackerWorkItem | null = null;
+	let dueValue = '';
+
+	const openDue = (item: TrackerWorkItem) => {
+		menuFor = null;
+		dueFor = item;
+		dueValue = item.han ?? '';
+	};
+
+	const saveDue = async () => {
+		if (!dueFor?.id) return;
+		busy = true;
+		try {
+			await setTrackerItemDue(localStorage.token, channel.id, dueFor.id, dueValue || null);
+			toast.success($i18n.t('Due date saved'));
+			dueFor = null;
+			await load();
+		} catch (error: any) {
+			toast.error(error?.detail ?? `${error}`);
+		} finally {
+			busy = false;
+		}
+	};
 
 	const key = (name: string) =>
 		(name || '')
@@ -300,6 +327,7 @@
 	// The status filters (overdue, blocked, in progress, done) show every item they count above, owned or not;
 	// only the plain list leaves unowned items to their own tab.
 	const matches = (item: TrackerWorkItem, current: Filter, hide: boolean) => {
+		if (current === 'waiting') return false; // the waiting tab lists the waiting entries, not the progress
 		if (current === 'unassigned') return isUnassigned(item) && !isDone(item);
 		if (current === 'overdue') return isOverdue(item);
 		if (current === 'blocked') return item.trang_thai === 'bi_chan' && !isDone(item);
@@ -313,6 +341,31 @@
 	$: canManage = tracker?.can_manage ?? false;
 	$: archive = tracker?.archive ?? [];
 	$: waiting = canManage ? (tracker?.state?.cho_xac_nhan ?? []) : [];
+	$: if (filter === 'waiting' && !waiting.length) filter = 'all';
+	// Waiting entries grouped by why they wait (a file's planned steps, a source deleted...), largest group first.
+	$: waitingGroups = [
+		...waiting
+			.reduce((groups, entry) => {
+				const reason = entry.ly_do || $i18n.t('Source unclear, not assigned');
+				return groups.set(reason, [...(groups.get(reason) ?? []), entry]);
+			}, new Map<string, TrackerPendingItem[]>())
+			.entries()
+	]
+		.map(([reason, entries]) => ({ reason, entries }))
+		.sort((a, b) => b.entries.length - a.entries.length);
+	const resolveMany = (entries: TrackerPendingItem[], confirm: boolean) =>
+		act(
+			() =>
+				resolvePendingTrackerItems(
+					localStorage.token,
+					channel.id,
+					entries.map((e) => e.id as string),
+					confirm
+				),
+			confirm
+				? $i18n.t('{{count}} work items added to the progress', { count: entries.length })
+				: $i18n.t('{{count}} waiting items deleted', { count: entries.length })
+		);
 
 	// An item with several owners appears under each of them; items without an owner come last.
 	const groupByPerson = (list: TrackerWorkItem[], unassigned: string) => {
@@ -670,7 +723,7 @@
 				</div>
 			{/if}
 
-			{#if all.length}
+			{#if all.length || waiting.length}
 				<!-- Filters and grouping -->
 				<div class="flex flex-wrap items-center justify-between gap-1.5">
 					<div class="flex flex-wrap gap-1" role="group" aria-label={$i18n.t('Filter')}>
@@ -695,6 +748,17 @@
 								>{$i18n.t('Unassigned')} ({unassignedCount})</button
 							>
 						{/if}
+						{#if waiting.length}
+							<button
+								type="button"
+								class="rounded-full border px-2.5 py-0.5 text-xs transition {filter === 'waiting'
+									? 'border-violet-600 bg-violet-600 text-white'
+									: 'border-violet-200 text-violet-700 hover:border-violet-400 dark:border-violet-900 dark:text-violet-300'}"
+								aria-pressed={filter === 'waiting'}
+								on:click={() => (filter = 'waiting')}
+								>{$i18n.t('Waiting for review')} ({waiting.length})</button
+							>
+						{/if}
 					</div>
 					<div
 						class="flex shrink-0 rounded-lg bg-gray-50 dark:bg-gray-850 p-0.5 text-[0.6875rem]"
@@ -715,7 +779,10 @@
 				</div>
 
 				<div
-					class="-mb-1 flex items-center justify-between gap-2 px-0.5 text-[0.6875rem] font-semibold uppercase tracking-wide text-gray-500"
+					class="-mb-1 flex items-center justify-between gap-2 px-0.5 text-[0.6875rem] font-semibold uppercase tracking-wide text-gray-500 {filter ===
+					'waiting'
+						? 'hidden'
+						: ''}"
 				>
 					<span>{$i18n.t('Work items')} ({visibleItems.length})</span>
 					{#if completedCount}
@@ -748,7 +815,112 @@
 					{/if}
 				</div>
 
-				{#if visibleItems.length === 0}
+				{#if filter === 'waiting'}
+					<!-- Not in the progress nor its totals until a manager adds them (or a message assigns them). -->
+					<p class="px-0.5 text-xs leading-snug text-gray-500 dark:text-gray-400">
+						{$i18n.t(
+							'These work items are not counted in the progress yet. Add the ones to follow (then assign who and when), or delete them. A message that assigns one also adds it.'
+						)}
+					</p>
+					{#each waitingGroups as group (group.reason)}
+						<section
+							class="flex flex-col gap-2 rounded-xl border border-violet-100 px-3 py-2.5 dark:border-violet-900/50"
+						>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<span class="min-w-0 text-xs font-medium text-violet-800 dark:text-violet-200"
+									>{group.reason} ({group.entries.length})</span
+								>
+								{#if group.entries.length > 1}
+									<span class="flex shrink-0 gap-1 text-xs">
+										<button
+											type="button"
+											class="rounded-md bg-gray-900 px-2 py-0.5 text-white hover:bg-gray-700 disabled:opacity-50 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200"
+											disabled={busy}
+											on:click={() => resolveMany(group.entries, true)}
+											>{$i18n.t('Add all')}</button
+										>
+										<button
+											type="button"
+											class="rounded-md px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+											disabled={busy}
+											on:click={() => resolveMany(group.entries, false)}
+											>{$i18n.t('Delete all')}</button
+										>
+									</span>
+								{/if}
+							</div>
+							<ul class="flex flex-col divide-y divide-gray-100 dark:divide-gray-800">
+								{#each group.entries as entry (entry.id)}
+									<li class="flex items-start justify-between gap-2 py-1.5 text-xs">
+										<div class="min-w-0">
+											<div class="break-words font-medium text-gray-800 dark:text-gray-200">
+												{entry.ten}
+											</div>
+											{#if entry.chi_tiet?.length}
+												<ul class="ml-4 list-disc text-gray-500 dark:text-gray-400">
+													{#each entry.chi_tiet.slice(0, 3) as point}<li>{point}</li>{/each}
+												</ul>
+											{/if}
+											<div
+												class="mt-0.5 flex flex-wrap items-center gap-1.5 text-gray-500 dark:text-gray-400"
+											>
+												{#if (entry.phu_trach?.length ? entry.phu_trach : entry.phu_trach_doc_duoc)?.length}
+													<span
+														>{$i18n.t('Assigned to')}: {(entry.phu_trach?.length
+															? entry.phu_trach
+															: entry.phu_trach_doc_duoc
+														).join(', ')}</span
+													>
+												{:else}
+													<span class="text-amber-700 dark:text-amber-300">{$i18n.t('Unassigned')}</span>
+												{/if}
+												<button
+													type="button"
+													class="underline decoration-dotted hover:text-gray-800 dark:hover:text-gray-200"
+													on:click={() => openDue(entry)}
+													>{entry.han
+														? `${$i18n.t('Due')} ${dayjs(entry.han).format('DD/MM/YYYY')}`
+														: $i18n.t('Set due date')}</button
+												>
+												{#each sourceIds(entry.tin_lien_quan).slice(-3) as messageId, index}
+													<button
+														type="button"
+														class="underline decoration-dotted hover:text-gray-800 dark:hover:text-gray-200"
+														on:click={() => onSource(messageId)}
+													>
+														{$i18n.t('Message')}
+														{index + 1}
+													</button>
+												{/each}
+												{#each tableRefs(entry.tin_lien_quan).slice(0, 2) as ref}
+													<span class="text-gray-400" title={ref.sheet}>{ref.code}</span>
+												{/each}
+											</div>
+										</div>
+										<div class="flex shrink-0 gap-1">
+											<button
+												type="button"
+												class="rounded-md bg-gray-900 px-2 py-0.5 text-white hover:bg-gray-700 disabled:opacity-50 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200"
+												disabled={busy}
+												on:click={() => confirmPending(entry.id ?? '')}
+											>
+												{$i18n.t('Add to progress')}
+											</button>
+											<button
+												type="button"
+												class="rounded-md px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+												disabled={busy}
+												on:click={() => deletePending(entry.id ?? '')}
+											>
+												{$i18n.t('Delete')}
+											</button>
+										</div>
+									</li>
+								{/each}
+							</ul>
+						</section>
+					{/each}
+				{:else if visibleItems.length === 0}
 					<div class="py-4 text-center text-xs text-gray-500">
 						{$i18n.t('No work items match the filter.')}
 					</div>
@@ -812,6 +984,13 @@
 															class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800"
 															on:click|stopPropagation={() => openAssign(item)}
 															><span aria-hidden="true">👤</span>{$i18n.t('Assign owner')}</button
+														>
+														<button
+															type="button"
+															role="menuitem"
+															class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800"
+															on:click|stopPropagation={() => openDue(item)}
+															><span aria-hidden="true">📅</span>{$i18n.t('Set due date')}</button
 														>
 														<button
 															type="button"
@@ -1095,92 +1274,6 @@
 					</div>
 				{/each}
 
-				{#if waiting.length}
-					<!-- Open by default: these items are not in the progress until someone confirms them. -->
-					<div class="rounded-xl border border-amber-200 bg-amber-50/60 px-2 dark:border-amber-900/60 dark:bg-amber-950/20">
-						<button
-							type="button"
-							class="flex w-full items-center gap-2 px-1 py-2.5 text-left text-[0.8125rem] font-medium text-gray-800 hover:text-gray-950 dark:text-gray-200 dark:hover:text-white"
-							aria-expanded={!expanded.pendingClosed}
-							on:click={() => toggle('pendingClosed')}
-						>
-							<svg
-								class="size-3 text-gray-400 transition-transform {expanded.pendingClosed
-									? ''
-									: 'rotate-90'}"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								stroke-width="2.4"
-								aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg
-							>
-							{$i18n.t('Waiting for confirmation')}
-							<span class="ml-auto text-xs font-normal text-gray-500">{waiting.length}</span>
-						</button>
-						{#if !expanded.pendingClosed}
-							<p class="px-1 pb-2 text-xs text-gray-500 dark:text-gray-400">
-								{$i18n.t(
-									'The AI read these work items but could not tell which message they came from, so they are not in the progress yet. Check the messages, then add or delete each one.'
-								)}
-							</p>
-							<ul class="flex flex-col gap-2.5 px-1 pb-3" transition:slide={{ duration: 150 }}>
-								{#each waiting as entry (entry.id)}
-									<li class="flex items-start justify-between gap-2 text-xs">
-										<div class="min-w-0">
-											<div class="break-words font-medium text-gray-800 dark:text-gray-200">
-												{entry.ten}
-											</div>
-											{#if entry.chi_tiet?.length}
-												<ul class="ml-4 list-disc text-gray-500 dark:text-gray-400">
-													{#each entry.chi_tiet as point}<li>{point}</li>{/each}
-												</ul>
-											{/if}
-											<div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-gray-500 dark:text-gray-400">
-												<span
-													class="rounded-full bg-amber-100 px-1.5 py-px text-[0.625rem] text-amber-800 dark:bg-amber-900/50 dark:text-amber-200"
-												>
-													{$i18n.t('Source unclear, not assigned')}
-												</span>
-												{#if entry.phu_trach_doc_duoc?.length}
-													<span>{$i18n.t('AI read owners')}: {entry.phu_trach_doc_duoc.join(', ')}</span>
-												{/if}
-												{#if entry.han}<span>· {$i18n.t('Due')} {entry.han}</span>{/if}
-												{#each sourceIds(entry.tin_lien_quan).slice(-3) as messageId, index}
-													<button
-														type="button"
-														class="underline decoration-dotted hover:text-gray-800 dark:hover:text-gray-200"
-														on:click={() => onSource(messageId)}
-													>
-														{$i18n.t('Message')} {index + 1}
-													</button>
-												{/each}
-											</div>
-										</div>
-										<div class="flex shrink-0 gap-1">
-											<button
-												type="button"
-												class="rounded-md bg-gray-900 px-2 py-0.5 text-white hover:bg-gray-700 disabled:opacity-50 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200"
-												disabled={busy}
-												on:click={() => confirmPending(entry.id)}
-											>
-												{$i18n.t('Add to progress')}
-											</button>
-											<button
-												type="button"
-												class="rounded-md px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
-												disabled={busy}
-												on:click={() => deletePending(entry.id)}
-											>
-												{$i18n.t('Delete')}
-											</button>
-										</div>
-									</li>
-								{/each}
-							</ul>
-						{/if}
-					</div>
-				{/if}
-
 				{#if archive.length}
 					<div>
 						<button
@@ -1345,6 +1438,51 @@
 					class="rounded-lg bg-gray-900 px-3 py-1.5 text-white disabled:opacity-50 dark:bg-white dark:text-gray-900"
 					disabled={busy || !assignIds.length}
 					on:click={saveAssign}>{$i18n.t('Save')}</button
+				>
+			</div>
+		</div>
+	</div>
+{/if}
+
+{#if dueFor}
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+		role="presentation"
+		on:click|self={() => (dueFor = null)}
+	>
+		<div
+			class="flex w-full max-w-sm flex-col gap-3 rounded-2xl bg-white p-4 text-sm shadow-xl dark:bg-gray-900"
+			role="dialog"
+			aria-modal="true"
+			aria-label={$i18n.t('Set due date')}
+		>
+			<div class="font-medium text-gray-900 dark:text-gray-100">{$i18n.t('Set due date')}</div>
+			<div class="text-xs text-gray-500">{dueFor.ten}</div>
+			<input
+				type="date"
+				class="rounded-lg border border-gray-200 bg-transparent px-2 py-1.5 text-gray-900 dark:border-gray-700 dark:text-gray-100"
+				bind:value={dueValue}
+			/>
+			<div class="flex justify-end gap-2">
+				{#if dueFor.han}
+					<button
+						type="button"
+						class="mr-auto px-2 py-1.5 text-xs text-red-600 dark:text-red-400"
+						disabled={busy}
+						on:click={() => {
+							dueValue = '';
+							saveDue();
+						}}>{$i18n.t('Clear due date')}</button
+					>
+				{/if}
+				<button type="button" class="px-3 py-1.5 text-gray-500" on:click={() => (dueFor = null)}
+					>{$i18n.t('Cancel')}</button
+				>
+				<button
+					type="button"
+					class="rounded-lg bg-gray-900 px-3 py-1.5 text-white disabled:opacity-50 dark:bg-white dark:text-gray-900"
+					disabled={busy || !dueValue}
+					on:click={saveDue}>{$i18n.t('Save')}</button
 				>
 			</div>
 		</div>

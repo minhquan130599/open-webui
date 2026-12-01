@@ -264,16 +264,26 @@ class NextStep(_Entry):
 
 
 class PendingItem(WorkItem):
-    """A new item the model read without a message it could name as the source: kept out of the progress
-    (reports, reminders, the model's view) until a channel manager confirms it or deletes it."""
+    """Work kept out of the progress (reports, reminders, totals) until a channel manager adds it or deletes it, or
+    a message gives it an owner or a due date (the model sees the closest ones): a new item read without a message
+    it could name as the source, the steps of a file not deployed yet, and every item code would otherwise remove
+    (withdrawn by an edit, source deleted, file said to be reference). Nothing is removed without a person seeing it."""
 
-    # The messages read in that call ("msg:<id>"), one of which gave the item: shown to the manager to check.
+    # Its sources: the messages read in that call ("msg:<id>"), or the item's own sources (files, table rows).
     tin_lien_quan: list[str] = Field(default_factory=list)
     # Owners as the model read them; nobody is assigned until the manager confirms and assigns.
     phu_trach_doc_duoc: list[str] = Field(default_factory=list)
+    # Why it waits, shown to the manager ("Bước dự kiến trong tệp X, chưa triển khai").
+    ly_do: str = ''
 
 
-PENDING_MAX = 50  # newest kept; older unconfirmed items drop off
+def to_review(item: 'WorkItem', reason: str) -> dict:
+    """An item taken out of the progress, as a waiting entry with its reason: its owners, due date and sources are
+    kept, so adding it back restores it as it was."""
+    data = item.model_dump()
+    return PendingItem(
+        **{**data, 'tin_lien_quan': list(item.nguon), 'phu_trach_doc_duoc': list(item.phu_trach), 'ly_do': reason}
+    ).model_dump()
 
 
 class ProjectState(BaseModel):
@@ -458,7 +468,8 @@ class ItemMerge(BaseModel):
 
 _OWNER_TYPES = {'none': 'khong_ro', 'named': 'ten', 'role': 'chuc_vu', 'everyone': 'ca_nhom', 'self': 'tu_nhan'}
 _RELATIONS = {'same': 'cung_viec', 'repeat': 'lap_lai', 'reopen': 'mo_lai'}
-_ANSWER_KEYS = ('tasks', 'merge', 'withdraw', 'decisions', 'risks', 'next_steps', 'roles', 'ignore_files', 'summary', 'overview')
+_ANSWER_KEYS = ('tasks', 'merge', 'withdraw', 'decisions', 'risks', 'next_steps', 'roles', 'ignore_files', 'no_task', 'summary',
+                'overview')
 
 
 def _present(entry: dict) -> dict:
@@ -513,6 +524,8 @@ def from_answer(data):
             'ten': r.get('role'), 'nguoi': r.get('people'), 'thay_the': r.get('replace'), 'nguon': r.get('source')})),
         'bo_tep': [str(f.get('file') or '') if isinstance(f, dict) else str(f) for f in data.get('ignore_files') or []],
         'bo_tep_trich': [str(f.get('quote') or '') if isinstance(f, dict) else '' for f in data.get('ignore_files') or []],
+        'khong_viec': {str(k).strip(): str(v or '') for k, v in data['no_task'].items()}
+        if isinstance(data.get('no_task'), dict) else None,
         'tom_tat_lo': data.get('summary') or '',
         'tong_quan': data.get('overview'),
     })
@@ -535,6 +548,7 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed); omit 
  "risks": [{"text": "...", "level": "low|medium|high", "source": ["m1"]}],
  "roles": [{"role": "AM", "people": ["tên"], "replace": true, "source": ["m1"]}],
  "ignore_files": [{"file": "tên tệp", "quote": "câu nguyên văn trong tin nói tệp này không phải đầu việc / không cần theo dõi"}],
+ "no_task": {"m2": "vì sao tin này không tạo hay đổi việc nào (chào hỏi, hỏi đáp, đã ghi ở tin khác...)"},
  "summary": "1-3 câu về các tin mới",
  "overview": "1-3 câu, only when the overall situation changed"}"""
 
@@ -563,6 +577,9 @@ class StateDelta(BaseModel):
     bo_tep: list[str] = Field(default_factory=list)
     # The sentence of the message that says so, one per file: a file's items are removed only when it is really there.
     bo_tep_trich: list[str] = Field(default_factory=list)
+    # Messages the model says create or change no work, with why (service._cover_messages: every message has an
+    # outcome, a message with none is asked about again).
+    khong_viec: dict[str, str] = Field(default_factory=dict)
     tom_tat_lo: str = ''
 
     @field_validator('tong_quan', mode='before')
@@ -711,7 +728,7 @@ def answer_shape() -> str:
     return ANSWER_SHAPE
 
 
-def drop_marked_files(state: 'ProjectState', marks: dict) -> list[str]:
+def drop_marked_files(state: 'ProjectState', marks: dict, removed_items: Optional[list] = None) -> list[str]:
     """Remove the items that came only from files marked as reference material (marks: {file_id: {'msg': ...}}).
     An item other messages also back keeps them and only loses the marked file: the only message an item may cite
     and still go is the one each of its marked files was attached to. Returns the removed item names."""
@@ -723,6 +740,8 @@ def drop_marked_files(state: 'ProjectState', marks: dict) -> list[str]:
         messages = {s for s in item.nguon if s.startswith('msg:')}
         if files and files <= gone and messages <= {msg_of[f] for f in files if f in msg_of}:
             removed.append(item.ten)
+            if removed_items is not None:
+                removed_items.append(item.model_copy(deep=True))
             continue
         item.nguon = [s for s in item.nguon if s not in gone]
         kept.append(item)
@@ -963,20 +982,28 @@ def reconcile(new_state: dict, current_state: Optional[dict], archive: Optional[
     return {**new_state, 'hang_muc': items}
 
 
-def merge_pending(current: Optional[dict], merged: dict, archive: Optional[list], new: list[dict]) -> list[dict]:
+def merge_pending(
+    current: Optional[dict], merged: dict, archive: Optional[list], new: list[dict], promoted: Optional[set] = None
+) -> list[dict]:
     """The waiting list at commit time: what is stored now (a manager may have confirmed or deleted items while the
-    run was going) plus this run's items, without one that is already open, waiting or closed under the same name."""
-    waiting = list((current or {}).get('cho_xac_nhan') or [])
-    seen = {
-        normalize_key(entry.get('ten') or '')
-        for entry in [*waiting, *(merged.get('hang_muc') or []), *(archive or [])]
-    }
+    run was going) plus this run's items, without one that is already open, waiting or closed under the same name.
+    promoted: entries a message of this run gave an owner or a due date to (now open items). Never cut to a size:
+    an entry leaves only when a person adds or deletes it, or it became an open item."""
+    open_names = {normalize_key(item.get('ten') or '') for item in merged.get('hang_muc') or []}
+    waiting = [
+        entry for entry in (current or {}).get('cho_xac_nhan') or []
+        if entry.get('id') not in (promoted or set()) and normalize_key(entry.get('ten') or '') not in open_names
+    ]
+    seen = {normalize_key(entry.get('ten') or '') for entry in [*waiting, *(merged.get('hang_muc') or [])]}
+    closed = {normalize_key(entry.get('ten') or '') for entry in archive or []}
     for entry in new:
         name = normalize_key(entry.get('ten') or '')
-        if name and name not in seen:
+        # A new item read without a source that is closed work is not asked about again; an item taken out of the
+        # progress (it has a reason) always waits, whatever was closed under its name.
+        if name and name not in seen and (entry.get('ly_do') or name not in closed):
             waiting.append(entry)
             seen.add(name)
-    return waiting[-PENDING_MAX:]
+    return waiting
 
 
 def load_state(data: Optional[dict]) -> ProjectState:
@@ -1062,19 +1089,22 @@ def state_for_prompt(
     shown_ids: Optional[list[str]] = None,
     marks: Optional[dict[str, str]] = None,
     pinned: Optional[set[str]] = None,
+    origins: Optional[dict[str, str]] = None,
 ) -> str:
     """The previous state as the LLM sees it: one compact line per item with its id, no sources or bookkeeping.
     With max_chars, a long list keeps the items the focus text (the new messages) is about (scores: see
     _items_for_prompt). closed: archived items close to the new messages (chosen by the caller), shown apart so the
     model can tell work done again or reopened from new work. shown_ids receives the ids listed. marks: a note
-    after some items ("từ m2": made from that message of the batch), always shown; pinned: other items always shown."""
-    marks = marks or {}
+    after some items ("từ m2": made from that message of the batch), always shown; pinned: other items always shown.
+    origins: where an item shown comes from when it is a message of this batch ("từ m2"), not making it shown; the
+    other items show the day they were made, so the model can tell work made after a message from work it is about."""
+    marks, origins = marks or {}, origins or {}
     lines = [f'tong_quan: {state.tong_quan}'] if state.tong_quan else []
     if state.hang_muc:
         shown, hidden = _items_for_prompt(state.hang_muc, focus, max_chars, scores, set(marks) | set(pinned or ()))
         if shown_ids is not None:
             shown_ids.extend(item.id for item in shown if item.id)
-        lines.append('hang_muc (id | ten | phu_trach | trang_thai | tien_do | han | vuong_mac):')
+        lines.append('hang_muc (id | ten | phu_trach | trang_thai | tien_do | han | vuong_mac | nguồn):')
         if hidden:
             lines.append(
                 f'(chỉ liệt kê {len(shown)}/{len(state.hang_muc)} việc liên quan tới tin mới; {hidden} việc khác vẫn giữ '
@@ -1089,6 +1119,7 @@ def state_for_prompt(
                 f'{item.tien_do}%' if item.tien_do is not None else '-',
                 item.han or '-',
                 item.vuong_mac or '-',
+                origins.get(item.id) or (f'tạo {item.tao_luc}' if item.tao_luc else '-'),
             ]
             lines.append('- ' + ' | '.join(fields) + (f' ← {marks[item.id]}' if item.id in marks else ''))
     if closed:

@@ -4903,5 +4903,15 @@
 	"linked account": "",
 	"no": "",
 	"settings.admin.telegram.title": "Telegram",
-	"yes": ""
+	"yes": "",
+	"Due date saved": "",
+	"Waiting for review": "",
+	"These work items are not counted in the progress yet. Add the ones to follow (then assign who and when), or delete them. A message that assigns one also adds it.": "",
+	"Add all": "",
+	"Delete all": "",
+	"Set due date": "",
+	"Clear due date": "",
+	"{{count}} work items added to the progress": "",
+	"{{count}} waiting items deleted": "",
+	"Assigned to": ""
 }

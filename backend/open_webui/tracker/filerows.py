@@ -75,15 +75,19 @@ Dòng nào là việc cần theo dõi? {note}
 - "new": dòng là việc thật chưa có trong danh sách, nhóm theo đối tượng của dòng (mã OPP, tỉnh, dự án, khách hàng) để
   phân biệt các việc cùng tên; "" khi tệp chỉ có một đối tượng hoặc dòng không ghi đối tượng (không dùng tên kênh
   hay giá trị trống như "N/A"). Dòng không khớp việc đang có thì là "new", không bỏ.
-- Dòng không ghi vào mục nào là bỏ qua. Chỉ bỏ dòng đã hủy hoặc không phải việc{template_skip}, và dòng tiêu đề nhóm
-  của các bước con bên dưới khi các bước con đó đã được chọn.
+- "planned": dòng là bước của một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP / tỉnh) mà chưa bắt đầu và chưa có
+  ngày -> nhóm theo đối tượng như "new"; dòng này vào danh sách chờ duyệt (chưa tính vào tiến độ) để người quản lý
+  xem, không bỏ.
+- Dòng không ghi vào mục nào là bỏ qua. Chỉ bỏ dòng đã hủy hoặc không phải việc, và dòng tiêu đề nhóm của các bước
+  con bên dưới khi các bước con đó đã được chọn.
 - Mỗi mã dòng nằm trong nhiều nhất một mục.
 - "owner_if_missing": dòng không ghi người phụ trách là việc của ai, theo tin nhắn, trao đổi quanh đó và tên tệp: "self" khi người gửi
   báo cáo / cập nhật việc của chính mình ("báo cáo của em"); "named" khi tin hoặc tên tệp nêu người / nhóm khác
   ("names" chép đúng như trong tin hoặc tên tệp); "none" khi không rõ.
 Chỉ ghi mã dòng và id, không chép lại nội dung. Trả về JSON đúng thứ tự:
 {{"reason": "...", "owner_if_missing": {{"type": "self|named|none", "names": []}},
- "existing": {{"f3": "<id>"}}, "closed": {{"f4": "<id>"}}, "reopen": {{"f5": "<id>"}}, "new": {{"<đối tượng>": ["f1", "f2"]}}}}"""
+ "existing": {{"f3": "<id>"}}, "closed": {{"f4": "<id>"}}, "reopen": {{"f5": "<id>"}}, "new": {{"<đối tượng>": ["f1", "f2"]}},
+ "planned": {{"<đối tượng>": ["f6"]}}}}"""
 
 # The rows whose answer did not hold together (a row in two places, two rows on one item, a row left out, an unknown
 # id), asked again once with what was wrong; the model decides again, code never picks one of the answers.
@@ -94,14 +98,12 @@ Nhận định đó được giữ nguyên; chỉ phần ghi mã dòng bị lẫ
 (mỗi dòng nhiều nhất một mục, dòng bỏ qua thì không ghi; mỗi việc đang có ứng với nhiều nhất một dòng):
 {problems}"""
 
-TEMPLATE_NOTE = ('Tệp là khung mẫu: chỉ chọn các dòng đã được triển khai, tức là có trạng thái khác chưa bắt đầu, '
-                 'hoặc có ngày (kể cả ngày kế hoạch ở tương lai), hoặc tin nhắn nói cụ thể tới việc / đối tượng đó '
-                 '(câu nhờ trợ lý học, tổng hợp hay phân tích tệp không tính).')
+TEMPLATE_NOTE = ('Tệp là khung mẫu: chỉ dòng đã được triển khai là "new" / "existing", tức là có trạng thái khác chưa '
+                 'bắt đầu, hoặc có ngày (kể cả ngày kế hoạch ở tương lai), hoặc tin nhắn nói cụ thể tới việc / đối tượng '
+                 'đó (câu nhờ trợ lý học, tổng hợp hay phân tích tệp không tính); các bước còn lại là "planned".')
 LIST_NOTE = 'Tệp là danh sách việc: dòng là việc thật kể cả khi chưa bắt đầu hay chưa có hạn.'
-# The mark of a template row is the row itself (one of a set of steps repeated for many objects, not started, no date),
-# whatever the sheet was classified as: a sheet may hold live objects next to objects that are only the template.
-TEMPLATE_SKIP = (', và bước của một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP / tỉnh) mà chưa bắt đầu và chưa '
-                 'có ngày')
+# A template row (one of a set of steps repeated for many objects, not started, no date) is told by the row itself,
+# whatever the sheet was classified as; it is never dropped: "planned" puts it on the waiting list (schema.PendingItem).
 
 
 def row_line(ref: str, row: dict) -> str:
@@ -282,12 +284,13 @@ def check_answer(answer: dict, refs: dict, item_ids: set[str], closed_ids: set[s
         if ref in refs:
             found.setdefault(ref, set()).add(outcome)
 
-    groups = answer.get('new') or {}
-    if isinstance(groups, list):
-        groups = {'': groups}
-    for label, chosen in (groups.items() if isinstance(groups, dict) else []):
-        for ref in chosen if isinstance(chosen, list) else []:
-            put(ref, ('new', _ref(label)))
+    for grouped in ('new', 'planned'):
+        groups = answer.get(grouped) or {}
+        if isinstance(groups, list):
+            groups = {'': groups}
+        for label, chosen in (groups.items() if isinstance(groups, dict) else []):
+            for ref in chosen if isinstance(chosen, list) else []:
+                put(ref, (grouped, _ref(label)))
     for kind, known in (('existing', item_ids), ('closed', closed_ids), ('reopen', closed_ids)):
         pairs = answer.get(kind) or {}
         for ref, item_id in (pairs.items() if isinstance(pairs, dict) else []):
@@ -345,7 +348,6 @@ async def choose_rows(
             sender=sender, sent=sent or '?', message=_clip(message, 1000) or '(không có chữ)', context=context or '(không có)',
             rows='\n'.join(row_line(ref, row) for ref, row in refs.items()), items=block,
             closed=await _closed_block(closed, part), note=TEMPLATE_NOTE if kind['type'] == 'template' else LIST_NOTE,
-            template_skip=TEMPLATE_SKIP,
         )
         if problems:
             prompt += RECHECK_NOTE.format(
@@ -357,7 +359,7 @@ async def choose_rows(
 
     def no_channel_label(decided: dict) -> dict:
         # The channel's own name is not an object of the file: the item would read "Khảo sát X – <tên kênh>".
-        return {ref: (kind, '' if kind == 'new' and normalize_key(value) == normalize_key(channel) else value)
+        return {ref: (kind, '' if kind in ('new', 'planned') and normalize_key(value) == normalize_key(channel) else value)
                 for ref, (kind, value) in decided.items()}
 
     async def first(part: list[dict]) -> dict:
@@ -417,16 +419,21 @@ def _give(item: WorkItem, owners: 'assign.Resolved') -> None:
 
 def apply_choices(
     state, choices: list[dict], message_id: str, day: str, ctx: 'assign.Context', sender_id: Optional[str],
-    closed_by_id: Optional[dict] = None, said: str = '', sent_ns: int = 0,
+    closed_by_id: Optional[dict] = None, said: str = '', sent_ns: int = 0, review: Optional[list] = None,
+    file_name: str = '',
 ) -> dict:
     """Make the items the model chose from the file reading, and add the rows that are existing items to them. A row
     that is closed work unchanged stays closed; one that shows closed work done again or unfinished becomes a new
-    item noted with the closed one (only for a file sent after the closing: sent_ns). Rows the model left unclear
-    are counted (unresolved), never guessed at. Returns the counts."""
+    item noted with the closed one (only for a file sent after the closing: sent_ns). Steps not deployed yet
+    ("planned") and rows the model left unclear are never guessed at nor dropped: they go to `review`, the waiting
+    list a manager checks (schema.PendingItem). Returns the counts."""
+    from open_webui.tracker.schema import to_review
+
     by_id = {item.id: item for item in state.hang_muc}
     closed_by_id = closed_by_id or {}
-    counts = {'new': 0, 'existing': 0, 'closed': 0, 'reopen': 0, 'skip': 0, 'unresolved': 0}
+    counts = {'new': 0, 'existing': 0, 'closed': 0, 'reopen': 0, 'planned': 0, 'skip': 0, 'unresolved': 0}
     updated: set[str] = set()
+    review = review if review is not None else []
     for choice in choices:
         refs, answer = choice['refs'], choice['answer'] or {}
         owners = _missing_owner(answer, said, sender_id, ctx)
@@ -435,22 +442,32 @@ def apply_choices(
         else:
             decided, unresolved = check_answer(answer, refs, set(by_id), set(closed_by_id))
         counts['unresolved'] += len(unresolved)
+        for ref, why in unresolved.items():
+            if ref in refs:
+                item = _item_from_row(refs[ref], '', message_id, day, ctx, sender_id)
+                review.append(to_review(item, f'Dòng trong tệp {file_name} chưa xác định được ({why})'))
         for ref, row in refs.items():
             if ref not in decided:
                 continue
             kind, value = decided[ref]
             if kind == 'skip':
                 counts['skip'] += 1
-            elif kind == 'new':
+            elif kind in ('new', 'planned'):
                 item = _item_from_row(row, value, message_id, day, ctx, sender_id)
                 if owners and not item.phu_trach:
                     _give(item, owners)
+                if kind == 'planned':
+                    review.append(to_review(item, f'Bước dự kiến trong tệp {file_name}, chưa triển khai'))
+                    counts['planned'] += 1
+                    continue
                 state.hang_muc.append(item)
                 counts['new'] += 1
             elif kind == 'existing':
                 item = by_id.get(value)
                 if item is None or item.id in updated:  # one row per item (choose_rows already asked again)
                     counts['unresolved'] += 1
+                    other = _item_from_row(row, '', message_id, day, ctx, sender_id)
+                    review.append(to_review(other, f'Dòng trong tệp {file_name} trùng việc với một dòng khác'))
                     continue
                 updated.add(item.id)
                 _update_from_row(item, row, message_id, day, ctx, sender_id)
@@ -558,8 +575,10 @@ def summary_line(name: str, kind: dict, counts: dict, rows: int) -> str:
     if kind['type'] not in ('task_list', 'template'):
         return f'{name}: {label}' + (f' ({kind["reason"]})' if kind.get('reason') else '') + '; không tạo việc từ tệp.'
     reopened = f', mở lại {counts["reopen"]} việc đã đóng' if counts.get('reopen') else ''
+    if counts.get('planned'):
+        reopened += f', {counts["planned"]} bước dự kiến vào danh sách chờ duyệt'
     if counts.get('unresolved'):
-        reopened += f', {counts["unresolved"]} dòng chưa xác định được (chưa ghi nhận)'
+        reopened += f', {counts["unresolved"]} dòng chưa xác định được (vào danh sách chờ duyệt)'
     return (f'{name}: {label}; {rows} dòng, ghi nhận {counts["new"]} việc mới và {counts["existing"]} việc đã có{reopened} '
             '(đã có trong danh sách việc, không tạo lại).')
 

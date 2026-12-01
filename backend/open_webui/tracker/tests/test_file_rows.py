@@ -101,7 +101,7 @@ def test_chosen_rows_become_items_from_the_file_reading():
         'new': {'OPP_A': ['f1', 'f2', 'f9']}, 'existing': {'f3': 'e1', 'f2': 'nope'}, 'skip': ''}}]
     counts = filerows.apply_choices(state, choices, 'msg1', '2026-11-16', _ctx(), 'u4')
     # f2 was both new and an unknown id: not applied (unresolved); the unknown ref f9 is nobody's row.
-    assert counts == {'new': 1, 'existing': 1, 'closed': 0, 'reopen': 0, 'skip': 0, 'unresolved': 1}
+    assert counts == {'new': 1, 'existing': 1, 'closed': 0, 'reopen': 0, 'planned': 0, 'skip': 0, 'unresolved': 1}
     first = state.hang_muc[1]
     assert first.ten == 'Bước 1 – OPP_A' and first.han == '2026-12-01' and first.trang_thai == 'hoan_thanh'
     assert first.hoan_thanh_luc == '2026-11-16' and first.tao_luc == '2026-11-16' and first.chi_tiet == ['chi tiết 1']
@@ -174,7 +174,7 @@ def test_rows_of_closed_work_stay_closed_unless_the_file_shows_it_again():
     choices = [{'refs': {'f1': rows[0], 'f2': rows[1], 'f3': rows[2]},
                 'answer': {'closed': {'f1': 'old1'}, 'reopen': {'f2': 'old2'}, 'new': {'OPP_A': ['f3']}}}]
     counts = filerows.apply_choices(state, choices, 'msg1', '2026-11-30', _ctx(), 'u4', closed)
-    assert counts == {'new': 1, 'existing': 0, 'closed': 1, 'reopen': 1, 'skip': 0, 'unresolved': 0}
+    assert counts == {'new': 1, 'existing': 0, 'closed': 1, 'reopen': 1, 'planned': 0, 'skip': 0, 'unresolved': 0}
     names = [i.ten for i in state.hang_muc]
     assert names == ['Bước 2 – OPP_A', 'Bước 3 – OPP_A']  # in row order; the unchanged closed step is not made again
     assert 'Mở lại việc đã đóng ngày' in state.hang_muc[0].chi_tiet[-1]
@@ -379,3 +379,123 @@ def test_a_live_update_gets_a_free_model_slot_before_a_rebuild(monkeypatch):
 
     asyncio.run(main())
     assert order == ['live', 'rebuild'] and limiter.busy == 0
+
+
+def test_withdrawn_work_waits_for_a_manager_instead_of_being_removed():
+    state = ProjectState(hang_muc=[WorkItem(id='a', ten='Làm X', phu_trach=['Hoàng Thu Hà'], han='2026-12-05', nguon=['msg:e'])])
+    delta = StateDelta.model_validate({'withdraw': [{'id': 'a', 'source': 'm1'}]})
+    review: list = []
+    service._withdraw(state, delta, {'m1': 'msg:e'}, {'e'}, {}, review)
+    assert state.hang_muc == [] and review[0]['id'] == 'a' and review[0]['ly_do']
+    # Its owners, due date and sources are kept, so adding it back restores it.
+    assert review[0]['phu_trach'] == ['Hoàng Thu Hà'] and review[0]['han'] == '2026-12-05'
+    assert review[0]['tin_lien_quan'] == ['msg:e']
+
+
+def test_planned_and_unclear_rows_wait_for_a_manager():
+    rows = _rows(3)
+    state = ProjectState()
+    choices = [{'refs': {'f1': rows[0], 'f2': rows[1], 'f3': rows[2]},
+                'answer': {'new': {'OPP_A': ['f1']}, 'planned': {'OPP_B': ['f2']}},
+                'decided': {'f1': ('new', 'OPP_A'), 'f2': ('planned', 'OPP_B')}, 'unresolved': {'f3': 'xếp vào hai mục'}}]
+    review: list = []
+    counts = filerows.apply_choices(state, choices, 'msg1', '2026-11-16', _ctx(), 'u4', review=review, file_name='BD2.xlsx')
+    assert [i.ten for i in state.hang_muc] == ['Bước 1 – OPP_A']  # only the deployed row is in the progress
+    assert counts['planned'] == 1 and counts['unresolved'] == 1
+    assert [r['ten'] for r in review] == ['Bước 3', 'Bước 2 – OPP_B']
+    assert 'chưa triển khai' in review[1]['ly_do'] and 'BD2.xlsx' in review[1]['ly_do']
+    assert review[1]['tin_lien_quan'] == ['msg:msg1', 'file:f-1', 'table:Theo doi:6#1']
+
+
+def test_a_planned_row_is_read_from_the_answer():
+    refs = {'f1': {}, 'f2': {}}
+    decided, problems = filerows.check_answer({'new': {'': ['f1']}, 'planned': {'OPP_X': ['f2']}}, refs, set(), set())
+    assert decided == {'f1': ('new', ''), 'f2': ('planned', 'OPP_X')} and problems == {}
+
+
+def test_the_waiting_list_is_never_cut_and_loses_what_became_open_work():
+    from open_webui.tracker.schema import merge_pending
+
+    current = {'cho_xac_nhan': [{'id': f'w{i}', 'ten': f'Bước {i}'} for i in range(120)]}
+    merged = {'hang_muc': [{'id': 'x', 'ten': 'Bước 5'}]}
+    waiting = merge_pending(current, merged, [{'ten': 'Việc đã đóng'}], [
+        {'id': 'n1', 'ten': 'Việc đã đóng'},  # read without a source: closed work, not asked about again
+        {'id': 'n2', 'ten': 'Việc đã đóng', 'ly_do': 'Tin nhắn nguồn đã bị xóa'},  # taken out of the progress: waits
+    ], promoted={'w7'})
+    ids = [w['id'] for w in waiting]
+    assert len(ids) == 118 + 1 and 'w5' not in ids and 'w7' not in ids and 'n2' in ids and 'n1' not in ids
+
+
+def test_a_message_that_assigns_a_waiting_item_puts_it_in_the_progress():
+    from open_webui.tracker.schema import PendingItem
+
+    state = ProjectState(cho_xac_nhan=[PendingItem(id='w1', ten='Lập HSMT – OPP_B', tin_lien_quan=['msg:f', 'file:x'],
+                                                   ly_do='Bước dự kiến')])
+    delta = StateDelta.model_validate({'tasks': [{'id': 'w1', 'due': '2026-12-20', 'owner': {'type': 'named', 'names': ['Hà']},
+                                                  'source': ['m1']}]})
+    promoted = service._promote_waiting(state, delta)
+    assert promoted == {'w1'} and state.cho_xac_nhan == []
+    assert state.hang_muc[0].id == 'w1' and state.hang_muc[0].nguon == ['msg:f', 'file:x']
+    state, _ = apply_delta(state, delta, {'m1': 'msg:a'}, '2026-12-01')
+    assert state.hang_muc[0].han == '2026-12-20'
+
+
+def test_every_message_gets_an_outcome(monkeypatch):
+    import asyncio
+
+    from open_webui.tracker import llm
+
+    asked = []
+
+    async def again(messages, **kwargs):
+        asked.append(messages[-1]['content'])
+        return StateDelta.model_validate({'tasks': [{'title': 'Move data SharePoint về server', 'source': ['m2']}],
+                                          'no_task': {'m3': 'nhờ trợ lý lọc việc'}})
+
+    monkeypatch.setattr(llm, 'generate_state_update', again)
+    delta = StateDelta.model_validate({'tasks': [{'title': 'Báo cáo tuần', 'source': ['m1']}]})
+    counts: dict = {}
+    answers: list = []
+    chat = [{'role': 'system', 'content': 's'}, {'role': 'user', 'content': 'u'}]
+    still = asyncio.run(service._cover_messages(
+        chat, delta, ['m1', 'm2', 'm3', 'm4'], {'m2': 'Cập nhật các việc maintain về move data', 'm4': 'ok anh'},
+        ['m1', 'm2', 'm3', 'm4'], [], counts, answers))
+    assert 'm2: «Cập nhật các việc maintain về move data»' in asked[0] and 'm1:' not in asked[0]
+    assert [n.ten for n in delta.hang_muc_moi] == ['Báo cáo tuần', 'Move data SharePoint về server']
+    assert still == ['m4'] and counts == {'tin_hoi_lai': 3, 'tin_chua_ro': 1} and answers[0]['hoi_lai_tin'] == ['m2', 'm3', 'm4']
+
+
+def test_a_message_is_never_about_an_item_made_after_it():
+    from open_webui.tracker.prompts import PromptMessage
+
+    early = PromptMessage(id='a', created_at=100, user_name='Giang', content='Cập nhật move data sharepoint')
+    late = PromptMessage(id='b', created_at=200, user_name='Giang', content='Báo cáo tuần', files=['bc.xlsx'])
+    state = ProjectState(hang_muc=[
+        WorkItem(id='plan', ten='Xử lý yêu cầu Teams và SharePoint', nguon=['msg:b', 'file:x', 'table:KH:1#1']),
+        WorkItem(id='old', ten='Việc cũ', nguon=['msg:z']),
+    ])
+    delta = StateDelta.model_validate({'tasks': [
+        {'id': 'plan', 'status': 'doing', 'source': ['m1']},  # m1 was sent before the plan was made: dropped
+        {'id': 'plan', 'progress': 10, 'source': ['m2']},
+        {'id': 'old', 'status': 'done', 'source': ['m1']},  # made in an earlier batch: kept
+    ]})
+    counts: dict = {}
+    service._changes_before_their_items(delta, state, {'m1': 'msg:a', 'm2': 'msg:b'}, [early, late], counts)
+    assert [(c.id, c.nguon) for c in delta.cap_nhat] == [('plan', ['m2']), ('old', ['m1'])]
+    assert counts == {'cap_nhat_truoc_khi_co_viec': 1}
+
+
+def test_items_show_where_they_come_from():
+    import datetime as dt
+
+    from open_webui.tracker.prompts import PromptMessage, build_update_messages
+
+    early = PromptMessage(id='a', created_at=1_700_000_000_000_000_000, user_name='Giang', content='move data')
+    late = PromptMessage(id='b', created_at=1_700_000_100_000_000_000, user_name='Giang', content='Báo cáo tuần')
+    state = ProjectState(hang_muc=[
+        WorkItem(id='plan', ten='Xử lý yêu cầu Teams', nguon=['msg:b', 'file:x'], tao_luc='2026-11-27'),
+        WorkItem(id='old', ten='Việc cũ', nguon=['msg:z'], tao_luc='2026-11-20'),
+    ])
+    chat, _ = build_update_messages('c', state, [early, late], dt.UTC, 500, late.created_at)
+    text = chat[1]['content']
+    assert '#plan' in text and 'từ m2 (tệp đính kèm)' in text and 'tạo 2026-11-20' in text

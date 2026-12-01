@@ -134,6 +134,48 @@ async def delete_pending_item(channel_id: str, item_id: str, user=Depends(get_ve
     return {'status': True}
 
 
+class PendingManyForm(BaseModel):
+    ids: list[str]
+    confirm: bool  # True: add them to the progress; False: delete them
+
+
+@router.post('/channels/{channel_id}/pending/resolve')
+async def resolve_pending_items(channel_id: str, form: PendingManyForm, user=Depends(get_verified_user)):
+    """Add several waiting items to the progress at once, or delete them (a file's planned steps)."""
+    await _get_managed_channel(channel_id, user)
+    done = [i for i in form.ids if await Trackers.resolve_pending(channel_id, i, form.confirm, user.id) is not None]
+    return {'status': True, 'count': len(done)}
+
+
+class DueForm(BaseModel):
+    han: Optional[str] = None  # YYYY-MM-DD; empty clears the due date
+
+
+@router.post('/channels/{channel_id}/items/{item_id}/due')
+async def set_work_item_due(channel_id: str, item_id: str, form: DueForm, user=Depends(get_verified_user)):
+    """Set an item's due date by hand (an open item, or one still waiting for confirmation)."""
+    import datetime as dt
+
+    await _get_managed_channel(channel_id, user)
+    due = (form.han or '').strip() or None
+    if due:
+        try:
+            due = dt.date.fromisoformat(due).isoformat()
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Ngày không hợp lệ (YYYY-MM-DD)')
+
+    def change(state) -> bool:
+        for entry in [*state.hang_muc, *state.cho_xac_nhan]:
+            if entry.id == item_id:
+                entry.han = due
+                return True
+        return False
+
+    if not await Trackers.edit_state(channel_id, change):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    return {'status': True}
+
+
 class FileMarkForm(BaseModel):
     message_id: str
     # True: mark the file as reference material (its items are dropped); False: unmark it (read again).

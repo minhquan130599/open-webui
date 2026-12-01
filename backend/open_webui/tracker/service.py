@@ -34,6 +34,7 @@ from open_webui.tracker.people import channel_people, channel_roles, link_owners
 from open_webui.tracker.schema import (
     SCHEMA_VERSION,
     PendingItem,
+    WorkItem,
     apply_delta,
     drop_marked_files,
     ensure_item_ids,
@@ -43,6 +44,7 @@ from open_webui.tracker.schema import (
     new_item_id,
     normalize_key,
     render_state_markdown,
+    to_review,
 )
 
 log = logging.getLogger(__name__)
@@ -410,11 +412,137 @@ def _quoted_drops(delta, texts: list[str], counts: dict) -> list[str]:
     return kept
 
 
-def _withdraw(state, delta, ref_map: dict[str, str], edited_ids: set[str], counts: dict) -> list[str]:
+COVER_NOTE = """
+
+Câu trả lời trước của bạn chưa có kết quả cho các tin sau (các tin khác đã được ghi nhận, không ghi lại):
+{missing}
+Với từng tin này: ghi việc tin tạo ra hoặc thay đổi (task có source là mã tin đó), hoặc ghi mã tin vào "no_task" kèm lý do. Một tin không nói về việc được tạo từ tin gửi sau nó (cột "nguồn": "từ mX"). Chỉ trả về phần cho các tin này, cùng mẫu JSON."""
+
+
+def _changes_before_their_items(delta, state, ref_map: dict[str, str], group: list, counts: dict) -> None:
+    """A change written from a message for an item that was made from messages sent after it (a file of the same
+    batch is read before the batch's messages): the message cannot be about that item, so the change is dropped and
+    the message is asked about again (_cover_messages). Only the order of the messages is checked."""
+    sent = {f'msg:{m.id}': m.created_at for m in group}
+    items = {item.id: item for item in state.hang_muc}
+    kept = []
+    for change in delta.cap_nhat:
+        item = items.get(change.id)
+        said = [sent[ref_map[r]] for r in change.nguon if ref_map.get(r) in sent]
+        made = [s for s in (item.nguon if item else []) if s.startswith('msg:')]
+        if said and made and all(s in sent for s in made) and max(said) < min(sent[s] for s in made):
+            counts['cap_nhat_truoc_khi_co_viec'] = counts.get('cap_nhat_truoc_khi_co_viec', 0) + 1
+            log.info('Tracker: change for "%s" dropped, its message was sent before the item was made', item.ten)
+            continue
+        kept.append(change)
+    delta.cap_nhat = kept
+
+
+def _covered_refs(delta, needed: list[str]) -> set[str]:
+    """The messages the answer gives an outcome: a source of anything it wrote, or a message it says has no work.
+    With one message, whatever the answer wrote is about it (its sources are filled in the same way later)."""
+    covered = set(delta.khong_viec)
+    entries = [*delta.hang_muc_moi, *delta.cap_nhat, *delta.rut, *delta.quyet_dinh_moi, *(delta.rui_ro or []),
+               *(delta.viec_tiep_theo or []), *delta.vai_tro_moi]
+    for entry in entries:
+        covered |= set(getattr(entry, 'nguon', None) or [])
+    if len(needed) == 1 and entries:
+        covered |= set(needed)
+    return covered
+
+
+async def _cover_messages(
+    chat_messages: list[dict], delta, needed: list[str], texts: dict[str, str], refs: list[str], item_ids: list[str],
+    counts: dict, answers: list[dict], screen=None,
+) -> list[str]:
+    """Every message read gets an outcome, as every file row does: a message the answer says nothing about (neither a
+    source of what it wrote nor in "no_task") is asked about once more, alone, with the same view. What the second
+    answer writes for those messages is added to the first; code only checks which messages are covered, what a
+    message means stays the model's call. screen(delta): the same structural checks as for the first answer, applied
+    to the second before it is added. Returns the refs still without an outcome (shown to the managers)."""
+    missing = [ref for ref in needed if ref not in _covered_refs(delta, needed)]
+    if not missing:
+        return []
+    counts['tin_hoi_lai'] = counts.get('tin_hoi_lai', 0) + len(missing)
+    note = COVER_NOTE.format(missing='\n'.join(f'- {ref}: «{_clip_text(texts.get(ref), 200)}»' for ref in missing))
+    asked = [*chat_messages[:-1], {**chat_messages[-1], 'content': chat_messages[-1]['content'] + note}]
+    try:
+        again = await llm.generate_state_update(asked, refs=refs, item_ids=item_ids)
+    except llm.TrackerOutputError as error:
+        log.warning('Tracker: messages %s asked again could not be read: %s', missing, error)
+        return missing
+    if screen is not None:
+        screen(again)
+    wanted = set(missing)
+
+    def about_missing(entry) -> bool:
+        sources = set(getattr(entry, 'nguon', None) or [])
+        return not sources or bool(sources & wanted)
+
+    delta.hang_muc_moi += [n for n in again.hang_muc_moi if about_missing(n)]
+    delta.cap_nhat += [c for c in again.cap_nhat if about_missing(c)]
+    delta.quyet_dinh_moi += [d for d in again.quyet_dinh_moi if about_missing(d)]
+    delta.vai_tro_moi += [r for r in again.vai_tro_moi if about_missing(r)]
+    delta.khong_viec.update({ref: why for ref, why in again.khong_viec.items() if ref in wanted})
+    if len(missing) == 1:  # one message asked about: it is the source of what the second answer wrote
+        for entry in [*delta.hang_muc_moi, *delta.cap_nhat]:
+            if not entry.nguon:
+                entry.nguon = list(missing)
+    answers.append({'hoi_lai_tin': missing, 'thay_doi': _answer_record(again)})
+    still = [ref for ref in missing if ref not in _covered_refs(delta, needed)]
+    counts['tin_chua_ro'] = counts.get('tin_chua_ro', 0) + len(still)
+    return still
+
+
+def _clip_text(text: Optional[str], limit: int) -> str:
+    text = ' '.join((text or '').split())
+    return text if len(text) <= limit else text[:limit] + '…'
+
+
+def _promote_waiting(state, delta) -> set[str]:
+    """Waiting entries a message gave an owner, a due date or progress (the model wrote a task with the entry's id):
+    they join the progress, with their sources, and the change is applied to them like to any item."""
+    waiting = {entry.id: entry for entry in state.cho_xac_nhan}
+    promoted = set()
+    for change in delta.cap_nhat:
+        entry = waiting.pop(change.id, None)
+        if entry is None:
+            continue
+        data = entry.model_dump(exclude={'tin_lien_quan', 'phu_trach_doc_duoc', 'ly_do'})
+        state.hang_muc.append(WorkItem.model_validate({**data, 'nguon': list(entry.tin_lien_quan)}))
+        promoted.add(entry.id)
+        log.info('Tracker: waiting item "%s" joins the progress, a message gave it its details', entry.ten)
+    state.cho_xac_nhan = list(waiting.values())
+    return promoted
+
+
+WAITING_SHOWN = 8
+
+
+async def _closest(entries: list, entry_texts: list[str], texts: list[str], shown: int, min_score: float) -> list:
+    """The entries closest to these messages by meaning (the embedding model), else by shared words."""
+    if not entries:
+        return []
+    scores = await relevance.item_scores(entry_texts, texts)
+    floor = min_score
+    if scores is None:
+        from open_webui.tracker.schema import _words
+
+        asked = _words(' '.join(texts))
+        scores = [float(len(_words(t) & asked)) for t in entry_texts]
+        floor = CLOSED_MIN_WORDS
+    ranked = sorted(range(len(entries)), key=lambda i: scores[i], reverse=True)
+    return [entries[i] for i in ranked[:shown] if scores[i] >= floor]
+
+
+def _withdraw(
+    state, delta, ref_map: dict[str, str], edited_ids: set[str], counts: dict, review: Optional[list] = None
+) -> list[str]:
     """Items an edited message no longer states, as the model read the new text ("withdraw"). Applied only when the
     ref is an edited message of this call and that message is a source of the item; an item made from a file row is
     left to _retract (files removed from the message). The message stops being a source; an item no other message
-    backs is removed. Returns the names of the removed items."""
+    backs leaves the progress for the waiting list (`review`), where a manager deletes it or adds it back. Returns
+    the names of the items taken out."""
     removed = []
     for entry in delta.rut:
         item = next((i for i in state.hang_muc if i.id == entry.id), None)
@@ -424,12 +552,15 @@ def _withdraw(state, delta, ref_map: dict[str, str], edited_ids: set[str], count
         ):
             counts['rut_khong_hop_le'] = counts.get('rut_khong_hop_le', 0) + 1
             continue
-        item.nguon = [s for s in item.nguon if s not in sources]
-        if not any(s.startswith('msg:') for s in item.nguon):
-            state.hang_muc = [i for i in state.hang_muc if i.id != item.id]
-            removed.append(item.ten)
-            # A change written for it in the same answer is dropped with it (it would come back as a new item).
-            delta.cap_nhat = [c for c in delta.cap_nhat if c.id != item.id]
+        if any(s.startswith('msg:') for s in item.nguon if s not in sources):
+            item.nguon = [s for s in item.nguon if s not in sources]  # other messages still back it
+            continue
+        state.hang_muc = [i for i in state.hang_muc if i.id != item.id]
+        removed.append(item.ten)
+        if review is not None:  # its sources stay, so the manager can open the edited message
+            review.append(to_review(item, 'Tin nguồn đã được sửa và không còn nói tới việc này'))
+        # A change written for it in the same answer is dropped with it (it would come back as a new item).
+        delta.cap_nhat = [c for c in delta.cap_nhat if c.id != item.id]
     delta.rut = []
     return removed
 
@@ -517,11 +648,11 @@ async def _sheet_kind(
 
 async def _file_rows(
     channel_name: str, message: PromptMessage, results: list[dict], state, ctx, sender_id: Optional[str],
-    archive: list, marked: frozenset, channel_id: str = '',
+    archive: list, marked: frozenset, channel_id: str = '', review: Optional[list] = None,
 ) -> tuple[list[str], list[dict]]:
     """The files of one message: what each is for, then which of its rows are tasks (filerows; the model decides,
-    code makes the items from the file reading). Returns the lines telling the update model what was done, and the
-    records kept with the batch."""
+    code makes the items from the file reading). Steps not deployed yet and unclear rows go to `review` (the
+    waiting list). Returns the lines telling the update model what was done, and the records kept with the batch."""
     from open_webui.tracker import filerows
 
     import asyncio
@@ -546,7 +677,7 @@ async def _file_rows(
         ))
         for (sheet, part), kind in zip(sheets.items(), kinds):
             label = f'{name} / {sheet}' if sheet else name
-            choices, counts = [], {'new': 0, 'existing': 0, 'closed': 0, 'reopen': 0, 'skip': 0, 'unresolved': 0}
+            choices, counts = [], {'new': 0, 'existing': 0, 'closed': 0, 'reopen': 0, 'planned': 0, 'skip': 0, 'unresolved': 0}
             if kind['type'] in ('task_list', 'template'):
                 # Every closed item is shown with its closing day (the rows of the very file it came from, closed
                 # after this file was sent, are already left out: _file_candidates); the model tells a row that is
@@ -560,7 +691,7 @@ async def _file_rows(
                 # file name or the conversation around them.
                 counts = filerows.apply_choices(
                     state, choices, message.id, day, ctx, sender_id, {e['id']: e for e in closed},
-                    f'{message.content or ""}\n{name}\n{context or ""}', message.created_at,
+                    f'{message.content or ""}\n{name}\n{context or ""}', message.created_at, review, label,
                 )
             lines.append(filerows.summary_line(label, kind, counts, len(part)))
             records.append({
@@ -704,10 +835,11 @@ def _attached_file_ids(message: Message) -> set[str]:
     return ids
 
 
-def _retract(state, deleted: set[str], edited: list[Message]) -> list[str]:
-    """Items that only came from a deleted message, or from a file or image removed from an edited message, are
-    removed; an item other messages also back keeps them and only loses the source that is gone. Returns the names
-    of the removed items. (The update model has no way to delete an item, so this is done by code.)"""
+def _retract(state, deleted: set[str], edited: list[Message], review: Optional[list] = None) -> list[str]:
+    """Items that only came from a deleted message, or from a file or image removed from an edited message, leave
+    the progress for the waiting list (`review`): a manager deletes them or adds them back, nothing is lost without
+    a person seeing it. An item other messages also back keeps them and only loses the source that is gone. Returns
+    the names of the items taken out."""
     gone_files: dict[str, set[str]] = {}  # message source -> file sources no longer attached to it
     current = {f'msg:{m.id}': {f'file:{i}' for i in _attached_file_ids(m)} for m in edited}
     removed, kept = [], []
@@ -721,6 +853,11 @@ def _retract(state, deleted: set[str], edited: list[Message]) -> list[str]:
         from_lost_file = bool(lost_files) and set(files) <= lost_files and all(m in current for m in messages)
         if messages and (set(messages) <= deleted or from_lost_file):
             removed.append(item.ten)
+            if review is not None:
+                # Without the sources that are gone: added back, it is not retracted again for them.
+                reason = 'Tin nhắn nguồn đã bị xóa' if set(messages) <= deleted else 'Tệp nguồn đã bị gỡ khỏi tin nhắn'
+                item.nguon = [s for s in item.nguon if s not in deleted and s not in lost_files]
+                review.append(to_review(item, reason))
             continue
         if lost_files:
             item.nguon = [s for s in item.nguon if s not in lost_files]
@@ -988,7 +1125,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         author_of.update({m.id: m.user_id for m in candidates if m.user_id})
         file_drops: list[str] = []
         withdrawn: list[str] = []
+        # The waiting list a manager checks (schema.PendingItem): nothing leaves the progress without landing here.
         pending: list[dict] = []
+        promoted: set[str] = set()
         answers: list[dict] = []
         while groups:
             group = groups.pop(0)
@@ -1006,6 +1145,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     lines, records = await _file_rows(
                         channel.name, message, extractions[message.id], state, ctx,
                         original.user_id if original else None, row.archive or [], frozenset(skip_marks), channel_id,
+                        pending,
                     )
                     llm.note_time('chon_dong_tep', time.monotonic() - choosing)
                     # What was done with the file, for the update model (the items themselves are in the list).
@@ -1020,6 +1160,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 else None
             )
             closed = await _closed_for_prompt(archive_by_id, texts)
+            waiting_shown = await _closest(
+                state.cho_xac_nhan, [item_text(e) for e in state.cho_xac_nhan], texts, WAITING_SHOWN, CLOSED_MIN_SCORE
+            )
             llm.note_time('embedding', time.monotonic() - matching)
             shown_ids: list[str] = []
             senders = {author_of.get(m.id) for m in group} - {None}
@@ -1030,7 +1173,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             }
             chat_messages, ref_map = build_update_messages(
                 channel.name, state, group, TZ, TRACKER_MESSAGE_MAX_CHARS, group_ns, members, roles, scores,
-                closed, shown_ids, parents, pinned,
+                closed, shown_ids, parents, pinned, waiting_shown,
             )
             refs = list(ref_map)
             try:
@@ -1072,6 +1215,28 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 'thay_doi': _answer_record(delta),
             })
             by_message = {f'msg:{m.id}': m for m in group}
+            # Every message read (not a deleted one) gets an outcome; one still without is shown to the managers.
+            readable = {ref: by_message[source] for ref, source in ref_map.items()
+                        if source in by_message and not by_message[source].deleted}
+            # A message is never about an item made from a message sent after it (same batch): such a change is
+            # dropped here, so the message is asked about again below.
+            def screen(answer):
+                _changes_before_their_items(answer, state, ref_map, group, counts)
+
+            screen(delta)
+            unread = await _cover_messages(
+                chat_messages, delta, list(readable), {r: m.content for r, m in readable.items()}, refs, shown_ids,
+                counts, answers, screen,
+            )
+            for ref in unread:
+                message = readable[ref]
+                pending.append(PendingItem(
+                    id=new_item_id(), ten=f'Tin nhắn chưa được ghi nhận: {_clip_text(message.content, 120)}',
+                    chi_tiet=[f'Gửi bởi {message.user_name}; AI chưa ghi nhận việc nào từ tin này, hãy xem tin và thêm việc bằng tay nếu có.'],
+                    chua_giao=True, tao_luc=day, cap_nhat_luc=day, tin_lien_quan=[f'msg:{message.id}'],
+                    ly_do='AI chưa ghi nhận kết quả cho tin này',
+                ).model_dump())
+            promoted |= _promote_waiting(state, delta)
             ref_sources, ref_days, sender_of = {}, {}, {}
             for ref, source in ref_map.items():
                 message = by_message.get(source)
@@ -1092,7 +1257,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 for new in delta.hang_muc_moi:
                     if not any(r in ref_sources for r in new.nguon):
                         new.nguon = [only]
-            withdrawn += _withdraw(state, delta, ref_map, {m.id for m in group if m.edited}, counts)
+            withdrawn += _withdraw(state, delta, ref_map, {m.id for m in group if m.edited}, counts, pending)
             _closed_as_relations(delta, set(archive_by_id))
             _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
             roles_now = assign.learned_roles(delta.vai_tro_moi, ref_sources, ref_map, ctx)
@@ -1121,8 +1286,25 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         chat_marks, unmatched = await _marks_from_chat(channel_id, file_drops, time.time_ns()) if file_drops else ({}, [])
         for file_id, mark in chat_marks.items():
             await Trackers.set_file_mark(channel_id, file_id, mark, mark['msg'])
-        marked_removed = drop_marked_files(state, {**skip_marks, **chat_marks})
-        retracted = withdrawn + _retract(state, {f'msg:{d.get("id")}' for d in deletions} | vanished, edited)
+        # A file a manager marked as reference: its items go, by that person's hand. A file the messages call
+        # reference (the model read it so): its items wait for a manager instead.
+        marked_removed = drop_marked_files(state, skip_marks)
+        put_aside: list = []
+        drop_marked_files(state, chat_marks, put_aside)
+        for removed in put_aside:
+            name = next((m['ten'] for f, m in chat_marks.items() if f'file:{f}' in removed.nguon), 'tệp')
+            pending.append(to_review(removed, f'Tin nhắn nói tệp "{name}" không cần theo dõi'))
+        retracted = withdrawn + _retract(state, {f'msg:{d.get("id")}' for d in deletions} | vanished, edited, pending)
+        # Anything else that was open when the run started and is gone now, without being merged into another item
+        # or removed by a manager's mark, waits for a manager too: code never drops work on its own.
+        reviewed = {entry.get('id') for entry in pending}
+        now_ids = {item.id for item in state.hang_muc}
+        manager_marked = set(drop_marked_files(load_state(row.state), skip_marks)) if skip_marks else set()
+        for item in old_state.hang_muc:
+            if (item.id and item.id not in now_ids and item.id not in merged_away and item.id not in reviewed
+                    and item.ten not in manager_marked):
+                pending.append(to_review(item, 'Không còn trong danh sách sau lần cập nhật'))
+                counts['giu_lai_cho_duyet'] = counts.get('giu_lai_cho_duyet', 0) + 1
         # Teams declared in the channel ("AM: @…", now or before) replace the team names that owned items.
         channel_config.apply_roles(state, ctx.config)
         link_owners(state, people, ctx.config.get('bi_danh'))
@@ -1172,6 +1354,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             reread_done=reread_done,
             pending=pending,
             reopened=reopened,
+            promoted=promoted,
         )
         log.info(
             'Tracker updated channel %s with %s messages, %s deletions in %.1fs',
