@@ -29,7 +29,7 @@ from open_webui.tracker.prompts import (
     get_tz,
     is_trivial,
 )
-from open_webui.tracker import assign, channel_config
+from open_webui.tracker import assign, channel_config, check
 from open_webui.tracker.people import channel_people, channel_roles, link_owners
 from open_webui.tracker.schema import (
     SCHEMA_VERSION,
@@ -1337,6 +1337,13 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             withdrawn += _withdraw(state, delta, ref_map, {m.id for m in group if m.edited}, counts, pending)
             _closed_as_relations(delta, set(archive_by_id))
             _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
+            # Every proposed item and change is looked at once more, alone, before anything is applied: only the
+            # owner, deadline, status, progress and target item the model confirms are kept (check.py).
+            checking = time.monotonic()
+            pending += await check.check_delta(
+                channel.name, delta, readable, ref_map, {i.id: i for i in state.hang_muc}, day, counts, answers
+            )
+            llm.note_time('kiem_tra', time.monotonic() - checking)
             roles_now = assign.learned_roles(delta.vai_tro_moi, ref_sources, ref_map, ctx)
             if roles_now:
                 ctx.config = await channel_config.update(channel_id, lambda c: channel_config.learn_roles(c, roles_now))

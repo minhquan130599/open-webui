@@ -1,0 +1,262 @@
+"""A second, narrow look at what the update model proposes from messages, before anything is applied.
+
+The update call reads many messages and the whole list of items at once; a wrong owner, deadline, status or a
+change made to the wrong item is costly. Each proposed work item (new, or a change to a listed item) is asked about
+alone: the source messages, the item it would change, and the values proposed, one by one. The model says for each
+value whether the message states exactly that. Code applies only what is confirmed:
+
+- a value not confirmed (owner, deadline, status, progress, new name) is not applied (left empty / unchanged);
+- a change the model cannot confirm is about that item is not applied to it: with a name it becomes new work, without
+  one it waits for a manager (the waiting list), so an item is never overwritten by a message about something else;
+- new work the model says the messages do not give waits for a manager instead of entering the progress.
+
+What a message means stays the model's call; code only reads the yes / no answers. Nothing is matched by words.
+"""
+
+import asyncio
+import datetime
+import logging
+from typing import Optional
+
+from open_webui.tracker import llm
+from open_webui.tracker.schema import NewItem, PendingItem, new_item_id
+
+log = logging.getLogger(__name__)
+
+CHECK_PARALLEL = 4
+CHECK_MAX = 30  # per update call; more than this is left as proposed (logged)
+MESSAGE_CHARS = 2500
+
+STATUS_WORDS = {
+    'chua_bat_dau': 'chưa bắt đầu', 'dang_lam': 'đang làm', 'bi_chan': 'bị chặn', 'tam_dung': 'tạm dừng',
+    'hoan_thanh': 'hoàn thành', 'cancelled': 'hủy', 'canceled': 'hủy', 'huy': 'hủy',
+}
+
+CHECK_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
+<du_lieu>
+{messages}
+</du_lieu>
+{target}Một trợ lý đã đọc tin trên và đề xuất:
+{proposal}
+Đối chiếu từng mục với đúng chữ trong tin, không suy đoán thêm. Ghi true khi tin nói đúng như vậy, false khi tin không
+nói vậy hoặc nói khác. Người phụ trách là người được giao làm (hoặc người gửi tự nhận việc của mình); người được hỏi ý
+kiến, được báo cáo, người liên hệ phía khách hàng, trợ lý AI không phải người phụ trách. Hạn là thời hạn phải xong,
+không phải ngày gửi tin hay ngày bắt đầu. Trạng thái và tiến độ chỉ đúng khi tin báo như vậy.
+Trả về đúng một JSON chỉ với các mục có trong đề xuất: {{{keys}, "ly_do": "một câu"}}"""
+
+KEY_HELP = {
+    'la_viec': '"la_viec": true|false (tin giao việc này cho người, hoặc người gửi báo việc này của mình; câu nhờ trợ lý AI làm thì false)',
+    'cung_viec': '"cung_viec": true|false (tin nói về chính việc đang có ở trên)',
+    'ten': '"ten": true|false',
+    'nguoi': '"nguoi": true|false',
+    'han': '"han": true|false',
+    'trang_thai': '"trang_thai": true|false',
+    'tien_do': '"tien_do": true|false',
+}
+
+
+def _owner_text(assignment, sender: str) -> Optional[str]:
+    if assignment is None:
+        return None
+    kind = assignment.kieu
+    if kind == 'tu_nhan':
+        return f'{sender} (người gửi tự nhận / tự báo việc của mình)'
+    if kind == 'ca_nhom':
+        return 'cả nhóm trong kênh'
+    if kind == 'chuc_vu' and assignment.chuc_vu:
+        return f'nhóm / chức vụ {assignment.chuc_vu}'
+    if kind == 'ten' and (assignment.ten or assignment.ben_ngoai):
+        return ', '.join([*assignment.ten, *assignment.ben_ngoai])
+    return None
+
+
+def _due_text(han: Optional[str], han_gio: Optional[str]) -> Optional[str]:
+    if not han:
+        return None
+    try:
+        day = datetime.date.fromisoformat(han).strftime('%d/%m/%Y')
+    except ValueError:
+        day = han
+    return day + (f' {han_gio}' if han_gio else '')
+
+
+def _message_block(refs: list[str], readable: dict) -> str:
+    from open_webui.tracker.config import TRACKER_TIMEZONE
+    from open_webui.tracker.prompts import format_time, get_tz
+
+    tz = get_tz(TRACKER_TIMEZONE)
+    lines = []
+    for ref in refs:
+        m = readable[ref]
+        text = '\n'.join([m.content or '', *m.attachments])
+        text = text[:MESSAGE_CHARS] + ('…' if len(text) > MESSAGE_CHARS else '')
+        lines.append(f'[{ref}] {format_time(m.created_at, tz)} {m.user_name}: {text}')
+    return '\n'.join(lines)
+
+
+def _confirmed(answer: dict, key: str) -> bool:
+    value = answer.get(key)
+    return value is True or str(value).strip().lower() == 'true'
+
+
+def _denied(answer: dict, key: str) -> bool:
+    value = answer.get(key)
+    return value is False or str(value).strip().lower() == 'false'
+
+
+async def _ask(prompt: str) -> Optional[dict]:
+    messages = [{'role': 'user', 'content': prompt}]
+    try:
+        reply = await llm.generate_text(messages, max_tokens=400, purpose='tracker_check')
+        answer = llm.extract_json(reply)
+        return answer if isinstance(answer, dict) else None
+    except Exception as error:
+        log.info('Tracker check failed: %s', error)
+        return None
+
+
+def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
+    """The proposal lines and the answer keys for one proposed new item (item None) or change."""
+    lines, keys = [], []
+    if item is None:
+        lines.append(f'- Việc: {entry.ten}  → la_viec')
+        keys.append('la_viec')
+    else:
+        lines.append('- Tin này cập nhật việc đang có ở trên  → cung_viec')
+        keys.append('cung_viec')
+        if entry.ten and entry.ten.strip() != item.ten.strip():
+            lines.append(f'- Việc đó đổi tên thành: {entry.ten}  → ten')
+            keys.append('ten')
+    owners = _owner_text(entry.giao_cho, sender)
+    if owners:
+        replace = item is not None and entry.giao_cho is not None and entry.giao_cho.thay_the
+        lines.append(f'- Người phụ trách{" (thay người cũ)" if replace else ""}: {owners}  → nguoi')
+        keys.append('nguoi')
+    due = _due_text(entry.han, entry.han_gio)
+    if due:
+        lines.append(f'- Hạn: {due}  → han')
+        keys.append('han')
+    if entry.trang_thai:
+        lines.append(f'- Trạng thái: {STATUS_WORDS.get(entry.trang_thai, entry.trang_thai)}  → trang_thai')
+        keys.append('trang_thai')
+    if entry.tien_do is not None:
+        lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
+        keys.append('tien_do')
+    return lines, keys
+
+
+def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> None:
+    dropped = []
+    if 'nguoi' in keys and not _confirmed(answer, 'nguoi'):
+        entry.giao_cho = None
+        if isinstance(entry, NewItem):
+            entry.phu_trach = []
+        dropped.append('nguoi')
+    if 'han' in keys and not _confirmed(answer, 'han'):
+        entry.han, entry.han_gio = None, None
+        dropped.append('han')
+    if 'trang_thai' in keys and not _confirmed(answer, 'trang_thai'):
+        entry.trang_thai = None
+        dropped.append('trang_thai')
+    if 'tien_do' in keys and not _confirmed(answer, 'tien_do'):
+        entry.tien_do = None
+        dropped.append('tien_do')
+    if 'ten' in keys and not _confirmed(answer, 'ten'):
+        entry.ten = None
+        dropped.append('ten')
+    for key in dropped:
+        counts[f'kiem_tra_bo_{key}'] = counts.get(f'kiem_tra_bo_{key}', 0) + 1
+
+
+def _waiting(title: str, refs: list[str], ref_map: dict, day: str, reason: str, owners: list[str],
+             due: Optional[str] = None) -> dict:
+    return PendingItem(
+        id=new_item_id(), ten=title[:200], chua_giao=True, tao_luc=day, cap_nhat_luc=day, han=due,
+        tin_lien_quan=[ref_map[r] for r in refs if r in ref_map], phu_trach_doc_duoc=owners, ly_do=reason[:300],
+    ).model_dump()
+
+
+async def check_delta(
+    channel: str, delta, readable: dict, ref_map: dict, items_by_id: dict, day: str, counts: dict, answers: list,
+) -> list[dict]:
+    """Ask about each proposed new item and change (see the module doc) and keep only what is confirmed.
+    readable: ref -> PromptMessage of the messages read in this call. Returns waiting-list entries."""
+    todo = []
+    for new in delta.hang_muc_moi:
+        if new.viec_cu:  # a closed item done again / reopened: apply_delta decides from the relation
+            continue
+        todo.append((new, None))
+    for change in delta.cap_nhat:
+        item = items_by_id.get(change.id)
+        if item is not None:
+            todo.append((change, item))
+    if len(todo) > CHECK_MAX:
+        log.warning('Tracker check: %d proposals in %s, only %d checked', len(todo), channel, CHECK_MAX)
+        counts['kiem_tra_bo_qua'] = counts.get('kiem_tra_bo_qua', 0) + len(todo) - CHECK_MAX
+        todo = todo[:CHECK_MAX]
+    if not todo:
+        return []
+    semaphore = asyncio.Semaphore(CHECK_PARALLEL)
+    record: list[dict] = []
+
+    async def one(entry, item):
+        refs = [r for r in entry.nguon if r in readable] or list(readable)
+        sender = readable[refs[0]].user_name if refs else ''
+        lines, keys = _questions(entry, item, sender)
+        target = ''
+        if item is not None:
+            target = (f'Việc đang có: {item.ten} | phụ trách: {", ".join(item.phu_trach) or "-"} | hạn: '
+                      f'{_due_text(item.han, item.han_gio) or "-"} | trạng thái: {STATUS_WORDS.get(item.trang_thai, item.trang_thai)}'
+                      f' | tiến độ: {item.tien_do if item.tien_do is not None else "-"}\n')
+        prompt = CHECK_PROMPT.format(channel=channel, messages=_message_block(refs, readable), target=target,
+                                     proposal='\n'.join(lines), keys=', '.join(KEY_HELP[k] for k in keys))
+        async with semaphore:
+            answer = await _ask(prompt)
+        return entry, item, refs, keys, answer
+
+    results = await asyncio.gather(*(one(entry, item) for entry, item in todo))
+    pending: list[dict] = []
+    drop_new, drop_changes, become_new = set(), set(), []
+    for entry, item, refs, keys, answer in results:
+        counts['kiem_tra'] = counts.get('kiem_tra', 0) + 1
+        if answer is None:
+            # The check could not be read: the proposal stays as the update model gave it (counted, shown in the
+            # record), so a model outage does not stop the channel.
+            counts['kiem_tra_loi'] = counts.get('kiem_tra_loi', 0) + 1
+            record.append({'de_xuat': entry.ten or (item.ten if item else ''), 'loi': 'không đọc được câu trả lời'})
+            continue
+        record.append({'viec': item.id if item else None, 'de_xuat': entry.ten, 'nguon': refs, 'tra_loi': answer})
+        owners = list(entry.giao_cho.ten) if entry.giao_cho else []
+        why = str(answer.get('ly_do') or '')[:200]
+        if item is None:
+            if _denied(answer, 'la_viec'):
+                drop_new.add(id(entry))
+                pending.append(_waiting(entry.ten, refs, ref_map, day, f'Kiểm tra lại: tin không giao việc này ({why})',
+                                        owners))
+                counts['kiem_tra_khong_phai_viec'] = counts.get('kiem_tra_khong_phai_viec', 0) + 1
+                continue
+            _drop_unconfirmed(entry, answer, keys, counts)
+            continue
+        if not _confirmed(answer, 'cung_viec'):
+            drop_changes.add(id(entry))
+            title = entry.ten if entry.ten and entry.ten.strip() != item.ten.strip() else None
+            if title and _denied(answer, 'cung_viec'):
+                # Other work than the item it was written on: new work, with the values the check confirmed.
+                _drop_unconfirmed(entry, answer, [k for k in keys if k != 'ten'], counts)
+                become_new.append(NewItem(
+                    ten=title, han=entry.han, han_gio=entry.han_gio, trang_thai=entry.trang_thai, tien_do=entry.tien_do,
+                    vuong_mac=entry.vuong_mac, nguon=list(entry.nguon), giao_cho=entry.giao_cho,
+                    ket_qua=entry.ket_qua, tiep_theo=entry.tiep_theo, dau_ra=entry.dau_ra, phoi_hop=list(entry.phoi_hop),
+                ))
+                counts['kiem_tra_tach_viec_moi'] = counts.get('kiem_tra_tach_viec_moi', 0) + 1
+            else:
+                text = ' '.join((readable[refs[0]].content or '').split())[:120] if refs else ''
+                pending.append(_waiting(f'Tin có thể cập nhật "{item.ten}": {text}', refs, ref_map, day,
+                                        f'Kiểm tra lại: chưa chắc tin nói về việc này ({why})', owners))
+                counts['kiem_tra_khong_ro_viec'] = counts.get('kiem_tra_khong_ro_viec', 0) + 1
+            continue
+        _drop_unconfirmed(entry, answer, keys, counts)
+    delta.hang_muc_moi = [n for n in delta.hang_muc_moi if id(n) not in drop_new] + become_new
+    delta.cap_nhat = [c for c in delta.cap_nhat if id(c) not in drop_changes]
+    answers.append({'kiem_tra': record})
+    return pending

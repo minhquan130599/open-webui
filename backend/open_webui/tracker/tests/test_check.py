@@ -1,0 +1,102 @@
+"""The second look at what the update model proposes (check.py): only confirmed values are applied, a change the
+model cannot tie to its item never overwrites it (no database; the model is faked)."""
+
+import asyncio
+import json
+
+from open_webui.tracker import check, llm
+from open_webui.tracker.prompts import PromptMessage
+from open_webui.tracker.schema import Assignment, ItemChange, NewItem, StateDelta, WorkItem
+
+NS = 1_764_633_600 * 10**9  # 2026-12-01
+
+
+def _readable():
+    return {
+        'm1': PromptMessage(id='a', created_at=NS, user_name='Vũ Tuấn Long',
+                            content='cập nhật lại report theo mẫu mới nhé @Vương Bá Tuấn @Chu Thị Thanh Thủy'),
+        'm2': PromptMessage(id='b', created_at=NS, user_name='Hoàng Thị Thùy Dương',
+                            content='nhờ mọi người note lại tiến độ các deal đang follow trước 30/11'),
+    }
+
+
+def _changes(*changes):
+    delta = StateDelta()
+    delta.cap_nhat = list(changes)  # set directly: the answer's validator takes the model's dicts
+    return delta
+
+
+def _run(delta, answers_by_word, items=None):
+    async def fake(messages, **kwargs):
+        prompt = messages[-1]['content']
+        for word, answer in answers_by_word.items():
+            if word in prompt:
+                return json.dumps(answer, ensure_ascii=False)
+        return 'không phải json'
+
+    real = llm.generate_text
+    llm.generate_text = fake
+    try:
+        counts, record = {}, []
+        pending = asyncio.run(check.check_delta('bd2', delta, _readable(), {'m1': 'msg:a', 'm2': 'msg:b'},
+                                                {i.id: i for i in items or []}, '2026-12-01', counts, record))
+    finally:
+        llm.generate_text = real
+    return pending, counts, record
+
+
+M14 = WorkItem(id='i14', ten='Note lại tiến độ các deal đang follow', han='2026-11-30', trang_thai='chua_bat_dau',
+               phu_trach=['Hoàng Thị Thùy Dương'])
+
+
+def test_a_message_about_other_work_never_overwrites_an_item():
+    change = ItemChange(id='i14', ten='Cập nhật lại report theo mẫu mới', nguon=['m1'],
+                        giao_cho=Assignment(ten=['Vương Bá Tuấn', 'Chu Thị Thanh Thủy'], thay_the=True))
+    delta = _changes(change)
+    pending, counts, _ = _run(delta, {'đổi tên thành': {'cung_viec': False, 'ten': False, 'nguoi': True, 'ly_do': 'việc khác'}},
+                              [M14])
+    assert delta.cap_nhat == []  # the M14 item is left as it was
+    new = delta.hang_muc_moi[0]
+    assert new.ten == 'Cập nhật lại report theo mẫu mới' and new.han is None
+    assert new.giao_cho.ten == ['Vương Bá Tuấn', 'Chu Thị Thanh Thủy']
+    assert counts['kiem_tra_tach_viec_moi'] == 1 and pending == []
+
+
+def test_a_change_not_surely_about_the_item_waits_for_a_manager():
+    change = ItemChange(id='i14', trang_thai='hoan_thanh', nguon=['m2'])
+    delta = _changes(change)
+    pending, counts, _ = _run(delta, {'cập nhật việc đang có': {'trang_thai': False, 'ly_do': 'không rõ'}}, [M14])
+    assert delta.cap_nhat == [] and len(pending) == 1
+    assert pending[0]['tin_lien_quan'] == ['msg:b'] and 'Kiểm tra lại' in pending[0]['ly_do']
+
+
+def test_only_confirmed_values_of_a_change_are_applied():
+    change = ItemChange(id='i14', trang_thai='hoan_thanh', han='2026-12-05', tien_do=100, nguon=['m2'],
+                        giao_cho=Assignment(kieu='ca_nhom'))
+    delta = _changes(change)
+    _, counts, _ = _run(delta, {'cập nhật việc đang có': {'cung_viec': True, 'nguoi': True, 'han': False,
+                                                         'trang_thai': False, 'tien_do': False}}, [M14])
+    kept = delta.cap_nhat[0]
+    assert (kept.trang_thai, kept.han, kept.tien_do) == (None, None, None)
+    assert kept.giao_cho.kieu == 'ca_nhom'
+    assert counts['kiem_tra_bo_han'] == counts['kiem_tra_bo_trang_thai'] == counts['kiem_tra_bo_tien_do'] == 1
+
+
+def test_new_work_the_message_does_not_give_waits_and_unconfirmed_owner_is_left_empty():
+    ask_ai = NewItem(ten='Thống kê tiến độ các deal', nguon=['m2'])
+    real = NewItem(ten='Note lại tiến độ các deal đang follow', han='2026-11-30', nguon=['m2'],
+                   giao_cho=Assignment(ten=['Lê Duy']))
+    delta = StateDelta(hang_muc_moi=[ask_ai, real])
+    pending, _, _ = _run(delta, {'Thống kê': {'la_viec': False, 'ly_do': 'nhờ trợ lý'},
+                                 'Note lại': {'la_viec': True, 'nguoi': False, 'han': True}})
+    assert [n.ten for n in delta.hang_muc_moi] == ['Note lại tiến độ các deal đang follow']
+    assert delta.hang_muc_moi[0].giao_cho is None and delta.hang_muc_moi[0].han == '2026-11-30'
+    assert len(pending) == 1 and pending[0]['ten'] == 'Thống kê tiến độ các deal'
+
+
+def test_an_unreadable_check_leaves_the_proposal_as_it_was():
+    new = NewItem(ten='Việc X', han='2026-12-03', nguon=['m1'])
+    delta = StateDelta(hang_muc_moi=[new])
+    pending, counts, record = _run(delta, {})
+    assert delta.hang_muc_moi[0].han == '2026-12-03' and pending == []
+    assert counts['kiem_tra_loi'] == 1 and record[0]['kiem_tra'][0]['loi']
