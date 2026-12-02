@@ -41,6 +41,8 @@ POLL_SECONDS = 25
 TEXT_LIMIT = 4000
 COMMANDS = [
     ('start', 'Bắt đầu / menu chính'),
+    ('hoi', 'Hỏi trực tiếp Knight (ngoài kênh)'),
+    ('moi', 'Cuộc trò chuyện mới với Knight'),
     ('kenh', 'Chọn kênh để gửi tin (/kenh tên để tìm)'),
     ('caidat', 'Cài đặt, hủy liên kết'),
     ('help', 'Hướng dẫn'),
@@ -49,8 +51,12 @@ ABOUT = 'Đây là bot riêng của bạn: bot chỉ trả lời Telegram đã l
 HELP = (
     '<b>Cách dùng bot NCS AI trên Telegram</b>\n'
     f'• {ABOUT}\n'
+    f'• <b>{kb.ASK_DIRECT}</b> (/hoi): hỏi Knight ngoài kênh; cuộc trò chuyện được lưu trên web. '
+    f'<b>{kb.NEW_CHAT}</b> (/moi) để bắt đầu cuộc mới.\n'
     f'• Bấm <b>{kb.CHOOSE_CHANNEL}</b> (hoặc gõ /kenh, /kenh tên để tìm) rồi gửi tin nhắn: tin được đăng vào kênh '
     'dưới tên bạn như tin nhắn thường, có nhãn "Gửi từ Telegram".\n'
+    f'• Trong kênh: <b>{kb.OVERVIEW}</b>, <b>{kb.OVERDUE}</b>, <b>{kb.MINE}</b> hỏi Knight về tiến độ kênh; '
+    f'<b>{kb.EXPORT}</b> gửi về đây file báo cáo tiến độ (PDF / Word / Excel).\n'
     '• Muốn Knight trả lời thì gọi tên trong tin, ví dụ <code>@Knight tiến độ dự án thế nào?</code>; câu trả lời '
     'được gửi về đây. Trả lời (reply) vào câu trả lời của Knight để hỏi tiếp trong cùng luồng.\n'
     '• Trả lời (reply) vào một tin bot chuyển từ kênh về: tin của bạn vào đúng luồng của tin đó.\n'
@@ -58,10 +64,6 @@ HELP = (
     '• Tự xóa lịch sử chat: chọn ở web, <b>Cài đặt → Tài khoản → Telegram</b>.\n'
     f'• <b>{kb.SETTINGS}</b> (/caidat) để xem tài khoản hoặc hủy liên kết.\n'
     'Bot chỉ làm được những gì tài khoản NCS AI của bạn được phép.'
-)
-DIRECT_NOTE = (
-    f'Bấm <b>{kb.CHOOSE_CHANNEL}</b> (hoặc gõ /kenh) để chọn kênh, rồi gửi lại tin nhắn: tin sẽ được đăng vào kênh '
-    'đó dưới tên bạn.'
 )
 MAIL_MISSING = (
     'Chưa liên kết được: liên kết Telegram cần gửi mã xác nhận qua email, nhưng quản trị viên chưa cấu hình gửi '
@@ -384,25 +386,37 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
         return
     if not await access.can_ask(ctx.user, settings):
         await ctx.send(
-            'Quản trị viên chưa bật gửi tin nhắn vào kênh từ Telegram. Bot vẫn gửi nhắc việc và báo cáo cho bạn.',
+            'Quản trị viên chưa bật hỏi Knight và gửi tin nhắn vào kênh từ Telegram. Bot vẫn gửi nhắc việc và báo cáo cho bạn.',
             kb.remove_keyboard(),
         )
         return
-    if command == '/kenh' or text in (kb.CHOOSE_CHANNEL, kb.CHANGE_CHANNEL):
+    if command == '/kenh' or text in (kb.CHOOSE_CHANNEL, kb.CHANGE_CHANNEL, *kb.OLD_BUTTONS):
         query = text.split(maxsplit=1)[1] if command == '/kenh' and len(text.split(maxsplit=1)) > 1 else ''
         await _pick_channel(ctx, 0, query)
         return
-    if command:
-        await ctx.send('Không có lệnh này. Dùng /kenh để chọn kênh, /caidat để cài đặt, /help để xem hướng dẫn.', _keyboard(ctx))
+    if command in ('/hoi', '/moi') or text in (kb.ASK_DIRECT, kb.BACK_DIRECT, kb.NEW_CHAT):
+        await _to_direct(ctx, new=command == '/moi' or text == kb.NEW_CHAT)
         return
-    if text in kb.OLD_BUTTONS:
-        await ctx.send('Nút này không còn dùng. Chọn kênh rồi gửi tin nhắn vào kênh đó.', _keyboard(ctx))
+    if command:
+        await ctx.send('Không có lệnh này. Dùng /hoi để hỏi Knight, /kenh để chọn kênh, /caidat để cài đặt, /help để '
+                       'xem hướng dẫn.', _keyboard(ctx))
+        return
+    if text in kb.PRESETS or text == kb.EXPORT:
+        channel = await _current_channel(ctx)
+        if not channel:
+            await ctx.send(f'Nút này dùng trong một kênh: bấm <b>{kb.CHOOSE_CHANNEL}</b> trước.', _keyboard(ctx))
+        elif text == kb.EXPORT:
+            await ctx.send(f'Xuất báo cáo tiến độ của <b>#{html.escape(channel.name)}</b> ra file nào?', kb.export_formats())
+        else:
+            await _ask_channel_ai(ctx, channel, kb.PRESETS[text])
         return
 
-    channel, parent_id, reply_to_id = await _target(ctx, message)
+    replied = await _replied_chat(ctx, message)
+    channel, parent_id, reply_to_id = (None, None, None) if replied else await _target(ctx, message)
+    if channel is False:
+        return
     if not channel:
-        if channel is None:
-            await ctx.send(DIRECT_NOTE, _keyboard(ctx))
+        await _ask_direct(ctx, message, text)
         return
 
     files = []
@@ -466,11 +480,15 @@ async def _target(ctx: Ctx, message: dict):
                 await ctx.send('Bạn không còn gửi được vào kênh của tin này.', _keyboard(ctx))
                 return False, None, None
             return channel, mapped.thread_id or mapped.message_id, mapped.message_id
-    return await _current_channel(ctx), None, None
+    in_channel = ctx.session.mode == 'channel' and bool(ctx.session.channel_id)
+    channel = await _current_channel(ctx)
+    # A message for a channel the user can no longer use was not meant for Knight: told, not asked directly.
+    return (False if in_channel and not channel else channel), None, None
 
 
 async def _send_answer(ctx: Ctx, channel, answer_id: str) -> None:
-    """Follow an answer of Knight to the user's message and send it here once complete."""
+    """Follow an answer of Knight to the user's message and send it here once complete, with its files (an
+    exported report)."""
     try:
         await api.chat_action(ctx.token, ctx.chat_id, 'typing')
         done = await relay.follow_answer(answer_id, channel.id, ctx.settings['telegram.answer_minutes'])
@@ -483,8 +501,179 @@ async def _send_answer(ctx: Ctx, channel, answer_id: str) -> None:
             return
         author = (done.meta or {}).get('model_name') or (done.meta or {}).get('model_id') or 'AI'
         await relay.deliver(ctx.user.id, channel, done, author, True)
+        await _send_files(ctx, (done.data or {}).get('files') or [])
     except Exception:
         log.exception('Telegram: sending the answer %s failed', answer_id)
+
+
+async def _send_files(ctx: Ctx, entries: list) -> None:
+    """The files of an answer (a report exported to PDF / Word / Excel), as documents in this chat."""
+    for entry in entries[:10]:
+        name = entry.get('name') or (entry.get('file') or {}).get('filename') or 'file'
+        try:
+            got = await ask.readable_file(ctx.user, entry)
+            if not got:
+                continue
+            name, data, content_type = got
+            if len(data) > api.UPLOAD_LIMIT:
+                await ctx.send(f'📎 {html.escape(name)} lớn hơn 50 MB, tải trên web.')
+                continue
+            await api.chat_action(ctx.token, ctx.chat_id, 'upload_document')
+            await api.send_document(ctx.token, ctx.chat_id, name, data, content_type, f'📎 {html.escape(name)}')
+        except Exception as error:
+            log.warning('Telegram: sending a file failed: %s', error)
+            await ctx.send(f'Không gửi được file {html.escape(name)}: {html.escape(str(error))}')
+
+
+async def _ask_channel_ai(ctx: Ctx, channel, question: str) -> None:
+    """A button that asks the AI in the channel (overview, overdue, my work, export): posted in the channel with the
+    AI called, as if the user typed @Knight; the answer comes back here."""
+    request = await ctx.request()
+    call = ask.knight_call(await ask.allowed_models(request, ctx.user))
+    if not call:
+        await ctx.send('Bạn chưa được dùng model nào. Liên hệ quản trị viên.', _keyboard(ctx))
+        return
+    try:
+        posted = await ask.post_to_channel(request, ctx.user, channel, f'{call} {question}')
+        answers = await ask.answer_in_channel(request, channel, posted, ctx.user)
+    except Exception as error:
+        detail = getattr(error, 'detail', None) or str(error)
+        await ctx.send(f'⚠️ Không gửi được vào #{html.escape(channel.name)}: {html.escape(str(detail))}', _keyboard(ctx))
+        return
+    if not answers:
+        await ctx.send(f'⚠️ AI không trả lời được trong #{html.escape(channel.name)}.', _keyboard(ctx))
+        return
+    await ctx.send(f'✅ Đã hỏi Knight trong <b>#{html.escape(channel.name)}</b>, đang trả lời…', _keyboard(ctx))
+    for answer in answers:
+        relay.asked_from_telegram(answer['message_id'], ctx.user.id)
+        _spawn(_send_answer(ctx, channel, answer['message_id']))
+
+
+# ---------------------------------------------------------------- asking directly (outside channels)
+
+_asking: set = set()  # telegram user ids with a direct question being answered
+
+
+async def _to_direct(ctx: Ctx, new: bool = False) -> None:
+    ctx.session.mode, ctx.session.channel_id = 'direct', None
+    data = dict(ctx.session.data or {})
+    data.pop('channel_name', None)
+    ctx.session.data = data
+    if new:
+        ctx.session.chat_ref, ctx.session.last_message_id = None, None
+    await Sessions.save(ctx.session)
+    text = ('🆕 Cuộc trò chuyện mới với Knight. ' if new else '💬 Hỏi trực tiếp Knight (ngoài kênh). ') + (
+        'Câu hỏi và trả lời được lưu thành cuộc trò chuyện trên web; trả lời (reply) vào một câu trả lời để hỏi tiếp '
+        f'cuộc trò chuyện đó. Bấm <b>{kb.CHOOSE_CHANNEL}</b> để gửi tin vào kênh.')
+    await ctx.send(text, kb.main_keyboard())
+
+
+async def _replied_chat(ctx: Ctx, message: dict) -> bool:
+    """A reply to a direct answer continues that conversation, however long ago it was."""
+    replied = message.get('reply_to_message') or {}
+    if not replied.get('message_id'):
+        return False
+    mapped = await MessageMap.get(ctx.bot.bot_id, str(ctx.chat_id), int(replied['message_id']))
+    if not mapped or mapped.target != 'chat':
+        return False
+    from open_webui.models.chats import Chats
+
+    if not await Chats.get_chat_by_id_and_user_id(mapped.target_id, ctx.user.id):
+        return False
+    ctx.session.chat_ref, ctx.session.last_message_id = mapped.target_id, mapped.message_id
+    ctx.session.updated_at = time.time_ns()
+    return True
+
+
+async def _ask_direct(ctx: Ctx, message: dict, text: str) -> None:
+    """Ask Knight outside any channel and send the answer here when it is written."""
+    if ctx.tg_id in _asking:
+        await ctx.send('⏳ Knight đang trả lời câu trước, đợi xong rồi hỏi tiếp nhé.')
+        return
+    _asking.add(ctx.tg_id)
+    try:
+        files = []
+        if message.get('document') or message.get('photo'):
+            entry = await _receive_file(ctx, message, None)
+            if not entry:
+                return
+            files.append(entry)
+        if not text and not files:
+            await ctx.send('Hãy gửi câu hỏi bằng chữ, hoặc gửi file / ảnh kèm câu hỏi.', _keyboard(ctx))
+            return
+        if len(text) > TEXT_LIMIT:
+            await ctx.send(f'Câu hỏi dài quá ({len(text)} ký tự). Rút gọn dưới {TEXT_LIMIT} ký tự, hoặc gửi dạng file.')
+            return
+        request = await ctx.request()
+        models = await ask.allowed_models(request, ctx.user)
+        model_id = ask.default_model_id(ctx.user, models, ctx.session.model_id)
+        if not model_id:
+            await ctx.send('Bạn chưa được dùng model nào. Liên hệ quản trị viên.')
+            return
+        name = next((m.get('name') or m['id'] for m in models if m['id'] == model_id), model_id)
+        header = f'💬 <b>{html.escape(name)}</b>'
+        progress = await ctx.send(f'{header}\n⏳ Đang trả lời…')
+        try:
+            handle = await ask.ask_direct(ctx.app, request, ctx.user, ctx.session, model_id, text or 'Xem file đính kèm.', files)
+        except Exception as error:
+            detail = getattr(error, 'detail', None) or str(error)
+            log.warning('Telegram: asking directly failed for %s: %s', ctx.user.id, detail)
+            await ctx.send(f'⚠️ Không hỏi được: {html.escape(str(detail))}')
+            return
+        ctx.session.chat_ref, ctx.session.last_message_id = handle['chat_id'], handle['message_id']
+        await Sessions.save(ctx.session)
+        answer = await _wait_direct(ctx, handle, header, progress)
+        base = await _base()
+        url = f'{base}/c/{handle["chat_id"]}' if base else ''
+        if not answer['content'].strip():
+            reason = answer['error'] or ('Knight chưa trả lời xong trong thời gian cho phép' if not answer['done'] else 'Knight không trả lời')
+            await ctx.send(f'{header}\n⚠️ {html.escape(str(reason))}', kb.open_on_web(url))
+            return
+        from open_webui.telegram import format as fmt
+
+        parts = fmt.messages(answer['content'], header)
+        if not answer['done']:
+            parts[-1] += '\n\n<i>… câu trả lời còn dài, xem tiếp trên web.</i>'
+        if progress:
+            try:
+                await api.delete_message(ctx.token, ctx.chat_id, progress['message_id'])
+            except Exception:
+                log.debug('Telegram: could not delete the progress message', exc_info=True)
+        for index, part in enumerate(parts):
+            sent = await ctx.send(part, kb.open_on_web(url) if index == len(parts) - 1 else None)
+            if sent and sent.get('message_id'):
+                await MessageMap.add(ctx.bot.bot_id, str(ctx.chat_id), sent['message_id'], 'chat', handle['chat_id'],
+                                     handle['message_id'], None, text)
+        await _send_files(ctx, answer['files'])
+    finally:
+        _asking.discard(ctx.tg_id)
+
+
+async def _wait_direct(ctx: Ctx, handle: dict, header: str, progress: Optional[dict]) -> dict:
+    """Wait for the direct answer, keeping 'typing' shown and a progress line updated."""
+    deadline = time.monotonic() + ctx.settings['telegram.answer_minutes'] * 60
+    started = last_action = last_edit = time.monotonic()
+    answer = {'content': '', 'done': False, 'error': None, 'files': []}
+    while time.monotonic() < deadline:
+        await asyncio.sleep(1.5)
+        try:
+            answer = await ask.fetch_chat_answer(handle['chat_id'], handle['message_id'])
+        except Exception:
+            log.debug('Telegram: fetching the direct answer failed', exc_info=True)
+            continue
+        if answer['done']:
+            break
+        now = time.monotonic()
+        if now - last_action > 5:
+            last_action = now
+            await api.chat_action(ctx.token, ctx.chat_id)
+        if progress and now - last_edit > 15:
+            last_edit = now
+            try:
+                await ctx.edit(progress['message_id'], f'{header}\n⏳ Đang trả lời… {int(now - started)} giây')
+            except Exception:
+                log.debug('Telegram: progress edit failed', exc_info=True)
+    return answer
 
 
 async def _current_channel(ctx: Ctx):
@@ -516,7 +705,8 @@ def _intro(ctx: Ctx) -> str:
     name = (ctx.session.data or {}).get('channel_name') if ctx.session and ctx.session.mode == 'channel' else ''
     if name:
         return f'Tin nhắn bạn gửi ở đây sẽ được đăng vào <b>#{html.escape(name)}</b>. Bấm <b>{kb.CHANGE_CHANNEL}</b> để đổi kênh.'
-    return f'Bấm <b>{kb.CHOOSE_CHANNEL}</b> (hoặc gõ /kenh) để chọn kênh, rồi gửi tin nhắn vào kênh đó.'
+    return (f'Gửi câu hỏi để hỏi trực tiếp Knight (ngoài kênh), hoặc bấm <b>{kb.CHOOSE_CHANNEL}</b> (/kenh) để gửi '
+            'tin nhắn vào một kênh.')
 
 
 async def _welcome(ctx: Ctx) -> None:
@@ -721,6 +911,15 @@ async def _on_callback(app, settings: dict, bot: BotModel, token: str, callback:
                 await ctx.send('Đã hủy liên kết. Muốn dùng lại, vào web bấm <b>Liên kết Telegram</b>.', kb.remove_keyboard())
             else:
                 await ctx.send('Đã giữ liên kết.', _keyboard(ctx))
+            return
+        if data.startswith('exp:'):
+            kind = data[4:]
+            channel = await _current_channel(ctx) if await access.can_ask(ctx.user, settings) else None
+            if kind not in kb.EXPORT_FORMATS or not channel:
+                await note('Chọn lại kênh rồi bấm Xuất báo cáo.', True)
+                return
+            await note(f'Đang lập báo cáo {kb.EXPORT_FORMATS[kind]}…')
+            await _ask_channel_ai(ctx, channel, kb.EXPORT_QUESTION.format(label=kb.EXPORT_FORMATS[kind]))
             return
         if data.startswith('chp:') or data.startswith('ch:'):
             if not await access.can_ask(ctx.user, settings):

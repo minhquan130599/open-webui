@@ -211,3 +211,157 @@ async def answer_in_channel(request, channel, message, user: UserModel) -> list[
     collected: list = []
     await model_response_handler(request, channel, message, user, collect=collected)
     return collected
+
+
+def knight_call(models: list[dict]) -> str:
+    """The mention that calls the AI in a channel message, for the buttons that ask it (overview, export): Knight
+    when the user may use it, else the first model the user may use; '' when none."""
+    model = next((m for m in models if _is_knight(m)), None) or (models[0] if models else None)
+    if not model:
+        return ''
+    name = (model.get('name') or model['id']).replace('|', ' ').replace('>', ' ')
+    return f'<@M:{model["id"]}|{name}>'
+
+
+def _is_knight(model: dict) -> bool:
+    return (model.get('name') or model.get('id') or '').strip().lower() == 'knight'
+
+
+# ---------------------------------------------------------------- asking directly (outside channels)
+
+NEW_CHAT_HOURS = 12  # a question after this long without one starts a new conversation
+
+
+def default_model_id(user: UserModel, models: list[dict], chosen: Optional[str] = None) -> Optional[str]:
+    """The model to ask directly: the one chosen in the bot, the user's default on the web, Knight, the first one."""
+    ids = [m['id'] for m in models]
+    ui = (user.settings.ui or {}) if getattr(user, 'settings', None) else {}
+    knight = next((m['id'] for m in models if _is_knight(m)), None)
+    for candidate in (chosen, *(ui.get('models') or []), knight):
+        if candidate and candidate in ids:
+            return candidate
+    return ids[0] if ids else None
+
+
+def _history(messages_map: dict, last_id: Optional[str]) -> list[dict]:
+    """The conversation up to `last_id` (oldest first) as chat-completion messages."""
+    from open_webui.telegram import format as fmt
+
+    chain, seen, current = [], set(), last_id
+    while current and current in messages_map and current not in seen:
+        seen.add(current)
+        chain.append(messages_map[current])
+        current = messages_map[current].get('parentId')
+    out = []
+    for message in reversed(chain):
+        content = message.get('content') or ''
+        if message.get('role') == 'assistant':
+            content = fmt.clean(content)
+        if content:
+            out.append({'role': message.get('role') or 'user', 'content': content})
+    return out[-40:]
+
+
+async def ask_direct(app, request, user: UserModel, session, model_id: str, text: str,
+                     files: Optional[list] = None) -> dict:
+    """Ask outside any channel: a real chat of the user (saved by the chat pipeline, opened on the web like any
+    other), continued while the user keeps asking. Returns {'chat_id', 'message_id', 'task_ids', 'new'}."""
+    import time
+    import uuid
+
+    from open_webui.models.chats import Chats
+    from open_webui.telegram import format as fmt
+    from open_webui.utils.automations import _resolve_model_defaults
+
+    chat_id, parent_id, history = None, None, []
+    fresh = session.updated_at and time.time_ns() - session.updated_at < NEW_CHAT_HOURS * 3600 * 10**9
+    if session.chat_ref and session.last_message_id and fresh:
+        chat = await Chats.get_chat_by_id_and_user_id(session.chat_ref, user.id)
+        if chat:
+            messages_map = await Chats.get_messages_map_by_chat_id(chat.id) or {}
+            if session.last_message_id in messages_map:
+                chat_id, parent_id = chat.id, session.last_message_id
+                history = _history(messages_map, parent_id)
+
+    user_message_id, assistant_id = str(uuid.uuid4()), str(uuid.uuid4())
+    user_message = {
+        'id': user_message_id, 'parentId': parent_id, 'childrenIds': [assistant_id], 'role': 'user', 'content': text,
+        'timestamp': int(time.time()), 'models': [model_id], 'meta': {'source': 'telegram'},
+    }
+    if files:
+        user_message['files'] = files
+    form_data = {
+        **await _resolve_model_defaults(app, model_id),
+        'model': model_id,
+        'messages': [*history, {'role': 'user', 'content': text}],
+        'stream': True,
+        'parent_id': parent_id,
+        'id': assistant_id,
+        'user_message': user_message,
+        'session_id': f'telegram:{session.chat_id}',
+        'background_tasks': {},
+    }
+    if chat_id:
+        form_data['chat_id'] = chat_id
+    if files:
+        form_data['files'] = files
+    ui = (user.settings.ui or {}) if getattr(user, 'settings', None) else {}
+    if ui.get('memory'):
+        form_data.setdefault('features', {})['memory'] = True
+
+    result = await app.state.CHAT_COMPLETION_HANDLER(request, form_data, user=user)
+    new_chat_id = (result or {}).get('chat_id') if isinstance(result, dict) else None
+    if not new_chat_id:
+        raise RuntimeError('Không tạo được cuộc trò chuyện')
+    if not chat_id:
+        try:
+            await Chats.update_chat_title_by_id(new_chat_id, f'Telegram · {fmt.short(text, 50)}')
+        except Exception:
+            log.debug('Telegram: could not set the chat title', exc_info=True)
+    return {'chat_id': new_chat_id, 'message_id': assistant_id, 'task_ids': (result or {}).get('task_ids', []),
+            'new': not chat_id}
+
+
+async def fetch_chat_answer(chat_id: str, message_id: str) -> dict:
+    """{'content', 'done', 'error', 'files'} of a direct answer now."""
+    from open_webui.models.chats import Chats
+    from open_webui.utils.misc import get_output_text
+
+    message = await Chats.get_message_by_id_and_message_id(chat_id, message_id) or {}
+    error = message.get('error')
+    if isinstance(error, dict):
+        error = error.get('content') or error.get('message') or str(error)
+    content = message.get('content') or get_output_text(message.get('output')) or ''
+    return {'content': content, 'done': bool(message.get('done')) or bool(error), 'error': error,
+            'files': message.get('files') or []}
+
+
+async def readable_file(user: UserModel, entry: dict) -> Optional[tuple[str, bytes, str]]:
+    """(name, bytes, content type) of an answer's attachment the user may read, else None."""
+    import asyncio
+
+    from open_webui.models.files import Files
+    from open_webui.storage.provider import Storage
+
+    file_id = entry.get('id') or (entry.get('file') or {}).get('id')
+    if not file_id:
+        return None
+    item = await Files.get_file_by_id(file_id)
+    if not item or not item.path:
+        return None
+    allowed = item.user_id == user.id or user.role == 'admin'
+    if not allowed:
+        meta = item.meta or {}
+        channel_id = (meta.get('data') or {}).get('channel_id') or meta.get('channel_id')
+        if channel_id:
+            from open_webui.models.channels import Channels
+
+            channel = await Channels.get_channel_by_id(channel_id)
+            allowed = bool(channel) and await can_post(user, channel)
+    if not allowed:
+        return None
+    path = await asyncio.to_thread(Storage.get_file, item.path)
+    with open(path, 'rb') as handle:
+        data = handle.read()
+    content_type = (item.meta or {}).get('content_type') or entry.get('content_type') or 'application/octet-stream'
+    return item.filename or entry.get('name') or 'file', data, content_type

@@ -7,40 +7,61 @@ checked again before use.
 from typing import Optional
 
 # Keyboard under the input
+ASK_DIRECT = '💬 Hỏi trực tiếp'
 CHOOSE_CHANNEL = '📁 Chọn kênh'
+NEW_CHAT = '🆕 Cuộc trò chuyện mới'
 CHANGE_CHANNEL = '🔄 Đổi kênh'
+BACK_DIRECT = '↩️ Về hỏi trực tiếp'
 SETTINGS = '⚙️ Cài đặt'
+OVERVIEW = '📊 Tiến độ tổng quan'
+OVERDUE = '⏰ Việc quá hạn'
+MINE = '👤 Việc của tôi'
+EXPORT = '📄 Xuất báo cáo'
 
-# Buttons of the keyboard shown before the bot stopped chatting with the AI: still on the screen of users who have
-# not written since. Pressing one shows the new keyboard instead of posting the button's text into a channel.
-OLD_BUTTONS = (
-    '💬 Hỏi trực tiếp',
-    '📁 Hỏi trong kênh',
-    '🆕 Cuộc trò chuyện mới',
-    '📊 Tiến độ tổng quan',
-    '⏰ Việc quá hạn',
-    '👤 Việc của tôi',
-    '📄 Xuất báo cáo',
-    '↩️ Về hỏi trực tiếp',
+# Buttons in a channel that ask the AI (posted in the channel with the AI called, like typing @Knight).
+PRESETS = {
+    OVERVIEW: 'Tóm tắt tiến độ kênh này: việc đã xong, việc đang làm, việc trễ hạn và các vướng mắc cần xử lý.',
+    OVERDUE: 'Liệt kê các việc đang quá hạn trong kênh này: việc gì, ai phụ trách, hạn khi nào, đã trễ bao lâu.',
+    MINE: 'Liệt kê các việc tôi đang phụ trách trong kênh này, nêu việc nào sắp đến hạn hoặc đã quá hạn.',
+}
+EXPORT_QUESTION = (
+    'Lập báo cáo tiến độ đầy đủ của kênh này (việc đã xong, đang làm, trễ hạn, vướng mắc, theo từng người phụ '
+    'trách) và xuất ra file {label} đính kèm.'
 )
+EXPORT_FORMATS = {'pdf': 'PDF', 'docx': 'Word', 'xlsx': 'Excel'}
+# Older button texts still on some screens.
+OLD_BUTTONS = ('📁 Hỏi trong kênh',)
 
 
 def main_keyboard() -> dict:
     return {
-        'keyboard': [[{'text': CHOOSE_CHANNEL}, {'text': SETTINGS}]],
+        'keyboard': [[{'text': ASK_DIRECT}, {'text': CHOOSE_CHANNEL}], [{'text': NEW_CHAT}, {'text': SETTINGS}]],
         'resize_keyboard': True,
         'is_persistent': True,
-        'input_field_placeholder': 'Chọn kênh để gửi tin nhắn',
+        'input_field_placeholder': 'Hỏi Knight, hoặc chọn kênh để gửi tin',
     }
 
 
 def channel_keyboard(channel_name: str) -> dict:
     return {
-        'keyboard': [[{'text': CHANGE_CHANNEL}, {'text': SETTINGS}]],
+        'keyboard': [
+            [{'text': OVERVIEW}, {'text': OVERDUE}],
+            [{'text': MINE}, {'text': EXPORT}],
+            [{'text': CHANGE_CHANNEL}, {'text': BACK_DIRECT}, {'text': SETTINGS}],
+        ],
         'resize_keyboard': True,
         'is_persistent': True,
         'input_field_placeholder': f'Gửi vào #{channel_name}'[:64],
     }
+
+
+def export_formats() -> dict:
+    return inline([[{'text': label, 'callback_data': f'exp:{kind}'} for kind, label in EXPORT_FORMATS.items()]])
+
+
+def open_on_web(url: str) -> Optional[dict]:
+    button = url_button('🌐 Mở trên web', url)
+    return inline([[button]]) if button else None
 
 
 def remove_keyboard() -> dict:

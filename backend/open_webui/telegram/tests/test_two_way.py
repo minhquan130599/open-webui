@@ -47,3 +47,25 @@ def test_mentions_mode_sends_messages_that_mention_the_user():
 def test_all_mode_sends_every_message_to_those_watching_but_not_to_the_author():
     assert relay.recipients('all', 'a', {'b'}, {'a', 'c'}, is_answer=False) == {'b', 'c'}
     assert relay.recipients('all', 'a', set(), {'a', 'c'}, is_answer=True) == {'c'}
+
+
+def test_asking_directly_uses_the_chosen_model_then_the_users_default_then_knight():
+    from types import SimpleNamespace
+
+    user = SimpleNamespace(settings=SimpleNamespace(ui={'models': ['qwen-27b']}))
+    assert ask.default_model_id(user, MODELS, 'Knight') == 'Knight'
+    assert ask.default_model_id(user, MODELS) == 'qwen-27b'
+    assert ask.default_model_id(SimpleNamespace(settings=None), MODELS) == 'Knight'
+    assert ask.default_model_id(SimpleNamespace(settings=None), []) is None
+
+
+def test_the_channel_buttons_call_knight_like_typing_at_knight():
+    from open_webui.telegram import keyboards as kb
+
+    assert ask.knight_call(MODELS) == '<@M:Knight|Knight>'
+    assert ask.knight_call(MODELS[1:]) == '<@M:qwen-27b|Qwen 27B>'
+    assert ask.knight_call([]) == ''
+    rows = [b['text'] for row in kb.channel_keyboard('du-an')['keyboard'] for b in row]
+    assert kb.EXPORT in rows and kb.BACK_DIRECT in rows and all(p in rows for p in kb.PRESETS)
+    assert [b['callback_data'] for b in kb.export_formats()['inline_keyboard'][0]] == ['exp:pdf', 'exp:docx', 'exp:xlsx']
+    assert kb.ASK_DIRECT in [b['text'] for row in kb.main_keyboard()['keyboard'] for b in row]
