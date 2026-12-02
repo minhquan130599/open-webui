@@ -176,7 +176,7 @@ def _questions(entry, item, sender: str, siblings: tuple = ()) -> tuple[list[str
             # Without a name of its own, a change about other work could only wait; the message may name that work
             # (a row of a plan table): the model copies the name, code checks it is written there.
             # vncert26105 M8: the new work was proposed, and the same sentence came back here as more new work.
-            already = ('; đã ghi thành việc mới từ tin này: ' + '; '.join(f'"{n}"' for n in siblings)
+            already = ('; tin này đã được ghi cho các việc: ' + '; '.join(f'"{n}"' for n in siblings)
                        + ' (không chép lại các việc đó, ghi null)') if siblings else ''
             lines.append('- Nếu tin không nói về việc đang có mà nêu một việc riêng (ví dụ một dòng trong bảng kế '
                          f'hoạch): tên việc đó, chép đúng như trong tin{already}  → ten_moi')
@@ -331,7 +331,12 @@ async def check_delta(
     async def one(entry, item):
         refs = [r for r in entry.nguon if r in readable] or list(readable)
         sender = readable[refs[0]].user_name if refs else ''
-        siblings = tuple(n.ten for n in delta.hang_muc_moi if item is not None and set(n.nguon) & set(refs))
+        # What else the same message records: its new work and the other items it changes (cahn26124 M7: the item
+        # "Hoàn thành chia 160 nhóm" was updated, and the same sentence came back as new work from another change).
+        siblings = () if item is None else tuple(dict.fromkeys(
+            [n.ten for n in delta.hang_muc_moi if set(n.nguon) & set(refs)]
+            + [items_by_id[c.id].ten for c in delta.cap_nhat
+               if c is not entry and c.id != item.id and c.id in items_by_id and set(c.nguon) & set(refs)]))
         lines, keys = _questions(entry, item, sender, siblings)
         target = ''
         if item is not None:

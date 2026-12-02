@@ -279,3 +279,27 @@ def test_a_change_denied_while_the_message_is_recorded_makes_no_waiting_entry():
     alone.cap_nhat = [ItemChange(id='p1', ket_qua='Đã cài đặt xong EDR', nguon=['m1'])]
     pending, _, _ = _run_on(readable, alone, {'cập nhật việc đang có': {'ly_do': 'việc khác', 'cung_viec': False, 'ten_moi': None}}, [item])
     assert pending[0]['ten'] == 'Có thể cập nhật "Kiểm tra hiệu năng máy"' and pending[0]['chi_tiet'][0].startswith('Tin: ')
+
+
+def test_the_split_question_lists_the_other_items_the_message_updates():
+    # cahn26124 M7: the plan step was updated, and the same sentence came back as new work from another change.
+    readable = _one_message('Đã hoàn thành chia 160 nhóm các đơn vị triển khai theo kế hoạch. Khách đang chuẩn bị máy.')
+    step = WorkItem(id='s1', ten='Hoàn thành chia 160 nhóm các đơn vị triển khai')
+    test = WorkItem(id='s2', ten='Cài đặt thử nghiệm tại PH04')
+    delta = StateDelta()
+    delta.cap_nhat = [ItemChange(id='s1', trang_thai='hoan_thanh', nguon=['m1']),
+                      ItemChange(id='s2', tiep_theo='Khách chuẩn bị máy', nguon=['m1'])]
+    prompts = []
+
+    async def fake(messages, **kwargs):
+        prompts.append(messages[-1]['content'])
+        return json.dumps({'ly_do': '', 'cung_viec': True, 'ten_moi': None, 'trang_thai': True})
+
+    real = llm.generate_text
+    llm.generate_text = fake
+    try:
+        asyncio.run(check.check_delta('c', delta, readable, {'m1': 'msg:a'}, {'s1': step, 's2': test}, '2026-11-18', {}, []))
+    finally:
+        llm.generate_text = real
+    about_test = next(p for p in prompts if 'Việc đang có: Cài đặt thử nghiệm' in p)
+    assert 'tin này đã được ghi cho các việc: "Hoàn thành chia 160 nhóm các đơn vị triển khai"' in about_test
