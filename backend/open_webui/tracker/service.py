@@ -652,6 +652,10 @@ def _closed_as_relations(delta, closed_ids: set[str]) -> None:
         if change.id not in closed_ids:
             kept.append(change)
             continue
+        if str(change.trang_thai or '').lower() in ('cancelled', 'canceled', 'huy') and not change.quan_he:
+            # Cancelling work that is already closed or cancelled: nothing to do (it made a waiting entry named
+            # "việc đã đóng" asking to cancel it again).
+            continue
         delta.hang_muc_moi.append(NewItem(
             ten=change.ten or 'việc đã đóng', viec_cu=change.id, quan_he=change.quan_he or 'cung_viec', han=change.han,
             han_gio=change.han_gio, trang_thai=change.trang_thai or 'dang_lam', tien_do=change.tien_do, vuong_mac=change.vuong_mac,

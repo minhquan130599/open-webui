@@ -612,3 +612,9 @@ def test_work_done_again_keeps_the_time_of_its_deadline():
                                                   'due': '2026-12-15', 'due_time': '09:00', 'source': ['m1']}]})
     service._closed_as_relations(delta, {'old1'})
     assert (delta.hang_muc_moi[0].han, delta.hang_muc_moi[0].han_gio) == ('2026-12-15', '09:00')
+
+
+def test_cancelling_work_already_closed_does_nothing():
+    delta = StateDelta.model_validate({'tasks': [{'id': 'old1', 'status': 'cancelled', 'source': ['m1']}]})
+    service._closed_as_relations(delta, {'old1'})
+    assert delta.cap_nhat == [] and delta.hang_muc_moi == []
