@@ -88,3 +88,12 @@ def test_asking_directly_carries_who_the_user_is_like_the_web():
     bare = ask.web_context(SimpleNamespace(name='B', email='', settings=None), now)
     assert bare['system'].startswith('Người dùng đang hỏi') and bare['params'] == {}
 
+
+def test_knight_is_called_with_the_command_from_the_menu():
+    # Telegram cannot suggest "@Knight" (not a Telegram account); typing "/" lists /knight.
+    from open_webui.telegram import bot
+
+    assert bot.knight_question('/knight tiến độ dự án thế nào?') == 'tiến độ dự án thế nào?'
+    assert bot.knight_question('/knight@ncs_bot  việc quá hạn ') == 'việc quá hạn'
+    assert bot.knight_question('/knight') == ''
+    assert 'knight' in [c for c, _ in bot.COMMANDS]
