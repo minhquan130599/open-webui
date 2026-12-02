@@ -463,27 +463,49 @@
 			"steps": [
 				{
 					"title": "Mở Cài đặt → Tài khoản",
-					"text": "Bấm ảnh đại diện ở góc dưới bên trái → Cài đặt (hoặc Ctrl + .) → Tài khoản, kéo xuống ô Telegram. Không thấy ô Telegram: quản trị viên chưa bật Telegram, hoặc tài khoản của bạn chưa có quyền Telegram.",
-					"image": "/help-center/images/tgc-w1-cai-dat.png",
-					"caption": "Menu tài khoản → Cài đặt"
+					"text": "Bấm ảnh đại diện ở góc dưới bên trái → Cài đặt (hoặc Ctrl + .) → Tài khoản, kéo xuống ô Telegram. Chưa có bot: ô hiện mục 1. Bot riêng của bạn với ô Token bot. Không thấy ô Telegram: quản trị viên chưa bật Telegram, hoặc tài khoản của bạn chưa có quyền Telegram.",
+					"image": "/help-center/images/tgc-w1-bot-rieng.png",
+					"caption": "Cài đặt → Tài khoản: ô Telegram, mục 1. Bot riêng của bạn"
 				},
 				{
-					"title": "Tạo bot riêng ở @BotFather",
-					"text": "Trong Telegram, tìm và mở @BotFather (có dấu tích xanh), gửi /newbot.",
+					"title": "Mở @BotFather trong Telegram",
+					"text": "Trong Telegram, tìm @BotFather: chọn đúng tài khoản có dấu tích xanh. Bấm Message (Nhắn tin) hoặc Start để mở chat.",
+					"image": "/help-center/images/tgc-b1-botfather.png",
+					"caption": "@BotFather chính thức có dấu tích xanh"
+				},
+				{
+					"title": "Gửi /newbot, đặt tên và username",
+					"text": "Gửi /newbot. BotFather hỏi lần lượt:",
 					"numbered": [
-						"Đặt tên hiển thị cho bot, ví dụ \"NCS AI của Hương\".",
-						"Đặt username kết thúc bằng \"bot\", ví dụ ncs_huong_bot.",
-						"BotFather trả về token dạng 123456789:AA…: sao chép token này."
-					]
+						"Tên hiển thị của bot, ví dụ \"NCS AI của Hương\".",
+						"Username kết thúc bằng \"bot\", ví dụ ncs_huong_bot. Báo \"this username is already taken\": username đã có người dùng, gõ tên khác."
+					],
+					"image": "/help-center/images/tgc-b2-newbot.png",
+					"caption": "/newbot → tên bot → username (username trùng thì đặt tên khác)"
+				},
+				{
+					"title": "Sao chép token",
+					"text": "Đặt username xong, BotFather báo \"Done! Congratulations on your new bot\" kèm token dạng 123456789:AA… ở dòng \"Use this token to access the HTTP API\". Bấm vào token để sao chép.",
+					"image": "/help-center/images/tgc-b3-token.png",
+					"caption": "Token nằm dưới dòng \"Use this token to access the HTTP API\" (ảnh đã che token)",
+					"note": "Token là chìa khóa điều khiển bot: không gửi cho bất kỳ ai, không dán vào kênh hay nhóm chat."
 				},
 				{
 					"title": "Dán token và Lưu bot",
 					"text": "Trở lại ô Telegram, ở mục Bot riêng của bạn: dán token vào ô Token bot rồi bấm Lưu bot. NCS AI báo \"Đã lưu bot\" và hiện tên bot (@…).",
-					"note": "Không gửi token cho bất kỳ ai, kể cả quản trị viên. Lộ token: vào @BotFather tạo token mới (/revoke) rồi bấm Đổi token ở đây. Bấm Xóa để gỡ bot: nhắc việc và báo cáo sẽ ngừng gửi qua Telegram cho tới khi nhập bot lại."
+					"note": "Không gửi token cho bất kỳ ai, kể cả quản trị viên. Lộ token: vào @BotFather tạo token mới (/revoke) rồi bấm Đổi token ở đây. Bấm Xóa để gỡ bot: nhắc việc và báo cáo sẽ ngừng gửi qua Telegram cho tới khi nhập bot lại.",
+					"image": "/help-center/images/tgc-w2-dan-token.png",
+					"caption": "Dán token vào ô Token bot rồi bấm Lưu bot"
 				},
 				{
 					"title": "Bấm Liên kết Telegram",
-					"text": "Có bot rồi, bấm Liên kết Telegram. Ô Telegram hiện nút Mở Telegram và dòng \"Đang chờ bạn bấm Start trên Telegram…\". Link chỉ dùng một lần, trong 10 phút; giữ nguyên cửa sổ NCS AI này cho tới khi xong, vì mã xác nhận sẽ nhập ở đây.",
+					"text": "Lưu bot xong, ô Telegram hiện tên bot và mục 2. Liên kết Telegram của bạn: bấm Liên kết Telegram.",
+					"image": "/help-center/images/tgc-w3-lien-ket.png",
+					"caption": "Đã có bot: bấm Liên kết Telegram"
+				},
+				{
+					"title": "Bấm Mở Telegram",
+					"text": "Ô Telegram hiện nút Mở Telegram và dòng \"Đang chờ bạn bấm Start trên Telegram…\". Link chỉ dùng một lần, trong 10 phút; giữ nguyên cửa sổ NCS AI này cho tới khi xong, vì mã xác nhận sẽ nhập ở đây.",
 					"image": "/help-center/images/tgc-w3-mo-telegram.png",
 					"caption": "Bấm Mở Telegram; cửa sổ NCS AI chờ bạn bấm Start"
 				},
@@ -510,7 +532,7 @@
 					"text": "Quay lại cửa sổ NCS AI: ô Telegram đã chuyển sang ô Mã xác nhận. Gõ 6 chữ số rồi bấm Xác nhận. Nhập mã trên web, không gửi mã vào chat với bot.",
 					"image": "/help-center/images/tgc-w5-nhap-ma.png",
 					"caption": "Nhập mã 6 số nhận qua email rồi bấm Xác nhận",
-					"note": "Mã có hiệu lực 10 phút và chỉ được nhập sai 5 lần. Hết hạn hoặc sai quá 5 lần: bấm Liên kết Telegram để làm lại từ bước 4."
+					"note": "Mã có hiệu lực 10 phút và chỉ được nhập sai 5 lần. Hết hạn hoặc sai quá 5 lần: bấm Liên kết Telegram để làm lại từ bước \"Bấm Liên kết Telegram\"."
 				},
 				{
 					"title": "Bot xác nhận đã liên kết",
@@ -524,7 +546,7 @@
 					"title": "Xem, đổi hoặc bỏ liên kết",
 					"text": "Ô Telegram ghi Đã liên kết, tên Telegram và tên bot. Mở Telegram để mở lại chat với bot. Bỏ liên kết khi không dùng Telegram đó nữa: bạn không gửi được tin vào kênh và không nhận nhắc việc, báo cáo qua Telegram cho tới khi liên kết lại.",
 					"image": "/help-center/images/tgc-w4-da-lien-ket.png",
-					"caption": "Tài khoản đã liên kết Telegram"
+					"caption": "Tài khoản đã liên kết: Telegram, bot, Đổi token, Bỏ liên kết"
 				},
 				{
 					"title": "Không liên kết được: chưa cấu hình email",
@@ -733,7 +755,9 @@
 				{
 					"title": "Bật Telegram ở mục 4. Gửi qua",
 					"text": "Gạt công tắc Telegram. \"Telegram của tôi: <tên>\" được tích sẵn. Chưa liên kết: bấm Liên kết Telegram ngay dưới đó, làm xong là Telegram hiện trong danh sách.",
-					"note": "Chỉ cần một cách gửi: chỉ muốn nhận qua Telegram thì tắt Email. Không thấy Telegram: quản trị viên chưa bật Báo cáo định kỳ qua Telegram."
+					"note": "Chỉ cần một cách gửi: chỉ muốn nhận qua Telegram thì tắt Email. Không thấy Telegram: quản trị viên chưa bật Báo cáo định kỳ qua Telegram.",
+					"image": "/help-center/images/rep-1-gui-qua.png",
+					"caption": "Mục 4. Gửi qua: bật Telegram, tích Telegram của tôi"
 				},
 				{
 					"title": "Xem trước bản Telegram",
@@ -877,7 +901,9 @@
 				{
 					"title": "Mở trang Nhắc việc định kỳ",
 					"text": "Ở thanh bên, bấm Nhắc việc định kỳ. Trang có hai phần: Lịch nhắc của tôi (lịch bạn tạo) và Nhắc việc tôi nhận.",
-					"note": "Ai được tạo lịch do quản trị viên chọn: chủ kênh và người quản lý kênh, mọi thành viên kênh, hoặc chỉ quản trị viên. Không thấy nút Tạo lịch nhắc: bạn chưa được tạo. Không thấy mục ở thanh bên: quản trị viên đang tắt tính năng."
+					"note": "Ai được tạo lịch do quản trị viên chọn: chủ kênh và người quản lý kênh, mọi thành viên kênh, hoặc chỉ quản trị viên. Không thấy nút Tạo lịch nhắc: bạn chưa được tạo. Không thấy mục ở thanh bên: quản trị viên đang tắt tính năng.",
+					"image": "/help-center/images/rem-1-trang.png",
+					"caption": "Trang Nhắc việc định kỳ: bấm Tạo lịch nhắc"
 				},
 				{
 					"title": "Tạo lịch nhắc và đặt tên",
@@ -906,7 +932,9 @@
 							]
 						]
 					},
-					"note": "Mặc định không nhắc quản trị viên, kể cả khi chọn Cả kênh hoặc Theo vai trò; tích Gồm cả quản trị viên trong kênh nếu cần. Người có ở nhiều kênh chỉ nhận 1 tin gộp, ghi đủ các kênh."
+					"note": "Mặc định không nhắc quản trị viên, kể cả khi chọn Cả kênh hoặc Theo vai trò; tích Gồm cả quản trị viên trong kênh nếu cần. Người có ở nhiều kênh chỉ nhận 1 tin gộp, ghi đủ các kênh.",
+					"image": "/help-center/images/rem-2-nhac-ai.png",
+					"caption": "1. Nhắc ai: kênh đã thêm, cách chọn người nhận, tổng số người nhận"
 				},
 				{
 					"title": "Người nhận khác (quản trị viên)",
@@ -917,7 +945,9 @@
 					"text": "Gõ Tiêu đề và Nội dung. Tin được gửi y nguyên cho mọi người, không do AI viết lại. Nhắc nhiều kênh: tiêu đề tự gắn tên kênh của người nhận (\"· #tên-kênh\", hoặc \"· n kênh\"), đầu tin ghi các kênh của họ.",
 					"bullets": [
 						"Tích Kèm việc đến hạn của từng người: mỗi người thấy thêm các việc mình phụ trách sắp đến hạn hoặc quá hạn trong kênh đã chọn (lấy từ bảng Tiến độ)."
-					]
+					],
+					"image": "/help-center/images/rem-3-noi-dung.png",
+					"caption": "2. Nội dung nhắc: tiêu đề, tin nhắn, kèm việc đến hạn"
 				},
 				{
 					"title": "3. Khi nào nhắc",
@@ -950,7 +980,9 @@
 						"Bấm Thêm giờ để nhắc nhiều lần trong ngày (ví dụ 08:00 và 15:00).",
 						"Để tích Bỏ qua ngày nghỉ lễ để không gửi vào các ngày lễ quản trị viên khai báo.",
 						"Dòng Lần nhắc tới cho biết lần gửi kế tiếp."
-					]
+					],
+					"image": "/help-center/images/rem-4-khi-nao.png",
+					"caption": "3. Khi nào nhắc: hằng tuần thứ Sáu 15:00"
 				},
 				{
 					"title": "4. Gửi qua",
@@ -975,11 +1007,15 @@
 							]
 						]
 					},
-					"note": "Người chưa cài bot riêng và liên kết Telegram chỉ nhận qua thông báo và email. Người tự tắt Email hoặc Telegram ở Cài đặt → Thông báo cũng không nhận qua cách đó. Cách gửi ghi \"Quản trị viên đã tắt\" thì chưa dùng được."
+					"note": "Người chưa cài bot riêng và liên kết Telegram chỉ nhận qua thông báo và email. Người tự tắt Email hoặc Telegram ở Cài đặt → Thông báo cũng không nhận qua cách đó. Cách gửi ghi \"Quản trị viên đã tắt\" thì chưa dùng được.",
+					"image": "/help-center/images/rem-5-gui-qua.png",
+					"caption": "4. Gửi qua: thông báo, email, Telegram (số người đã liên kết)"
 				},
 				{
 					"title": "Xem trước, gửi thử, lưu",
-					"text": "Khung Xem trước hiện đúng tin một người sẽ nhận (chọn người để xem; người ở nhiều kênh thấy tin gộp). Bấm Gửi thử cho tôi để nhận thử qua các cách đang bật, rồi Lưu lịch nhắc."
+					"text": "Khung Xem trước hiện đúng tin một người sẽ nhận (chọn người để xem; người ở nhiều kênh thấy tin gộp). Bấm Gửi thử cho tôi để nhận thử qua các cách đang bật, rồi Lưu lịch nhắc.",
+					"image": "/help-center/images/rem-6-xem-truoc.png",
+					"caption": "Xem trước bản Telegram một người sẽ nhận"
 				},
 				{
 					"title": "Theo dõi và sửa lịch",
@@ -1002,7 +1038,9 @@
 			"steps": [
 				{
 					"title": "Mở Nhắc việc tôi nhận",
-					"text": "Thanh bên → Nhắc việc định kỳ → phần Nhắc việc tôi nhận. Mọi người đều xem được phần này, kể cả khi không được tạo lịch."
+					"text": "Thanh bên → Nhắc việc định kỳ → phần Nhắc việc tôi nhận. Mọi người đều xem được phần này, kể cả khi không được tạo lịch.",
+					"image": "/help-center/images/rem-7-toi-nhan.png",
+					"caption": "Nhắc việc tôi nhận: lịch nhắc của bạn và cách nhận"
 				},
 				{
 					"title": "Nhắc tự động của hệ thống",
@@ -1576,7 +1614,9 @@
 			"steps": [
 				{
 					"title": "Mở cài đặt",
-					"text": "Ảnh đại diện → Cài đặt → phần Quản trị → Telegram. Dòng Bot cho biết số bot đang đọc tin và lần cuối đọc được."
+					"text": "Ảnh đại diện → Cài đặt → phần Quản trị → Telegram. Dòng Bot cho biết số bot đang đọc tin và lần cuối đọc được.",
+					"image": "/help-center/images/tga-1-bot-tinh-nang.png",
+					"caption": "Quản trị → Telegram: trạng thái bot và các tính năng"
 				},
 				{
 					"title": "Cấu hình email trước",
@@ -1618,9 +1658,9 @@
 				},
 				{
 					"title": "Giới hạn",
-					"text": "Số tin mỗi người mỗi phút (tin vượt bị bỏ qua, bot nhắc đợi), và Chờ câu trả lời của Knight tối đa (phút): quá thời gian, bot báo và gửi nút mở trên web.",
+					"text": "Số tin mỗi người mỗi phút (tin vượt bị bỏ qua, bot nhắc đợi); Chờ câu trả lời của Knight tối đa (phút): quá thời gian, bot báo và gửi nút mở trên web; Câu trả lời AI gửi về Telegram dài tối đa (ký tự, mặc định 2500): dài hơn thì bot cắt và thêm dòng xem đầy đủ trên web; Số lần hỏi AI mỗi tài khoản mỗi ngày qua Telegram (mặc định 30, 0 là không giới hạn).",
 					"image": "/help-center/images/tga-2-gioi-han.png",
-					"caption": "Số tin mỗi người mỗi phút"
+					"caption": "Các giới hạn của Telegram"
 				},
 				{
 					"title": "Kênh không cho dùng qua Telegram",
