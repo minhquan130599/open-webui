@@ -580,3 +580,18 @@ def test_a_later_message_of_the_batch_changes_a_task_written_above():
     assert first.giao_cho.ten == ['Tiến Vũ']
     assert (second.han, second.nguon) == ('2026-12-20', ['m1', 'm2'])
     assert [c.id for c in delta.cap_nhat] == ['a1b2c3d4']
+
+
+def test_a_message_that_says_the_blocker_is_gone_clears_it():
+    # cat-thái-nguyên: m1 waits for the province's council, m2 says the budget was approved.
+    item = WorkItem(id='a1b2c3d4', ten='Hoàn thiện BC Đề xuất chủ trương', vuong_mac='Đợi hội đồng thẩm định của tỉnh')
+    delta = StateDelta.model_validate({'tasks': [{'id': 'a1b2c3d4', 'blocker_cleared': True, 'source': ['m2']}]})
+    assert delta.cap_nhat[0].go_vuong_mac is True
+    state, _ = apply_delta(ProjectState(hang_muc=[item]), delta, {'m2': 'msg:b'}, '2026-11-19')
+    assert state.hang_muc[0].vuong_mac is None
+    # The same in one batch: the work given in m1 is written without the blocker m2 says is gone.
+    delta = StateDelta.model_validate({'tasks': [
+        {'key': 'n1', 'title': 'Hoàn thiện BC Đề xuất chủ trương', 'blocker': 'Đợi hội đồng thẩm định', 'source': ['m1']},
+        {'id': 'n1', 'blocker_cleared': True, 'source': ['m2']},
+    ]})
+    assert delta.hang_muc_moi[0].vuong_mac is None and delta.hang_muc_moi[0].nguon == ['m1', 'm2']

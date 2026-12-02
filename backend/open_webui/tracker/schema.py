@@ -472,6 +472,8 @@ class ItemChange(BaseModel):
     tien_do: Optional[int] = None
     han: Optional[str] = None
     vuong_mac: Optional[str] = None
+    # The message says the blocker is gone (approved, answered, no longer waiting): the item's blocker is cleared.
+    go_vuong_mac: bool = False
     nguon: list[str] = Field(default_factory=list)
     giao_cho: Optional[Assignment] = None
     # For a closed item the model was shown: the same work again ("cung_viec"), done again ("lap_lai"), not finished
@@ -583,7 +585,9 @@ def _owner(value) -> Optional[dict]:
 def _fold_into(new: dict, change: dict) -> None:
     """A later change of a new task of the same answer, applied to it: its values win, sources and helpers add up."""
     for key, value in change.items():
-        if key in ('nguon', 'phoi_hop'):
+        if key == 'go_vuong_mac':
+            new.pop('vuong_mac', None)
+        elif key in ('nguon', 'phoi_hop'):
             listed = value if isinstance(value, list) else [value]
             new[key] = list(dict.fromkeys([*(new.get(key) or []), *listed]))
         else:
@@ -606,6 +610,8 @@ def from_answer(data):
             'giao_cho': _owner(task.get('owner')), 'han_gio': task.get('due_time'), 'ket_qua': task.get('result'),
             'tiep_theo': task.get('next'), 'dau_ra': task.get('output'), 'phoi_hop': task.get('helpers'),
         })
+        if task.get('blocker_cleared') in (True, 'true', 'True') and not entry.get('vuong_mac'):
+            entry['go_vuong_mac'] = True
         task_id = str(task.get('id') or '').strip().lstrip('#')
         if task_id and task_id in by_key:
             # A later message of the batch changes work a message before it gave (both in this answer): the change
@@ -616,6 +622,7 @@ def from_answer(data):
             changes.append({**entry, 'id': task_id, 'quan_he': _RELATIONS.get(str(task.get('relation') or '').lower()),
                             **_present({'ly_do_huy': task.get('cancel_reason')})})
         elif str(task.get('status') or '').strip().lower() != 'cancelled':  # a new task cancelled at once: nothing to track
+            entry.pop('go_vuong_mac', None)  # new work: a blocker cleared in the same answer is simply not written
             new.append(entry)
             key = str(task.get('key') or '').strip().lstrip('#')
             if key:
@@ -658,6 +665,7 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
   "cancel_reason": "căn cứ / lý do hủy, with status cancelled",
   "progress": "number 0-100, only when the message gives a percentage",
   "blocker": "vướng mắc, only when stated",
+  "blocker_cleared": "true when the message says the task's blocker is resolved / no longer applies (approved, answered); omit otherwise",
   "result": "kết quả đã đạt trong tin, only when stated",
   "output": "kết quả đầu ra / sản phẩm bàn giao, only when stated",
   "next": "kế hoạch / bước tiếp theo, only when stated",
@@ -982,6 +990,8 @@ def apply_delta(
             item.han_gio = change.han_gio
         if change.vuong_mac is not None:
             item.vuong_mac = change.vuong_mac or None
+        elif change.go_vuong_mac:
+            item.vuong_mac = None
         item.chi_tiet = report_details(item.chi_tiet, day, change.ket_qua, change.tiep_theo, change.phoi_hop, change.dau_ra)
         item.nguon = _add_sources(item.nguon, _map_refs(change.nguon, ref_map))
         item.cap_nhat_luc = day

@@ -65,6 +65,7 @@ KEY_HELP = {
     'han': '"han": true|false',
     'trang_thai': '"trang_thai": true|false',
     'tien_do': '"tien_do": true|false',
+    'go_vuong': '"go_vuong": true|false',
 }
 
 
@@ -161,6 +162,9 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
     if entry.tien_do is not None:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
+    if item is not None and getattr(entry, 'go_vuong_mac', False):
+        lines.append(f'- Vướng mắc "{item.vuong_mac or ""}" đã được gỡ  → go_vuong')
+        keys.append('go_vuong')
     return lines, keys
 
 
@@ -193,6 +197,9 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> Non
     if 'tien_do' in keys and not _confirmed(answer, 'tien_do'):
         entry.tien_do = None
         dropped.append('tien_do')
+    if 'go_vuong' in keys and not _confirmed(answer, 'go_vuong'):
+        entry.go_vuong_mac = False
+        dropped.append('go_vuong')
     if 'ten' in keys and not _confirmed(answer, 'ten'):
         entry.ten = None
         dropped.append('ten')
