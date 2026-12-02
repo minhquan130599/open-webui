@@ -1255,7 +1255,7 @@
     const messages = (d.messages || []).map((m) => (m.con
       ? `<div style="border-left:3px solid var(--blue);padding:4px 8px;margin-bottom:6px;font-size:12.5px"><b>${esc(m.user_name || '?')}</b> <span class="muted">${when(m.created_at)}${m.parent_id ? ' · trả lời trong luồng' : ''}</span>${m.files ? `<div class="muted" style="font-size:11px">file: ${esc(m.files)}</div>` : ''}<div style="white-space:pre-wrap;margin-top:2px">${esc(m.content || '')}</div></div>`
       : `<div style="border-left:3px solid var(--red);padding:4px 8px;margin-bottom:6px;font-size:12.5px"><span class="pill err">đã xóa</span> <span class="muted">${esc(m.id)}</span></div>`)).join('') || '<span class="muted" style="font-size:12px">Không có tin nhắn nguồn.</span>';
-    const files = (d.files || []).map((f) => `${f.con ? '' : '<span class="pill err">không còn</span> '}${esc(f.ten || f.id)}`).join(', ');
+    const files = (d.files || []).map((f) => (f.con ? `<button class="btn" type="button" data-fp-download="${esc(f.id)}" data-fp-name="${esc(f.ten || f.id)}" title="Tải file gốc" style="padding:0 6px;font-size:11px">📎 ${esc(f.ten || f.id)}</button>` : `<span class="pill err">không còn</span> ${esc(f.ten || f.id)}`)).join(' ');
     const history = table([
       { label: 'Lúc', render: (h) => when(h.created_at) },
       { label: 'Lượt tổng hợp ghi', render: (h) => `<span style="font-size:12px">${esc(h.summary || '')}</span>${(h.removed || []).length ? `<div class="muted" style="font-size:11px">gỡ: ${esc(h.removed.join('; '))}</div>` : ''}` },
@@ -1752,7 +1752,10 @@
       a.href = url; a.download = name || id;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-    } catch (err) { fp.note = `Không tải được ${name}: ${err.message}`; load(); }
+    } catch (err) {
+      const message = `Không tải được ${name}: ${err.message}`;
+      if (tab === 'files') { fp.note = message; load(); } else alert(message);
+    }
   }
 
   async function runPipeline(pages) {
@@ -2148,7 +2151,26 @@
       return `<button class="btn${ch.sub === k ? ' primary' : ''}" type="button" data-ch-sub="${k}">${l} (${n(count)})</button>`;
     }).join(' ');
     const itemChip = (it) => `<button class="btn" type="button" data-ch-go="v-${it.no}" style="padding:0 6px;font-size:11px${(it.flags || []).length ? ';border-color:var(--amber, #d29922)' : ''}" title="${esc(TX_STATUS[it.trang_thai] || it.trang_thai || '')}">${it.no} ${esc((it.ten || '').slice(0, 48))}</button>`;
-    const srcChip = (s) => (s.kind === 'msg' && s.ref ? `<button class="btn" type="button" data-ch-go="m-${esc(s.ref)}" style="padding:0 6px;font-size:11px">${esc(s.label)}</button>` : `<span class="muted" style="font-size:11.5px">${esc(s.label)}${s.ref ? ` (gửi ở ${esc(s.ref)})` : ''}</span>`);
+    // A file: its name, one click to download it (reveal key or edit session), and the message it was posted in.
+    const fileBtn = (id, name) => (id ? `<button class="btn" type="button" data-fp-download="${esc(id)}" data-fp-name="${esc(name || id)}" title="Tải file gốc" style="padding:0 6px;font-size:11px">📎 ${esc(name || id)}</button>` : `<span class="muted">📎 ${esc(name || 'file không rõ')}</span>`);
+    const msgBtn = (ref, label) => `<button class="btn" type="button" data-ch-go="m-${esc(ref)}" style="padding:0 6px;font-size:11px">${esc(label || ref)}</button>`;
+    const quoteBox = (text) => `<div style="margin-top:3px;padding:4px 8px;border-left:3px solid var(--blue);border-radius:6px;background:rgba(127,127,127,.07);white-space:pre-wrap;font-size:11.5px;line-height:1.45;max-height:9em;overflow:auto">${esc(text)}</div>`;
+    const srcChip = (s) => {
+      if (s.kind === 'msg') return s.ref ? msgBtn(s.ref, s.label) : `<span class="muted" style="font-size:11.5px">${esc(s.label)}</span>`;
+      if (s.kind === 'row' || s.kind === 'file') {
+        const row = s.kind === 'row';
+        const at = row ? s.file_ref : s.ref;
+        const where = row ? s.label : (s.page ? `trang ${s.page}` : '');
+        return `<div style="margin-top:4px;font-size:11.5px">${fileBtn(s.file_id, row ? s.file : s.label)}${at ? ` <span class="muted">gửi ở</span> ${msgBtn(at)}` : ''}${where ? ` <span class="muted">${esc(where)}</span>` : ''}${s.text ? quoteBox(s.text) : row ? '<div class="muted" style="font-size:11px">(kết quả đọc file không còn nội dung dòng này)</div>' : ''}</div>`;
+      }
+      return `<span class="muted" style="font-size:11.5px">${esc(s.label)}</span>`;
+    };
+    // Messages first, on one line; then each file and row with its content.
+    const sourcesHtml = (list) => {
+      const msgs = (list || []).filter((s) => s.kind === 'msg');
+      const rest = (list || []).filter((s) => s.kind !== 'msg');
+      return `${msgs.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px">${msgs.map(srcChip).join('')}</div>` : ''}${rest.map(srcChip).join('')}` || '—';
+    };
     let body = '';
     if (ch.sub === 'messages') {
       // As on the main page: by day, replies in a thread under the message that started it.
@@ -2161,7 +2183,7 @@
         return `<div id="ch-m-${m.no || m.id}" style="border:1px solid var(--line);border-radius:10px;padding:7px 10px;margin:${nested ? '6px 0 0 22px' : '0 0 8px'};${m.ai ? 'background:rgba(127,127,127,.06)' : ''}">
           <div style="font-size:12px">${m.no ? `<b style="color:var(--blue)">${m.no}</b> ` : ''}<b>${esc(m.ai ? 'AI (Knight)' : m.user_name || '?')}</b> <span class="muted">${when(m.created_at)}</span>${mine.length ? ` <span class="pill ok">${mine.length} việc</span>` : m.ai ? '' : ' <span class="pill">không sinh việc</span>'}</div>
           <div style="white-space:pre-wrap;font-size:12.5px;margin-top:3px;max-height:22em;overflow:auto">${esc(m.content || '')}</div>
-          ${files.length ? `<div class="muted" style="font-size:11.5px;margin-top:3px">📎 ${files.map((f) => esc(f.name)).join(' · ')}</div>` : ''}
+          ${files.length ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px">${files.map((f) => fileBtn(f.id, f.name)).join('')}</div>` : ''}
           ${mine.length ? `<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:4px">${mine.map(itemChip).join('')}</div>` : ''}
           ${(replies[m.id] || []).map((r) => one(r, true)).join('')}
         </div>`;
@@ -2182,13 +2204,14 @@
         { label: 'Trạng thái', render: (it) => `${esc(TX_STATUS[it.trang_thai] || it.trang_thai || '')}${it.tien_do != null ? ` · ${it.tien_do}%` : ''}` },
         { label: 'Hạn', render: (it) => esc(it.han || '—') },
         { label: 'Phụ trách', render: (it) => esc((it.phu_trach || []).join(', ') || (it.chua_giao ? 'chưa giao' : '—')) + (it.nhom ? `<div class="muted" style="font-size:11px">nhóm ${esc(it.nhom)}</div>` : '') },
-        { label: 'Nguồn', render: (it) => (it.src || []).map(srcChip).join(' ') || '—' },
+        { label: 'Nguồn', render: (it) => `<div style="min-width:220px;max-width:460px">${sourcesHtml(it.src)}</div>` },
       ], list, 'Không có việc.');
     } else if (ch.sub === 'waiting') {
       body = table([
         { label: 'Việc chờ duyệt', render: (w) => `<b>${esc(w.ten || '')}</b>${w.ly_do ? `<div class="muted" style="font-size:11.5px">${esc(w.ly_do)}</div>` : ''}` },
         { label: 'Phụ trách đọc được', render: (w) => esc((w.phu_trach_doc_duoc || w.phu_trach || []).join(', ') || '—') },
         { label: 'Hạn', render: (w) => esc(w.han || '—') },
+        { label: 'Nguồn', render: (w) => `<div style="min-width:220px;max-width:460px">${sourcesHtml(w.src)}</div>` },
       ], d.waiting || [], 'Không có việc chờ duyệt.');
     } else if (ch.sub === 'archive') {
       body = table([

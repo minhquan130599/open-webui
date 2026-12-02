@@ -457,6 +457,47 @@ def _key(text: str) -> str:
     return re.sub(r'[^a-z0-9]+', ' ', text).strip()
 
 
+async def _row_quotes(entries: list) -> dict:
+    """What the newest stored reading of each file kept for the rows and quotes these entries come from:
+    (file id, row key) -> the reading's entry for that row; (file id, 'ten:' + name) -> a document item's entry of
+    that name. Stored readings only; the file is not opened again."""
+    from open_webui.monitoring.server.app import rows
+
+    files, keys, names = set(), set(), set()
+    for entry in entries:
+        raw = entry.get('nguon') or entry.get('tin_lien_quan') or []
+        mine = {s[5:] for s in raw if s.startswith('file:')}
+        files |= mine
+        keys |= {s for s in raw if s.startswith('table:')}
+        if mine and entry.get('ten'):
+            names.add(entry['ten'])
+    if not files:
+        return {}
+    out = {}
+    for r in await rows(
+        """SELECT t.source_ids::jsonb AS source_ids, e.value->>'khoa' AS khoa, e.value->>'ten' AS ten,
+               e.value->>'trich_dan' AS trich_dan, e.value->>'trang' AS trang, e.value->>'dong' AS dong
+           FROM tracker_item t, jsonb_array_elements((CASE WHEN jsonb_typeof(t.data::jsonb->'items') = 'array'
+                                                          THEN t.data::jsonb->'items' ELSE '[]'::jsonb END)) e(value)
+           WHERE t.source_type = 'file_tasks' AND t.source_ids::jsonb ?| CAST(:files AS text[])
+             AND (e.value->>'khoa' = ANY(CAST(:keys AS text[])) OR e.value->>'ten' = ANY(CAST(:names AS text[])))
+           ORDER BY t.created_at DESC LIMIT 20000""",
+        files=sorted(files),
+        keys=sorted(keys),
+        names=sorted(names),
+    ):
+        found = {'trich_dan': r['trich_dan'], 'trang': r['trang'], 'dong': r['dong']}
+        for fid in (r['source_ids'] or []) if isinstance(r['source_ids'], list) else []:
+            if fid not in files:
+                continue
+            # Newest first: an older reading never replaces a newer one.
+            if r['khoa']:
+                out.setdefault((fid, r['khoa']), found)
+            if r['ten']:
+                out.setdefault((fid, 'ten:' + r['ten']), found)
+    return out
+
+
 async def _review(channel_id: str) -> dict:
     """A channel's messages and items side by side, for checking the summary by hand: each user message numbered
     (M1, M2…) with the items it backs, each item with its sources and flags worth a look, and every model answer of
@@ -488,18 +529,43 @@ async def _review(channel_id: str) -> dict:
         m['no'] = number.get(m['id'])
         m['content'] = (m['content'] or '')[:8000]
 
-    def source(s: str) -> dict:
-        if s.startswith('msg:'):
-            return {'kind': 'msg', 'label': number.get(s[4:], 'tin đã xóa / AI'), 'ref': number.get(s[4:])}
-        if s.startswith('file:'):
-            name, at = file_names.get(s[5:], (s[5:], None))
-            return {'kind': 'file', 'label': name, 'ref': at}
-        if s.startswith('table:') and s.count(':') >= 2:
-            _, sheet, row = s.split(':', 2)
-            return {'kind': 'row', 'label': f'sheet "{sheet}" dòng {row.split("#")[0]}', 'ref': None}
-        return {'kind': 'other', 'label': s, 'ref': None}
-
     items = state.get('hang_muc') or []
+    waiting = state.get('cho_xac_nhan') or []
+    quotes = await _row_quotes([*items, *waiting])
+
+    def sources_of(entry: dict) -> list:
+        """The entry's sources for the page: messages by number, files with their id (to download them), and
+        each table row with the file it is in and the row's cells as the reading kept them."""
+        raw = entry.get('nguon') or entry.get('tin_lien_quan') or []
+        fids = [s[5:] for s in raw if s.startswith('file:')]
+        out, rows_of = [], set()
+        for s in raw:
+            if s.startswith('table:') and s.count(':') >= 2:
+                _, sheet, row = s.split(':', 2)
+                fid = next((f for f in fids if (f, s) in quotes), fids[0] if len(fids) == 1 else None)
+                found = quotes.get((fid, s)) or {}
+                rows_of.add(fid)
+                # The key is the row number, or the row's own code ("KH-01-01"): the reading gives the row number.
+                at = row.split('#')[0]
+                line = found.get('dong') or (at if at.isdigit() else None)
+                label = f'sheet "{sheet}"' + (f' dòng {line}' if line else '') + ('' if at.isdigit() else f' (mã {at})')
+                out.append({'kind': 'row', 'label': label, 'ref': None,
+                            'file_id': fid, 'file': file_names.get(fid, (None, None))[0] if fid else None,
+                            'file_ref': file_names.get(fid, (None, None))[1] if fid else None,
+                            'text': found.get('trich_dan')})
+        for s in raw:
+            if s.startswith('msg:'):
+                out.append({'kind': 'msg', 'label': number.get(s[4:], 'tin đã xóa / AI'), 'ref': number.get(s[4:])})
+            elif s.startswith('file:') and s[5:] not in rows_of:
+                fid = s[5:]
+                name, at = file_names.get(fid, (fid, None))
+                # A document item: the sentence the reading quoted for an item of this name, and its page.
+                found = quotes.get((fid, 'ten:' + (entry.get('ten') or ''))) or {}
+                out.append({'kind': 'file', 'label': name, 'ref': at, 'file_id': fid, 'text': found.get('trich_dan'),
+                            'page': found.get('trang')})
+            elif not s.startswith(('table:', 'file:', 'msg:')):
+                out.append({'kind': 'other', 'label': s, 'ref': None})
+        return out
     names = {}
     for item in items:
         names[_key(item.get('ten'))] = names.get(_key(item.get('ten')), 0) + 1
@@ -519,7 +585,7 @@ async def _review(channel_id: str) -> dict:
             flags.append('trùng tên')
         if not sources:
             flags.append('không còn nguồn')
-        out.append({**item, 'src': [source(s) for s in sources], 'flags': flags})
+        out.append({**item, 'src': sources_of(item), 'flags': flags})
 
     batches = []
     for r in await rows(
@@ -538,7 +604,7 @@ async def _review(channel_id: str) -> dict:
         'processed_at': found['processed_at'],
         'messages': messages,
         'items': out,
-        'waiting': state.get('cho_xac_nhan') or [],
+        'waiting': [{**w, 'src': sources_of(w)} for w in waiting],
         'archive': [{'ten': e.get('ten'), 'kind': e.get('archive_kind')} for e in found['archive'] or []],
         'batches': batches,
     }
