@@ -259,3 +259,23 @@ def test_the_status_the_message_gives_replaces_a_wrong_one():
     _run_on(readable, delta, {'cập nhật việc đang có': {'ly_do': '', 'cung_viec': True, 'ten_moi': None,
                                                          'trang_thai': True, 'trang_thai_dung': 'tam_dung'}}, [M14])
     assert delta.cap_nhat[0].trang_thai == 'cancelled'
+
+
+def test_a_change_denied_while_the_message_is_recorded_makes_no_waiting_entry():
+    # vncert26105 M8: its new work was kept; the change it was also written as ("may update the perf check") made a
+    # waiting entry named after the raw message.
+    text = 'Đã cài đặt xong EDR. Cần đồng bộ thời gian nộp báo cáo với VNCERT'
+    readable = _one_message(text)
+    new = NewItem(ten='Đồng bộ thời gian nộp báo cáo với VNCERT', nguon=['m1'])
+    item = WorkItem(id='p1', ten='Kiểm tra hiệu năng máy')
+    delta = StateDelta(hang_muc_moi=[new])
+    delta.cap_nhat = [ItemChange(id='p1', ket_qua='Đã cài đặt xong EDR', nguon=['m1'])]
+    pending, counts, _ = _run_on(readable, delta, {
+        'cập nhật việc đang có': {'ly_do': 'việc khác', 'cung_viec': False, 'ten_moi': None},
+        '- Việc: Đồng bộ': {'ly_do': '', 'la_viec': True}}, [item])
+    assert pending == [] and counts['kiem_tra_bo_khong_ro'] == 1 and [n.ten for n in delta.hang_muc_moi] == [new.ten]
+    # Alone, the same unsure change waits, named after the item, the message in its details.
+    alone = StateDelta()
+    alone.cap_nhat = [ItemChange(id='p1', ket_qua='Đã cài đặt xong EDR', nguon=['m1'])]
+    pending, _, _ = _run_on(readable, alone, {'cập nhật việc đang có': {'ly_do': 'việc khác', 'cung_viec': False, 'ten_moi': None}}, [item])
+    assert pending[0]['ten'] == 'Có thể cập nhật "Kiểm tra hiệu năng máy"' and pending[0]['chi_tiet'][0].startswith('Tin: ')

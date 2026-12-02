@@ -279,9 +279,9 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> Non
 
 
 def _waiting(title: str, refs: list[str], ref_map: dict, day: str, reason: str, owners: list[str],
-             due: Optional[str] = None) -> dict:
+             due: Optional[str] = None, details: Optional[list[str]] = None) -> dict:
     return PendingItem(
-        id=new_item_id(), ten=title[:200], chua_giao=True, tao_luc=day, cap_nhat_luc=day, han=due,
+        id=new_item_id(), ten=title[:200], chua_giao=True, tao_luc=day, cap_nhat_luc=day, han=due, chi_tiet=details or [],
         tin_lien_quan=[ref_map[r] for r in refs if r in ref_map], phu_trach_doc_duoc=owners, ly_do=reason[:300],
     ).model_dump()
 
@@ -361,6 +361,7 @@ async def check_delta(
 
     pending: list[dict] = []
     drop_new, drop_changes, become_new = set(), set(), []
+    recorded: set = set()  # messages with a confirmed change
     unclear: dict[tuple, list] = {}  # source messages -> the items they might change (one waiting entry per message)
 
     def settle_new(entry, refs, keys, answer) -> None:
@@ -400,11 +401,13 @@ async def check_delta(
                 counts['kiem_tra_tach_viec_moi'] = counts.get('kiem_tra_tach_viec_moi', 0) + 1
             else:
                 owners = list(entry.giao_cho.ten) if entry.giao_cho else []
-                unclear.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners))
+                unclear.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners,
+                                                             _denied(answer, 'cung_viec')))
                 counts['kiem_tra_khong_ro_viec'] = counts.get('kiem_tra_khong_ro_viec', 0) + 1
             continue
         _named_people(entry, answer, keys, refs, readable, counts)
         _drop_unconfirmed(entry, answer, keys, counts)
+        recorded.update(refs)
 
     # Work split off a wrong item, asked about as new work.
     for entry, item, refs, keys, answer in await asyncio.gather(*(one(new, None) for new in become_new)):
@@ -412,13 +415,23 @@ async def check_delta(
             settle_new(entry, refs, keys, answer)
 
     # Changes not surely about their item: one waiting entry per message, naming the items it might change.
+    kept_new = [n for n in [*delta.hang_muc_moi, *become_new] if id(n) not in drop_new]
+    recorded.update(r for n in kept_new for r in n.nguon)
     for refs, guesses in unclear.items():
-        text = ' '.join((readable[refs[0]].content or '').split())[:120] if refs else ''
-        names = '; '.join(f'"{name}"' for name, _, _ in guesses)
-        reasons = ' | '.join(why for _, why, _ in guesses if why)
-        owners = list(dict.fromkeys(o for _, _, people in guesses for o in people))
-        pending.append(_waiting(f'Tin có thể cập nhật {names}: {text}', list(refs), ref_map, day,
-                                f'Kiểm tra lại: chưa chắc tin nói về việc này ({reasons})', owners))
+        if refs and set(refs) <= recorded and all(denied for *_, denied in guesses):
+            # The check says the message is not about these items, and what the message does say is recorded
+            # (vncert26105 M8: its new work was kept; "may update the perf check" only made a waiting entry nobody
+            # could act on).
+            counts['kiem_tra_bo_khong_ro'] = counts.get('kiem_tra_bo_khong_ro', 0) + 1
+            continue
+        text = ' '.join((readable[refs[0]].content or '').split())[:300] if refs else ''
+        names = '; '.join(f'"{name}"' for name, *_ in guesses)
+        reasons = ' | '.join(why for _, why, *_ in guesses if why)
+        owners = list(dict.fromkeys(o for _, _, people, _ in guesses for o in people))
+        # Named after the items; the message itself goes in the details.
+        pending.append(_waiting(f'Có thể cập nhật {names}', list(refs), ref_map, day,
+                                f'Kiểm tra lại: chưa chắc tin nói về việc này ({reasons})', owners,
+                                details=[f'Tin: {text}'] if text else None))
 
     delta.hang_muc_moi = [n for n in [*delta.hang_muc_moi, *become_new] if id(n) not in drop_new]
     delta.cap_nhat = [c for c in delta.cap_nhat if id(c) not in drop_changes]
