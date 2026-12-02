@@ -58,7 +58,10 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
 - Hạn là lúc việc phải xong, không phải ngày gửi tin hay ngày bắt đầu. Việc diễn ra vào một lúc định sẵn (phỏng vấn,
   họp, gặp khách, dự đào tạo) thì lúc đó là hạn. Khi phần còn lại của việc được dời sang ngày mới, ngày mới là hạn.
   Tin là danh sách việc của một ngày ("To do list 30/11", "việc hôm nay") thì hạn là ngày đó.
-- Trạng thái và tiến độ chỉ đúng khi tin báo như vậy. Bước trong kế hoạch mà ngày làm còn sau ngày gửi tin là
+- Vướng mắc chỉ đúng khi tin nói việc bị chặn hoặc phải chờ điều đó; lời nhắc hay đề nghị ai đó xem lại, cập nhật,
+  bổ sung là việc phải làm, không phải vướng mắc.
+- Trạng thái và tiến độ chỉ đúng khi tin báo như vậy. Việc vừa được giao hay đề nghị mà tin không nói đã bắt đầu là
+  "chưa bắt đầu", không phải "đang làm". Bước trong kế hoạch mà ngày làm còn sau ngày gửi tin là
   "chưa bắt đầu". Tin ghi trạng thái và % mâu thuẫn nhau ("Chưa bắt đầu - 100%") thì theo con số: 100% là hoàn
   thành, 0% là chưa bắt đầu, ở giữa là đang làm.
 Trả về đúng một JSON chỉ với các mục có trong đề xuất: {{{keys}, "ly_do": "một câu"}}"""
@@ -73,6 +76,7 @@ KEY_HELP = {
     'trang_thai': '"trang_thai": true|false',
     'tien_do': '"tien_do": true|false',
     'go_vuong': '"go_vuong": true|false',
+    'vuong_mac': '"vuong_mac": true|false',
 }
 
 
@@ -178,6 +182,9 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
     if entry.tien_do is not None:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
+    if entry.vuong_mac:
+        lines.append(f'- Vướng mắc: {entry.vuong_mac}  → vuong_mac')
+        keys.append('vuong_mac')
     # A blocker cleared is not asked about on its own: once the change is confirmed to be about this item, the update
     # model's reading stands (a stale blocker left forever does more harm than one cleared a little early).
     return lines, keys
@@ -215,6 +222,9 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> Non
     if 'go_vuong' in keys and not _confirmed(answer, 'go_vuong'):
         entry.go_vuong_mac = False
         dropped.append('go_vuong')
+    if 'vuong_mac' in keys and not _confirmed(answer, 'vuong_mac'):
+        entry.vuong_mac = None
+        dropped.append('vuong_mac')
     if 'ten' in keys and not _confirmed(answer, 'ten'):
         entry.ten = None
         dropped.append('ten')

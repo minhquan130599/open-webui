@@ -165,3 +165,29 @@ def test_the_check_answer_is_held_to_the_keys_asked():
     finally:
         llm.generate_text = real
     assert seen['json_schema']['required'] == ['la_viec', 'ly_do']
+
+
+def test_a_blocker_not_confirmed_is_not_written():
+    # hcm-bd4-prj-nonbca-26 M6: a request to review a date was written as the item's blocker.
+    change = ItemChange(id='i14', vuong_mac='Ngày dự kiến ký không phù hợp thực tế', nguon=['m2'])
+    delta = _changes(change)
+    _, counts, record = _run(delta, {'Vướng mắc: Ngày dự kiến': {'cung_viec': True, 'ten_moi': None, 'vuong_mac': False,
+                                                               'ly_do': 'là đề nghị cập nhật'}}, [M14])
+    assert delta.cap_nhat[0].vuong_mac is None and counts['kiem_tra_bo_vuong_mac'] == 1
+    assert 'vuong_mac' in check._answer_schema(['cung_viec', 'vuong_mac'])['required']
+
+
+def test_a_new_item_without_a_stated_status_is_not_started():
+    # hcm-bd4-prj-nonbca-26 M7: "Đề nghị … bổ sung ngày kí dự kiến" became "đang làm" (the old default).
+    from open_webui.tracker.schema import ProjectState, apply_delta
+
+    delta = StateDelta.model_validate({'tasks': [
+        {'title': 'Bổ sung ngày ký dự kiến cho các trường hợp KT2', 'source': ['m1']},
+        {'title': 'Triển khai EDR', 'status': 'doing', 'source': ['m1']}]})
+    assert delta.hang_muc_moi[0].trang_thai is None and delta.hang_muc_moi[1].trang_thai == 'dang_lam'
+    state, _ = apply_delta(ProjectState(), delta, {'m1': 'msg:a'}, '2026-12-01')
+    assert [i.trang_thai for i in state.hang_muc] == ['chua_bat_dau', 'dang_lam']
+    # A status the check did not confirm: not started too; an item it is matched to keeps its own.
+    again = StateDelta.model_validate({'tasks': [{'title': 'Triển khai EDR', 'source': ['m1']}]})
+    state, _ = apply_delta(state, again, {'m1': 'msg:a'}, '2026-12-02')
+    assert state.hang_muc[1].trang_thai == 'dang_lam'

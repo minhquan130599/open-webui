@@ -442,6 +442,16 @@ class NewItem(WorkItem):
         # Kept as written; apply_delta reads it with the day the message was sent (due_date).
         return _clean_text(value)
 
+    # Only what the message says: None when it gives no status (or the check did not confirm it). A new item without
+    # one starts as not started, and an item it is matched to keeps its own (apply_delta); a request read as "đang
+    # làm" because that used to be the default (hcm-bd4-prj-nonbca-26 M7 "Đề nghị… bổ sung ngày kí dự kiến").
+    trang_thai: Optional[str] = None
+
+    @field_validator('trang_thai', mode='before')
+    @classmethod
+    def _status(cls, value):
+        return WorkItem._status(value) if _clean_text(value) else None
+
     @field_validator('viec_cu', mode='before')
     @classmethod
     def _old(cls, value):
@@ -1049,6 +1059,7 @@ def apply_delta(
                 'id': new_item_id(),
                 'phu_trach_ids': [],
                 'han': due_date(new.han, day),
+                'trang_thai': new.trang_thai or 'chua_bat_dau',
                 'chi_tiet': report_details([*new.chi_tiet, note] if note else list(new.chi_tiet), day, new.ket_qua,
                                            new.tiep_theo, new.phoi_hop, new.dau_ra),
                 'nguon': sources[-MAX_SOURCES:],

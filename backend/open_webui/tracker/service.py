@@ -808,7 +808,7 @@ def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict) -> None:
         if change.ten:
             delta.hang_muc_moi.append(
                 NewItem(
-                    ten=change.ten, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai or 'dang_lam',
+                    ten=change.ten, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai,
                     tien_do=change.tien_do,
                     vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho,
                     phu_trach=change.phu_trach or [],
@@ -828,7 +828,7 @@ def _pending_entry(new, group: list[PromptMessage], today: str) -> dict:
         id=new_item_id(),
         ten=new.ten,
         chi_tiet=list(new.chi_tiet),
-        trang_thai=new.trang_thai,
+        trang_thai=new.trang_thai or 'chua_bat_dau',
         tien_do=new.tien_do,
         han=new.han,
         vuong_mac=new.vuong_mac,
