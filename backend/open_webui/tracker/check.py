@@ -39,8 +39,9 @@ CHECK_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
 </du_lieu>
 {target}Một trợ lý đã đọc tin trên và đề xuất:
 {proposal}
-Đối chiếu từng mục với nghĩa của tin, không suy đoán thêm và không đòi trùng chữ ("Đang vướng" là bị chặn, "đã xong"
-là hoàn thành). Ghi true khi tin nói như vậy, false khi tin không nói vậy hoặc nói khác.
+Đối chiếu từng mục với nghĩa của tin, không đòi trùng chữ ("Đang vướng" là bị chặn, "đã xong" là hoàn thành). Ghi true
+khi tin nói như vậy hoặc người đọc bình thường hiểu ngay ra như vậy; chỉ ghi false khi tin không nhắc gì tới điều đó
+hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
 - Việc: người dùng thường nhờ trợ lý AI (Knight) ghi việc vào kế hoạch ("Knight tạo task…", "bổ sung đầu việc…", "cập
   nhật việc X đã hoàn thành"): đó vẫn là việc của người, như khi họ tự viết ra. Chỉ không phải việc khi tin nhờ trợ lý
   AI tự làm một việc của nó (liệt kê, thống kê, đọc / xóa tệp, giải thích) hoặc sửa dữ liệu chung (đổi hạn hàng loạt,
@@ -50,8 +51,9 @@ là hoàn thành). Ghi true khi tin nói như vậy, false khi tin không nói v
 - Cùng việc: cùng một việc của cùng đối tượng, dù tin viết tên khác (viết gọn, gọi theo nội dung, theo mã của chính
   việc đó hay một phần của nó); so cả với chi tiết và vướng mắc của việc đang có (tin báo điều vướng mắc đang chờ đã xảy ra là tin về việc đó). Cùng loại việc nhưng khác đối tượng (khách hàng,
   mã, dự án, tỉnh, đợt khác: "phỏng vấn PH01" và "phỏng vấn PH02") là hai việc khác nhau.
-- Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận việc của mình); người được hỏi ý kiến,
-  được báo cáo, người liên hệ phía khách hàng, trợ lý AI không phải người phụ trách. Người và hạn phải gắn với chính việc
+- Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận / tự báo việc của mình); người được
+  hỏi ý kiến, được báo cáo, người liên hệ phía khách hàng, khách hàng hay bên ngoài mà việc đang chờ ("chờ VTB lên
+  lịch"), trợ lý AI không phải người phụ trách. Người và hạn phải gắn với chính việc
   này trong câu, không phải của một việc khác được nhắc trong cùng tin.
 - Hạn là lúc việc phải xong, không phải ngày gửi tin hay ngày bắt đầu. Việc diễn ra vào một lúc định sẵn (phỏng vấn,
   họp, gặp khách, dự đào tạo) thì lúc đó là hạn. Khi phần còn lại của việc được dời sang ngày mới, ngày mới là hạn.
@@ -168,7 +170,8 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
     if item is not None and getattr(entry, 'go_vuong_mac', False):
-        lines.append(f'- Vướng mắc "{item.vuong_mac or ""}" đã được gỡ  → go_vuong')
+        lines.append(f'- Vướng mắc "{item.vuong_mac or ""}" đã được gỡ (tin cho thấy điều vướng mắc đang chờ, hay nguyên '
+                     f'nhân của nó, đã được giải quyết)  → go_vuong')
         keys.append('go_vuong')
     return lines, keys
 
@@ -230,10 +233,29 @@ async def check_delta(
         if new.viec_cu:  # a closed item done again / reopened: apply_delta decides from the relation
             continue
         todo.append((new, None))
+    kept_changes = []
     for change in delta.cap_nhat:
         item = items_by_id.get(change.id)
-        if item is not None:
-            todo.append((change, item))
+        if item is None:
+            kept_changes.append(change)
+            continue
+        refs = [r for r in change.nguon if r in readable] or list(readable)
+        renamed = change.ten and change.ten.strip() != item.ten.strip()
+        if renamed and _named_in(change.ten, refs, readable) and not _named_in(item.ten, refs, readable):
+            # The message names other work and never the item's own name: a task of its own (cat-lạng-sơn: "Hoàn
+            # thiện BCNCKT…, hạn 4/12" written as a rename of "Phối hợp PA05 rà soát…" made that item disappear).
+            # Checked below as new work; a duplicate is less harm than another item's deadline overwritten.
+            new = NewItem(
+                ten=change.ten, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai,
+                tien_do=change.tien_do, vuong_mac=change.vuong_mac, nguon=list(change.nguon), giao_cho=change.giao_cho,
+            )
+            delta.hang_muc_moi.append(new)
+            todo.append((new, None))
+            counts['doi_ten_thanh_viec_moi'] = counts.get('doi_ten_thanh_viec_moi', 0) + 1
+            continue
+        kept_changes.append(change)
+        todo.append((change, item))
+    delta.cap_nhat = kept_changes
     if len(todo) > CHECK_MAX:
         log.warning('Tracker check: %d proposals in %s, only %d checked', len(todo), channel, CHECK_MAX)
         counts['kiem_tra_bo_qua'] = counts.get('kiem_tra_bo_qua', 0) + len(todo) - CHECK_MAX

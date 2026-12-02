@@ -59,7 +59,7 @@ def test_a_message_about_other_work_never_overwrites_an_item():
     new = delta.hang_muc_moi[0]
     assert new.ten == 'Cập nhật lại report theo mẫu mới' and new.han is None
     assert new.giao_cho.ten == ['Vương Bá Tuấn', 'Chu Thị Thanh Thủy']
-    assert counts['kiem_tra_tach_viec_moi'] == 1 and pending == []
+    assert counts['doi_ten_thanh_viec_moi'] == 1 and pending == []  # the message never names the item: new work
 
 
 def test_a_change_not_surely_about_the_item_waits_for_a_manager():
@@ -106,7 +106,7 @@ def test_work_split_off_a_wrong_item_is_checked_again_as_new_work():
     new = delta.hang_muc_moi[0]
     assert delta.cap_nhat == [] and pending == []
     assert new.giao_cho.ten == ['Vương Bá Tuấn', 'Chu Thị Thanh Thủy'] and new.han is None
-    assert counts['kiem_tra'] == 2 and len(record[0]['kiem_tra']) == 2
+    assert counts['kiem_tra'] == 1 and len(record[0]['kiem_tra']) == 1  # asked once, as new work
 
 
 def test_unclear_changes_from_one_message_wait_as_one_entry():
