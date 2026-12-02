@@ -642,24 +642,36 @@ def _withdraw(
     return removed
 
 
-def _closed_as_relations(delta, closed_ids: set[str]) -> None:
+def _closed_as_relations(delta, archive, open_items=()) -> None:
     """A task the model wrote with the id of a closed item it was shown is the closed work itself, done again or
-    reopened ("relation"): the new item that says so (apply_delta decides what that does to the closed one)."""
-    from open_webui.tracker.schema import NewItem
+    reopened ("relation"): the new item that says so (apply_delta decides what that does to the closed one).
+    archive: the closed items by id (a set of ids is enough when their names are not needed). open_items: the
+    items in the progress now."""
+    from open_webui.tracker.schema import NewItem, normalize_key
 
+    names = {i: str((e or {}).get('ten') or '') for i, e in archive.items()} if isinstance(archive, dict) else {}
     kept = []
     for change in delta.cap_nhat:
-        if change.id not in closed_ids:
+        if change.id not in archive:
             kept.append(change)
             continue
+        closed_name = names.get(change.id) or ''
         if str(change.trang_thai or '').lower() in ('cancelled', 'canceled', 'huy') and not change.quan_he:
-            # Cancelling work that is already closed or cancelled: nothing to do (it made a waiting entry named
-            # "việc đã đóng" asking to cancel it again).
+            # Cancelling work that is already closed: nothing to do (it made a waiting entry named "việc đã đóng"
+            # asking to cancel it again). When that work was opened again and is in the progress under the same
+            # name, the cancelling is about the open one (test-k9-meo M13: "Chuẩn bị tài liệu họp… / Trạng thái:
+            # Hủy" written on the item cancelled before, the reopened one stayed open); it is checked as usual.
+            key = normalize_key(closed_name)
+            same = [i for i in open_items if key and normalize_key(i.ten) == key]
+            if len(same) == 1:
+                kept.append(change.model_copy(update={'id': same[0].id}))
             continue
         delta.hang_muc_moi.append(NewItem(
-            ten=change.ten or 'việc đã đóng', viec_cu=change.id, quan_he=change.quan_he or 'cung_viec', han=change.han,
-            han_gio=change.han_gio, trang_thai=change.trang_thai or 'dang_lam', tien_do=change.tien_do, vuong_mac=change.vuong_mac,
-            nguon=change.nguon, giao_cho=change.giao_cho,
+            # Without a name of its own the work is the closed one's (test-k9-meo M12 became an item named "việc đã
+            # đóng").
+            ten=change.ten or closed_name or 'việc đã đóng', viec_cu=change.id, quan_he=change.quan_he or 'cung_viec',
+            han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai or 'dang_lam', tien_do=change.tien_do,
+            vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho,
         ))
     delta.cap_nhat = kept
 
@@ -1343,7 +1355,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     if not any(r in ref_sources for r in new.nguon):
                         new.nguon = [only]
             withdrawn += _withdraw(state, delta, ref_map, {m.id for m in group if m.edited}, counts, pending)
-            _closed_as_relations(delta, set(archive_by_id))
+            _closed_as_relations(delta, archive_by_id, state.hang_muc)
             _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
             # Every proposed item and change is looked at once more, alone, before anything is applied: only the
             # owner, deadline, status, progress and target item the model confirms are kept (check.py).

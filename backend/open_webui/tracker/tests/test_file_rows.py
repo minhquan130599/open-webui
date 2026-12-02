@@ -620,6 +620,28 @@ def test_cancelling_work_already_closed_does_nothing():
     assert delta.cap_nhat == [] and delta.hang_muc_moi == []
 
 
+def test_closed_work_reopened_without_a_name_keeps_the_closed_name():
+    # test-k9-meo M12: the reopened work was named "việc đã đóng".
+    archive = {'old1': {'id': 'old1', 'ten': 'Chuẩn bị tài liệu họp tổng kết', 'archive_kind': 'huy', 'archived_at': 100}}
+    delta = StateDelta.model_validate({'tasks': [{'id': 'old1', 'relation': 'reopen', 'status': 'todo', 'source': ['m1']}]})
+    service._closed_as_relations(delta, archive)
+    assert delta.hang_muc_moi[0].ten == 'Chuẩn bị tài liệu họp tổng kết'
+
+
+def test_cancelling_closed_work_that_was_reopened_cancels_the_open_one():
+    # test-k9-meo M13: the cancelling was written on the closed item; the reopened one with its name stays open.
+    archive = {'old1': {'id': 'old1', 'ten': 'Chuẩn bị tài liệu họp tổng kết', 'archive_kind': 'huy', 'archived_at': 100}}
+    open_items = [WorkItem(id='v5', ten='Chuẩn bị tài liệu họp tổng kết'), WorkItem(id='v6', ten='Khác')]
+    delta = StateDelta.model_validate({'tasks': [
+        {'id': 'old1', 'status': 'cancelled', 'cancel_reason': 'Khách hoãn họp', 'source': ['m1']}]})
+    service._closed_as_relations(delta, archive, open_items)
+    assert [(c.id, c.trang_thai, c.ly_do_huy) for c in delta.cap_nhat] == [('v5', 'cancelled', 'Khách hoãn họp')]
+    assert delta.hang_muc_moi == []
+    other = StateDelta.model_validate({'tasks': [{'id': 'old1', 'status': 'cancelled', 'source': ['m1']}]})
+    service._closed_as_relations(other, archive, [WorkItem(id='v6', ten='Khác')])
+    assert other.cap_nhat == []
+
+
 def test_a_deadline_given_a_wrong_year_falls_near_the_message():
     from open_webui.tracker.schema import due_date
 
