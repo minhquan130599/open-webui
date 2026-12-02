@@ -85,6 +85,9 @@ KEY_HELP = {
 }
 
 
+IDENTITY_KEYS = ('cung_viec', 'ten')  # asked with the item's stored details; the values with the message alone
+
+
 def _owner_text(assignment, sender: str) -> Optional[str]:
     if assignment is None:
         return None
@@ -303,19 +306,39 @@ async def check_delta(
         refs = [r for r in entry.nguon if r in readable] or list(readable)
         sender = readable[refs[0]].user_name if refs else ''
         lines, keys = _questions(entry, item, sender)
-        target = ''
-        if item is not None:
-            details = ''.join(f'\n  · {d}' for d in (item.chi_tiet or [])[:DETAIL_LINES])
-            target = (f'Việc đang có: {item.ten} | phụ trách: {", ".join(item.phu_trach) or "-"} | hạn: '
-                      f'{_due_text(item.han, item.han_gio) or "-"} | trạng thái: {STATUS_WORDS.get(item.trang_thai, item.trang_thai)}'
-                      f' | tiến độ: {item.tien_do if item.tien_do is not None else "-"}'
-                      f'{" | vướng mắc: " + item.vuong_mac if item.vuong_mac else ""}'
-                      f'{" | chi tiết:" + details if details else ""}\n')
-        prompt = CHECK_PROMPT.format(channel=channel, messages=_message_block(refs, readable), target=target,
-                                     proposal='\n'.join(lines), keys=', '.join(KEY_HELP[k] for k in keys))
-        async with semaphore:
-            answer = await _ask(prompt, keys)
-        return entry, item, refs, keys, answer
+        messages = _message_block(refs, readable)
+
+        async def ask(target: str, asked_lines: list[str], asked_keys: list[str]) -> Optional[dict]:
+            prompt = CHECK_PROMPT.format(channel=channel, messages=messages, target=target,
+                                         proposal='\n'.join(asked_lines), keys=', '.join(KEY_HELP[k] for k in asked_keys))
+            async with semaphore:
+                return await _ask(prompt, asked_keys)
+
+        if item is None:
+            return entry, item, refs, keys, await ask('', lines, keys)
+        # A change is asked in two steps. Which item the message is about is judged with the item's stored details;
+        # the values (owner, deadline, status, progress, blocker) only against the message: shown the item's old
+        # status, progress and results, the check judged a new "done 100%" as wrong because the details said
+        # "12/40 máy chủ" (test-k9-meo M11), and kept a finished step "doing" (cahn26124 M3).
+        identity = [k for k in keys if k in IDENTITY_KEYS]
+        values = [k for k in keys if k not in IDENTITY_KEYS]
+        details = ''.join(f'\n  · {d}' for d in (item.chi_tiet or [])[:DETAIL_LINES])
+        target = (f'Việc đang có: {item.ten} | phụ trách: {", ".join(item.phu_trach) or "-"} | hạn: '
+                  f'{_due_text(item.han, item.han_gio) or "-"} | trạng thái: {STATUS_WORDS.get(item.trang_thai, item.trang_thai)}'
+                  f' | tiến độ: {item.tien_do if item.tien_do is not None else "-"}'
+                  f'{" | vướng mắc: " + item.vuong_mac if item.vuong_mac else ""}'
+                  f'{" | chi tiết:" + details if details else ""}\n')
+        answer = await ask(target, [l for l, k in zip(lines, keys) if k in IDENTITY_KEYS], identity)
+        if answer is None or not values or not _confirmed(answer, 'cung_viec'):
+            return entry, item, refs, identity, answer
+        found = await ask(f'Tin này cập nhật việc đang có: {item.ten}. Chỉ đối chiếu các mục dưới đây với nội dung tin, '
+                          'không với thông tin cũ của việc.\n', [l for l, k in zip(lines, keys) if k not in IDENTITY_KEYS], values)
+        if found is None:
+            # Values not readable: left as proposed, as for a check that could not be read at all.
+            found = {k: True for k in values}
+        merged = {**answer, **{k: found.get(k) for k in values},
+                  'ly_do': ' | '.join(str(a.get('ly_do') or '') for a in (answer, found) if a.get('ly_do'))}
+        return entry, item, refs, keys, merged
 
     def note(entry, item, refs, answer) -> bool:
         """Count the check and keep it in the record; False when its answer could not be read."""

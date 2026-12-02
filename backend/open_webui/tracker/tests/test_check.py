@@ -248,3 +248,46 @@ def test_a_percentage_no_message_writes_is_not_kept():
     _, counts, _ = _run_on(readable, StateDelta(hang_muc_moi=[invented, written]), {
         'Cài đặt thử nghiệm': {'ly_do': '', 'la_viec': True}, 'Phần A': {'ly_do': '', 'la_viec': True, 'tien_do': True}})
     assert invented.tien_do is None and written.tien_do == 70 and counts['tien_do_khong_co_trong_tin'] == 1
+
+
+def test_the_values_of_a_change_are_judged_on_the_message_alone():
+    # test-k9-meo M11 "Chưa bắt đầu - 100%": the check denied done 100% because the item's details said "12/40 máy chủ".
+    readable = _one_message('Nâng cấp phiên bản EDR cho máy chủ HDBank\nTrạng thái và tiến độ: Chưa bắt đầu - 100%')
+    item = WorkItem(id='e1', ten='Nâng cấp phiên bản EDR cho máy chủ HDBank', trang_thai='dang_lam', tien_do=30,
+                    chi_tiet=['Kết quả báo cáo 02/12: Đã nâng cấp 12/40 máy chủ'])
+    delta = StateDelta()
+    delta.cap_nhat = [ItemChange(id='e1', trang_thai='hoan_thanh', tien_do=100, nguon=['m1'])]
+    prompts = []
+
+    async def fake(messages, **kwargs):
+        prompts.append(messages[-1]['content'])
+        if 'chi tiết:' in messages[-1]['content']:
+            return json.dumps({'ly_do': 'cùng việc', 'cung_viec': True})
+        return json.dumps({'ly_do': '100% là xong', 'trang_thai': True, 'tien_do': True})
+
+    real = llm.generate_text
+    llm.generate_text = fake
+    try:
+        counts, record = {}, []
+        asyncio.run(check.check_delta('m', delta, readable, {'m1': 'msg:a'}, {'e1': item}, '2026-12-05', counts, record))
+    finally:
+        llm.generate_text = real
+    identity, values = prompts
+    assert '12/40' in identity and '→ cung_viec' in identity and '→ trang_thai' not in identity
+    assert '12/40' not in values and '→ trang_thai' in values and '→ tien_do' in values
+    assert (delta.cap_nhat[0].trang_thai, delta.cap_nhat[0].tien_do) == ('hoan_thanh', 100)
+    # Not about the item: the values are not asked at all.
+    other = StateDelta()
+    other.cap_nhat = [ItemChange(id='e1', trang_thai='hoan_thanh', nguon=['m1'])]
+    prompts.clear()
+
+    async def deny(messages, **kwargs):
+        prompts.append(messages[-1]['content'])
+        return json.dumps({'ly_do': 'việc khác', 'cung_viec': False})
+
+    llm.generate_text = deny
+    try:
+        asyncio.run(check.check_delta('m', other, readable, {'m1': 'msg:a'}, {'e1': item}, '2026-12-05', {}, []))
+    finally:
+        llm.generate_text = real
+    assert len(prompts) == 1 and other.cap_nhat == []
