@@ -349,10 +349,11 @@ def _record(
             cut = _finish_reason(body) == 'length'
         except Exception:
             usage = {}
+    tracker_call = purpose is None or purpose == 'tracker_plan'
     perf.record(
-        'file_llm' if purpose else 'tracker',
+        'tracker' if tracker_call else 'file_llm',
         ts=timer.ts,
-        source='file' if purpose else 'tracker',
+        source='tracker' if tracker_call else 'file',
         model_id=model,
         name=endpoint.name,
         status='error' if failed or status >= 400 else 'ok',

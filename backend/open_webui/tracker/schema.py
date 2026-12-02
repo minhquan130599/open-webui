@@ -172,6 +172,9 @@ class WorkItem(_Entry):
     # Owner name -> account, fixed when the account is known for sure (an @tag, a hand assignment, a role): never
     # matched again by name, so two people with the same name are never mixed up.
     phu_trach_links: dict[str, str] = Field(default_factory=dict)
+    # Contacts and collaborators, interpreted separately from responsibility.
+    dau_moi_ids: list[str] = Field(default_factory=list)
+    phoi_hop_ids: list[str] = Field(default_factory=list)
     trang_thai: Literal['chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung', 'hoan_thanh'] = 'dang_lam'
     tien_do: Optional[int] = None
     han: Optional[str] = None
@@ -353,6 +356,10 @@ class ProjectState(BaseModel):
     quyet_dinh: list[Decision] = Field(default_factory=list)
     rui_ro: list[Risk] = Field(default_factory=list)
     viec_tiep_theo: list[NextStep] = Field(default_factory=list)
+    # Successful source interpretations, committed with the state. Exact unchanged blocks can reuse their
+    # LLM-approved bindings; these are not task-name matches or semantic classification rules.
+    evidence_cache: dict[str, dict] = Field(default_factory=dict)
+    evidence_pipeline_version: int = 0
 
     @field_validator('tong_quan', mode='before')
     @classmethod
@@ -1104,6 +1111,16 @@ def merge_pending(
     run was going) plus this run's items, without one that is already open, waiting or closed under the same name.
     promoted: entries a message of this run gave an owner or a due date to (now open items). Never cut to a size:
     an entry leaves only when a person adds or deletes it, or it became an open item."""
+    if merged.get('evidence_pipeline_version'):
+        # Equal titles do not establish work identity; only the semantic plan may merge waiting entries.
+        open_ids = {i.get('id') for i in merged.get('hang_muc') or []}
+        closed_ids = {i.get('id') for i in archive or []}
+        entries = {i['id']: i for i in (current or {}).get('cho_xac_nhan') or []
+                   if i.get('id') not in open_ids | closed_ids | (promoted or set())}
+        for entry in new:
+            if entry.get('id') not in open_ids | closed_ids:
+                entries[entry['id']] = entry
+        return list(entries.values())
     open_names = {normalize_key(item.get('ten') or '') for item in merged.get('hang_muc') or []}
     waiting = [
         entry for entry in (current or {}).get('cho_xac_nhan') or []

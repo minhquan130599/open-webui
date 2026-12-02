@@ -134,6 +134,9 @@ def link_owners(state: ProjectState, people: list[Person], aliases: Optional[dic
     """Fill phu_trach_ids from phu_trach for every open item; a channel alias ("Duy" -> an account) wins. An owner
     marked outside the company or as a team whose name is exactly the full name of a channel member is that member
     (a file reading may mark a colleague as outside). Returns True when anything changed."""
+    if state.evidence_pipeline_version:
+        # Semantic plans already carry explicit account IDs. A member joining must not trigger a new name guess.
+        return False
     aliases = aliases or {}
     changed = False
     for item in state.hang_muc:

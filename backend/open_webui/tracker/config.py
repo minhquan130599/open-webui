@@ -13,6 +13,8 @@ def _int_env(name: str, default: int, minimum: int = 1) -> int:
 
 
 ENABLE_PROJECT_TRACKER = _bool_env('ENABLE_PROJECT_TRACKER', False)
+# The evidence pipeline has no lexical task detector. Disable only for a controlled rollback to the legacy reader.
+TRACKER_EVIDENCE_PIPELINE = _bool_env('TRACKER_EVIDENCE_PIPELINE', True)
 
 # 'app' runs the worker loop inside every Open WebUI process; 'external' expects
 # `python -m open_webui.tracker.worker` to run in its own container.

@@ -9,6 +9,7 @@ from open_webui.models.messages import Message
 from open_webui.models.users import Users
 from open_webui.tracker import llm, media, relevance
 from open_webui.tracker.config import (
+    TRACKER_EVIDENCE_PIPELINE,
     TRACKER_BATCH_MAX_CHARS,
     TRACKER_BATCH_MAX_MESSAGES,
     TRACKER_GROUP_MAX_MESSAGES,
@@ -112,7 +113,7 @@ async def _to_prompt_messages(messages: list[Message], edited_ids: set[str]) -> 
                 id=m.id,
                 created_at=m.created_at,
                 user_name=name,
-                content=_readable(m.content or ''),
+                content=(m.content or '') if TRACKER_EVIDENCE_PIPELINE else _readable(m.content or ''),
                 parent_id=m.parent_id,
                 edited=m.id in edited_ids,
                 files=_file_names(m),
@@ -131,7 +132,7 @@ def _select_batch(messages: list[Message]) -> tuple[list[Message], int]:
     selected, used = [], 0
     watermark = None
     for m in messages:
-        if not is_tracked_message(m) or is_trivial(m.content or '', _file_names(m)):
+        if not is_tracked_message(m) or (not TRACKER_EVIDENCE_PIPELINE and is_trivial(m.content or '', _file_names(m))):
             watermark = m.created_at
             continue
         size = min(len(m.content or ''), TRACKER_MESSAGE_MAX_CHARS) + 80
@@ -1211,6 +1212,25 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             group_ns = _group_time(group)
             day = format_time(group_ns, TZ)[:10]
             roles = [f'{r["ten"]}: {", ".join(r["nguoi"])}' for r in ctx.config['vai_tro'].values()]
+            if TRACKER_EVIDENCE_PIPELINE:
+                from open_webui.tracker import evidence
+
+                # Source packaging did no task detection. This plan is the only semantic interpreter on this path.
+                group_extractions = {m.id: extractions[m.id] for m in group
+                                     if m.id in extractions and m.id not in files_done}
+                files_done.update(group_extractions)
+                result = await evidence.process_group(channel.name, group, group_extractions, state, people, raw,
+                                                      row.archive or [], day, parents, ctx.config)
+                state = result.state
+                pending += result.pending
+                merged_away |= result.merged
+                reopened |= result.reopened
+                promoted |= result.promoted
+                summaries += result.summaries
+                answers.append({'pipeline_version': evidence.PIPELINE_VERSION,
+                                'plans': result.plans, 'receipts': result.receipts})
+                counts['evidence_plans'] = counts.get('evidence_plans', 0) + len(result.plans)
+                continue
             for message in group:
                 if message.id in extractions and message.id not in files_done:
                     files_done.add(message.id)
@@ -1369,7 +1389,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             if delta.tom_tat_lo:
                 summaries.append(delta.tom_tat_lo)
 
-        pending += _drop_ai_tasks(state, old_state, candidates, await _ai_names(candidates), today)
+        if not TRACKER_EVIDENCE_PIPELINE:
+            pending += _drop_ai_tasks(state, old_state, candidates, await _ai_names(candidates), today)
         chat_marks, unmatched = await _marks_from_chat(channel_id, file_drops, time.time_ns()) if file_drops else ({}, [])
         for file_id, mark in chat_marks.items():
             await Trackers.set_file_mark(channel_id, file_id, mark, mark['msg'])
@@ -1393,8 +1414,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 pending.append(to_review(item, 'Không còn trong danh sách sau lần cập nhật'))
                 counts['giu_lai_cho_duyet'] = counts.get('giu_lai_cho_duyet', 0) + 1
         # Teams declared in the channel ("AM: @…", now or before) replace the team names that owned items.
-        channel_config.apply_roles(state, ctx.config)
-        link_owners(state, people, ctx.config.get('bi_danh'))
+        if not TRACKER_EVIDENCE_PIPELINE:
+            channel_config.apply_roles(state, ctx.config)
+            link_owners(state, people, ctx.config.get('bi_danh'))
         stored = {**state.model_dump(), 'schema_version': SCHEMA_VERSION}
         _drop_sources(stored, {f'msg:{d.get("id")}' for d in deletions} | vanished)
         sources = [m.id for m in candidates]
@@ -1421,14 +1443,14 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 **({'tep_danh_dau': [m['ten'] for m in chat_marks.values()]} if chat_marks else {}),
                 **({'viec_bo_theo_tep': marked_removed} if marked_removed else {}),
                 **({'vai_tro_moi': learned} if learned else {}),
-                **({'tra_loi_model': _clip_answers(answers)} if answers else {}),
+                **({'tra_loi_model': answers if TRACKER_EVIDENCE_PIPELINE else _clip_answers(answers)} if answers else {}),
                 **({'cho_xac_nhan': [p['ten'] for p in pending]} if pending else {}),
                 # Seconds per step (model calls by purpose, waiting for a free model slot, file reading, row
                 # choice, embeddings) and in all, to see where a run's time goes.
                 'thoi_gian': {**spent, 'tong': round(time.monotonic() - run_started, 1)},
             },
         }
-        await Trackers.complete(
+        committed = await Trackers.complete(
             channel_id,
             lease_id,
             state=stored,
@@ -1442,7 +1464,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             pending=pending,
             reopened=reopened,
             promoted=promoted,
+            expected_version=row.version if TRACKER_EVIDENCE_PIPELINE else None,
+            expected_sources={m.id: m.updated_at for m in candidates} if TRACKER_EVIDENCE_PIPELINE else None,
         )
+        if not committed:
+            log.info('Tracker result for channel %s was not committed; state/source changed or lease lost', channel_id)
+            return
         log.info(
             'Tracker updated channel %s with %s messages, %s deletions in %.1fs',
             channel_id,

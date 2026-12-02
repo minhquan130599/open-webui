@@ -455,6 +455,8 @@ class TrackerTable:
         pending: Optional[list[dict]] = None,
         reopened: Optional[set[str]] = None,
         promoted: Optional[set[str]] = None,
+        expected_version: Optional[int] = None,
+        expected_sources: Optional[dict[str, int]] = None,
         db: Optional[AsyncSession] = None,
     ) -> bool:
         """Store a processed batch if the lease is still ours, and requeue if messages remain.
@@ -473,6 +475,22 @@ class TrackerTable:
             if not row or row.lease_id != lease_id:
                 await db.rollback()
                 log.warning('Tracker lease lost for channel %s; dropping result', channel_id)
+                return False
+
+            sources_changed = False
+            if expected_sources:
+                seen = await db.execute(select(Message.id, Message.updated_at).where(
+                    Message.channel_id == channel_id, Message.id.in_(expected_sources)))
+                sources_changed = {mid: version for mid, version in seen.all()} != expected_sources
+            if (expected_version is not None and row.version != expected_version) or sources_changed:
+                # Retry against a manager's concurrent edits without advancing either source watermark.
+                row.lease_id = None
+                row.lease_until = None
+                row.dirty_at = now
+                row.force = True
+                row.next_attempt_at = None
+                await db.commit()
+                log.info('Tracker %s changed during evidence planning; retrying', channel_id)
                 return False
 
             # Counted under the row lock, so a concurrent mark_dirty either waits for us or is counted here.

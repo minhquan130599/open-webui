@@ -249,6 +249,16 @@ async def _extract(file, name: str) -> dict:
     from open_webui.tracker import extract
     from open_webui.utils.file_structure import get_structure, is_spreadsheet
 
+    from open_webui.tracker.config import TRACKER_EVIDENCE_PIPELINE
+
+    if TRACKER_EVIDENCE_PIPELINE:
+        from open_webui.tracker import evidence_sources
+
+        if file.path and is_spreadsheet(file.filename, (file.meta or {}).get('content_type')):
+            local = await asyncio.to_thread(Storage.get_file, file.path)
+            sheets = await asyncio.to_thread(evidence_sources.read_workbook, local, file.filename)
+            return evidence_sources.package(evidence_sources.workbook_blocks(sheets))
+        return evidence_sources.package(evidence_sources.document_blocks((file.data or {}).get('content') or ''))
     concurrency = (await file_settings())['files.summary.concurrency']
     if file.path and is_spreadsheet(file.filename, (file.meta or {}).get('content_type')):
         from open_webui.file_pipeline.tables import read_grid
@@ -265,6 +275,8 @@ async def _extract(file, name: str) -> dict:
 def _extraction_line(name: str, result: dict) -> str:
     """What the update LLM sees of a file: its kind, how many work rows were read (each listed as [f1], [f2]… under
     the message, for the model to decide which are items), and its decisions and risks."""
+    if result.get('kind') == 'evidence':
+        return f'{name}: {len(result.get("blocks", []))} khối nguồn nguyên bản; chưa kết luận đầu việc.'
     report = result.get('report') or {}
     if report.get('loai') == 'tham_khao':
         return _truncate(
@@ -292,7 +304,11 @@ async def _image_extraction(channel_id: str, file, name: str, content_hash: str)
     from open_webui.tracker import extract
     from open_webui.tracker.models import Trackers
 
-    cache_id = f'imgtasks:v{extract.EXTRACT_VERSION}:{content_hash}'
+    from open_webui.tracker.config import TRACKER_EVIDENCE_PIPELINE
+    from open_webui.tracker import evidence_sources
+
+    version = f'evidence{evidence_sources.SOURCE_VERSION}' if TRACKER_EVIDENCE_PIPELINE else str(extract.EXTRACT_VERSION)
+    cache_id = f'imgtasks:v{version}:{content_hash}'
     cached = await Trackers.get_cached_item(cache_id)
     if cached and (cached.data or {}).get('items') is not None:
         result = cached.data
@@ -316,10 +332,16 @@ async def _image_extraction(channel_id: str, file, name: str, content_hash: str)
         except llm.TrackerLLMError:
             raise
         except Exception as error:
+            if TRACKER_EVIDENCE_PIPELINE:
+                raise llm.TrackerOutputError(f'Không đọc được ảnh {name}: {error}') from error
             log.warning('Tracker: no text read from image %s (%s)', file.id, error)
             return None
         text = (text or '').strip()
-        if not text or '(không có chữ)' in text[:30]:
+        if TRACKER_EVIDENCE_PIPELINE:
+            if not text:
+                raise llm.TrackerOutputError(f'Ảnh {name} chưa có kết quả đọc chữ; chưa thể đánh dấu đã xử lý')
+            result = evidence_sources.package(evidence_sources.document_blocks(text))
+        elif not text or '(không có chữ)' in text[:30]:
             result = {'kind': 'image', 'items': [], 'quyet_dinh': [], 'rui_ro': [], 'report': {'text_chars': len(text)}}
         else:
             concurrency = (await file_settings())['files.summary.concurrency']
@@ -337,18 +359,30 @@ async def _summarize_document_file(
     from open_webui.file_pipeline.status import processing_state
     from open_webui.tracker import extract
     from open_webui.tracker.models import Trackers
+    from open_webui.tracker.config import TRACKER_EVIDENCE_PIPELINE
+    from open_webui.tracker import evidence_sources
+    from open_webui.utils.file_structure import is_spreadsheet
+
+    native = bool(TRACKER_EVIDENCE_PIPELINE and file.path
+                  and is_spreadsheet(file.filename, (file.meta or {}).get('content_type')))
 
     data = file.data or {}
     content = data.get('content') or ''
-    if data.get('status') in ('pending', 'processing') and not content:
-        return None, time.time() - (file.created_at or 0) < TRACKER_FILE_WAIT_SECONDS, None
+    if not native and data.get('status') in ('pending', 'processing') and not content:
+        waiting = time.time() - (file.created_at or 0) < TRACKER_FILE_WAIT_SECONDS
+        if TRACKER_EVIDENCE_PIPELINE and not waiting:
+            raise llm.TrackerOutputError(f'Tệp {name} quá thời gian đợi và chưa có nội dung đọc được')
+        return None, waiting, None
     # The pipeline may still be repairing OCR pages: wait for the final text rather than extract twice.
-    if await processing_state(file.id) and time.time() - (file.created_at or 0) < PIPELINE_WAIT_SECONDS:
+    if not native and await processing_state(file.id) and time.time() - (file.created_at or 0) < PIPELINE_WAIT_SECONDS:
         return None, True, None
-    if not content.strip():
+    if not native and not content.strip():
+        if TRACKER_EVIDENCE_PIPELINE:
+            raise llm.TrackerOutputError(f'Tệp {name} chưa có nội dung đọc được; chưa thể đánh dấu đã xử lý')
         return '(không trích được nội dung)', False, None
 
-    cache_id = f'tasks:v{extract.EXTRACT_VERSION}:{content_hash}:{len(content)}'
+    version = f'evidence{evidence_sources.SOURCE_VERSION}' if TRACKER_EVIDENCE_PIPELINE else str(extract.EXTRACT_VERSION)
+    cache_id = f'tasks:v{version}:{content_hash}:{0 if native else len(content)}'
     cached = await Trackers.get_cached_item(cache_id)
     if cached and (cached.data or {}).get('items') is not None:
         result = cached.data
@@ -358,6 +392,9 @@ async def _summarize_document_file(
         except llm.TrackerLLMError:
             raise
         except Exception as error:
+            if TRACKER_EVIDENCE_PIPELINE:
+                # Source packaging failures must retry; never turn them into a successful empty extraction.
+                raise llm.TrackerOutputError(f'Không đọc được nguồn {name}: {error}') from error
             # Never lose the file: fall back to the plain progress summary.
             log.warning('Tracker: structured extraction of %s failed (%s), summarizing instead', file.id, error)
             summary = await _cached(
@@ -389,6 +426,11 @@ async def _summarize_item(channel_id: str, message: Message, item: dict) -> tupl
     if item.get('type') == 'image' or content_type.startswith('image/'):
         if not TRACKER_ENABLE_IMAGES or not file.path:
             return None, False, None
+        from open_webui.tracker.config import TRACKER_EVIDENCE_PIPELINE
+
+        if TRACKER_EVIDENCE_PIPELINE and TRACKER_ENABLE_FILES:
+            extraction = await _image_extraction(channel_id, file, name, content_hash)
+            return (_extraction_line(name, extraction) if extraction else None), False, extraction
         summary = await _summarize_image(f'image:{content_hash}', channel_id, file.id, file.path)
         extraction = await _image_extraction(channel_id, file, name, content_hash) if TRACKER_ENABLE_FILES else None
         if extraction and extraction.get('items'):
@@ -408,7 +450,9 @@ async def summarize_attachments(
     (a large spreadsheet) can take many model calls, and none of its items would be kept."""
     result = AttachmentResult()
     items = [f for f in ((message.data or {}).get('files') or []) if isinstance(f, dict)]
-    for item in items[:TRACKER_MAX_ATTACHMENTS_PER_MESSAGE]:
+    from open_webui.tracker.config import TRACKER_EVIDENCE_PIPELINE
+
+    for item in items if TRACKER_EVIDENCE_PIPELINE else items[:TRACKER_MAX_ATTACHMENTS_PER_MESSAGE]:
         if _file_id(item) in skip:
             name = str(item.get('name') or item.get('filename') or 'tệp')
             result.lines.append(f'{name}: tài liệu tham khảo, đã đánh dấu không phải đầu việc')
@@ -418,6 +462,8 @@ async def summarize_attachments(
         except llm.TrackerLLMError:
             raise  # retry the whole batch later rather than lose the attachment
         except Exception as e:
+            if TRACKER_EVIDENCE_PIPELINE:
+                raise llm.TrackerOutputError(f'Không đọc được tệp {item.get("id")}: {e}') from e
             log.warning('Tracker: could not read attachment %s: %s', item.get('id'), e)
             continue
         result.pending = result.pending or waiting
