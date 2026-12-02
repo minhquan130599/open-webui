@@ -51,7 +51,8 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
 - Cùng việc: cùng một việc của cùng đối tượng, dù tin viết tên khác (viết gọn, gọi theo nội dung, theo mã của chính
   việc đó hay một phần của nó); so cả với chi tiết và vướng mắc của việc đang có (tin báo điều vướng mắc đang chờ đã xảy ra là tin về việc đó). Cùng loại việc nhưng khác đối tượng (khách hàng,
   mã, dự án, tỉnh, đợt khác: "phỏng vấn PH01" và "phỏng vấn PH02") là hai việc khác nhau. Một việc chỉ được nhắc trong
-  tên việc đang có ("cài đặt phần mềm X" với việc "kiểm tra hiệu năng sau khi cài X") là việc khác.
+  tên việc đang có ("cài đặt phần mềm X" với việc "kiểm tra hiệu năng sau khi cài X"), hay bước trước / tiền đề của
+  nó, là việc khác.
 - Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận / tự báo việc của mình); người được
   hỏi ý kiến, được báo cáo, người liên hệ phía khách hàng, khách hàng hay bên ngoài mà việc đang chờ ("chờ VTB lên
   lịch"), trợ lý AI không phải người phụ trách. Tin nêu tên người kèm nhóm ("PIC: Nam team SOC") thì người phụ
@@ -66,7 +67,8 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
   "chưa bắt đầu", không phải "đang làm". Bước trong kế hoạch mà ngày làm còn sau ngày gửi tin là
   "chưa bắt đầu". Tin ghi trạng thái và % mâu thuẫn nhau ("Chưa bắt đầu - 100%") thì theo con số: 100% là hoàn
   thành, 0% là chưa bắt đầu, ở giữa là đang làm.
-Trả về đúng một JSON chỉ với các mục có trong đề xuất: {{{keys}, "ly_do": "một câu"}}"""
+Trả về đúng một JSON chỉ với các mục có trong đề xuất, viết lý do trước rồi mới trả lời từng mục đúng theo lý do đó:
+{{"ly_do": "một câu", {keys}}}"""
 
 KEY_HELP = {
     'la_viec': '"la_viec": true|false (tin giao hoặc ghi nhận việc này cho người, kể cả qua trợ lý AI)',
@@ -133,11 +135,13 @@ def _denied(answer: dict, key: str) -> bool:
 
 
 def _answer_schema(keys: list[str]) -> dict:
-    """The answer as a JSON schema: exactly the keys asked, then ly_do. Without it the model once wrote
-    "trang_thati" for "trang_thai", and a cancelling it had confirmed was dropped as not confirmed."""
+    """The answer as a JSON schema: ly_do, then exactly the keys asked. Without it the model once wrote
+    "trang_thati" for "trang_thai", and a cancelling it had confirmed was dropped as not confirmed. The reason comes
+    first: written after the answers, it once said "two different pieces of work" next to cung_viec true
+    (vncert26105 M6)."""
     kinds = {'ten_moi': {'type': ['string', 'null']}, 'nguoi_ten': {'type': 'array', 'items': {'type': 'string'}}}
-    fields = {k: kinds.get(k, {'type': 'boolean'}) for k in keys}
-    fields['ly_do'] = {'type': 'string'}
+    fields = {'ly_do': {'type': 'string'}}
+    fields.update({k: kinds.get(k, {'type': 'boolean'}) for k in keys})
     return {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
 
 
@@ -183,7 +187,8 @@ def _questions(entry, item, sender: str, siblings: tuple = ()) -> tuple[list[str
         if entry.giao_cho.kieu in ('chuc_vu', 'ca_nhom'):
             # vncert26105 M4 "PIC: Quyết team EDR" given to the team "EDR": the model names the person, code checks
             # the name is written in the message.
-            lines.append('- Nếu tin nêu tên người làm việc này (kể cả tên kèm nhóm của họ): tên người đó  → nguoi_ten')
+            lines.append('- Tên người làm việc này nếu tin có nêu: tên riêng ở nhãn PIC / người phụ trách, hay tên riêng '
+                         'đứng trước nhóm của họ ("PIC: Long team SOC" là Long), [] khi tin chỉ nêu nhóm  → nguoi_ten')
             keys.append('nguoi_ten')
     due = _due_text(entry.han, entry.han_gio)
     if due:

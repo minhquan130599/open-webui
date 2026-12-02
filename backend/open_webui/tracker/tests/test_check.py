@@ -148,7 +148,7 @@ def test_a_change_on_the_wrong_item_becomes_the_work_the_message_names():
 def test_the_check_answer_is_held_to_the_keys_asked():
     # The model once wrote "trang_thati": a cancelling it had confirmed was dropped. The schema allows only the keys asked.
     schema = check._answer_schema(['cung_viec', 'trang_thai', 'ten_moi'])
-    assert schema['required'] == ['cung_viec', 'trang_thai', 'ten_moi', 'ly_do']
+    assert schema['required'] == ['ly_do', 'cung_viec', 'trang_thai', 'ten_moi']
     assert schema['additionalProperties'] is False
     assert schema['properties']['trang_thai'] == {'type': 'boolean'}
     assert schema['properties']['ten_moi'] == {'type': ['string', 'null']}
