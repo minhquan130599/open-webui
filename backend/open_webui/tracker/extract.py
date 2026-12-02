@@ -26,7 +26,7 @@ from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, normalize
 
 log = logging.getLogger(__name__)
 
-EXTRACT_VERSION = 33
+EXTRACT_VERSION = 34
 SEGMENT_CHARS = 12_000
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
@@ -637,6 +637,29 @@ tên sheet hoặc các dòng đầu; nếu file không cho biết thì để tr�
 Trả về đúng một JSON: {{"phu_trach": ["..."], "ly_do": "..."}}"""
 OPENING_CHARS = 2500
 
+# What each column of a sheet holds, read once per sheet from its head and a few task rows (a table may have no
+# header: the cells decide). Owners, deadlines and progress read from a row are kept only when they are in a column of
+# that kind (or the sheet's head / name for a whole-sheet owner): a customer's contact person, a start date or a survey
+# percentage in another column never becomes the owner, the deadline or the progress.
+ROLES_PROMPT = """File bảng tính "{name}", sheet "{sheet}". Các dòng đầu của sheet (tiêu đề, thông tin đầu trang; có thể không có):
+<dau_trang>
+{head}
+</dau_trang>
+Một số dòng việc của sheet:
+<dong>
+{rows}
+</dong>
+Mỗi cột (theo chữ cái) chứa gì? Chọn một: ten_viec (tên / nội dung việc), phu_trach (người hoặc nhóm trong công ty được
+giao làm), phoi_hop (người / đơn vị phối hợp, hỗ trợ), lien_he (người liên hệ, đầu mối phía khách hàng / đối tác, thường
+đi kèm số điện thoại, email, Zalo), duyet (người duyệt, người yêu cầu, người giao), han (hạn phải xong), ngay_khac (ngày
+bắt đầu, ngày gửi, ngày cập nhật, ngày sinh), trang_thai (trạng thái), tien_do (phần trăm / mức hoàn thành của chính
+việc), ghi_chu (ghi chú, tình trạng, bước tiếp theo, kết quả), ma (mã, STT), khac (cột khác hoặc không chắc).
+Bảng có thể không có dòng tiêu đề: xét cả nội dung các ô. Không chắc thì ghi khac.
+Trả về đúng một JSON: {{"cot": {{"A": "ma", "B": "ten_viec"}}, "ly_do": "một câu"}}"""
+ROLES = ('ten_viec', 'phu_trach', 'phoi_hop', 'lien_he', 'duyet', 'han', 'ngay_khac', 'trang_thai', 'tien_do', 'ghi_chu',
+         'ma', 'khac')
+ROLES_SAMPLE_ROWS = 12
+
 
 async def classify_owners(
     name: str, owners: list[str], quotes: dict[str, str] | None = None, opening: str = ''
@@ -1005,6 +1028,62 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
                 *(o for o in task['phu_trach'] if o in teams)]))
             task['ben_ngoai'] = [o for o in task['phu_trach'] if o in outside]
 
+    async def column_roles() -> None:
+        """What each column holds (ROLES_PROMPT), then each task's owner, deadline and progress are kept only when
+        written in a column of that kind of its rows, or (an owner) in the sheet's head or the sheet's / file's name."""
+        from open_webui.file_pipeline.tables import column_letter
+
+        by_sheet: dict[str, list[dict]] = {}
+        for task in tasks:
+            by_sheet.setdefault(task['sheet'], []).append(task)
+
+        async def one(sheet_name: str, group: list[dict]) -> None:
+            head_rows = head_of(sheet_name)
+            step = max(1, len(group) // ROLES_SAMPLE_ROWS)
+            rows = dict(data_rows[sheet_name])
+            sample = [_render_row(t['dong'], rows[t['dong']]) for t in group[::step][:ROLES_SAMPLE_ROWS] if t['dong'] in rows]
+            answer = await ask(ROLES_PROMPT.format(
+                name=name, sheet=sheet_name, head='\n'.join(_render_row(n, r) for n, r in head_rows)[:3000] or '(không có)',
+                rows='\n'.join(sample)[:9000]), 800)
+            roles = {str(k).strip().upper(): str(v).strip().lower() for k, v in (answer.get('cot') or {}).items()
+                     if str(v).strip().lower() in ROLES}
+            report.setdefault('column_roles', {})[sheet_name] = roles
+            if not roles:
+                report['roles_unread'] = report.get('roles_unread', 0) + 1
+                return  # no reading of the columns: the row checks made so far stand
+            head = '\n'.join('\n'.join(v for v in r if v) for _, r in head_rows)
+            sheet_level = f' {normalize_key(chr(10).join([head, sheet_name, name]))} '
+
+            def cells(task: dict, kinds: tuple) -> str:
+                values = []
+                for n in [task['dong'], *task['cac_dong']]:
+                    for i, value in enumerate(rows.get(n) or []):
+                        if value and roles.get(column_letter(i)) in kinds:
+                            values.append(value)
+                return f' {normalize_key(chr(10).join(values))} '
+
+            for task in group:
+                owner_cells = cells(task, ('phu_trach',))
+                kept = [o for o in task['phu_trach'] if _written_in(o, owner_cells) or _written_in(o, sheet_level)]
+                for o in task['phu_trach']:
+                    if o not in kept:
+                        report['roles_owner_dropped'] = report.get('roles_owner_dropped', 0) + 1
+                        _note_rejected(report, sheet_name, task['dong'], 'phu_trach (không ở cột người phụ trách)', o)
+                task['phu_trach'] = kept
+                task['doi_nhom'] = [t for t in task['doi_nhom'] if t in kept]
+                if task['han']:
+                    due, _ = _checked_date(task['han'], task.get('han_goc'), cells(task, ('han',)))
+                    if not due:
+                        report['roles_due_dropped'] = report.get('roles_due_dropped', 0) + 1
+                        _note_rejected(report, sheet_name, task['dong'], 'han (không ở cột hạn)', task.get('han_goc') or task['han'])
+                    task['han'] = due
+                if task['tien_do'] is not None and not _written_in(task.get('tien_do_goc'), cells(task, ('tien_do', 'trang_thai'))):
+                    report['roles_progress_dropped'] = report.get('roles_progress_dropped', 0) + 1
+                    _note_rejected(report, sheet_name, task['dong'], 'tien_do (không ở cột tiến độ)', task.get('tien_do_goc'))
+                    task['tien_do'] = None
+
+        await asyncio.gather(*(one(s, g) for s, g in by_sheet.items()))
+
     def sheet_of(value, part: dict) -> Optional[str]:
         value = str(value or '').strip()
         names = sheets_in(part)
@@ -1177,6 +1256,7 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
     if tasks:
         await sheet_owners()
         await review_owners()
+        await column_roles()
     items = _items_from(tasks, gaps, report)
     return {'kind': 'table', 'items': items, 'quyet_dinh': [], 'rui_ro': [], 'report': report}
 
@@ -1244,6 +1324,8 @@ def _checked_task(
         'hoan_thanh_luc': done if status == 'hoan_thanh' else None,
         'vuong_mac': ' '.join(str(raw.get('vuong_mac') or '').split())[:300] or None,
         'trich_dan': clip(source.replace('\n', ' | '), QUOTE_CHARS),
+        # As written in the row, for the column check (column_roles); not stored with the item.
+        'han_goc': raw.get('han_goc'), 'tien_do_goc': raw.get('tien_do_goc'),
     }
 
 
