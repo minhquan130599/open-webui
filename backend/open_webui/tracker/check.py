@@ -169,10 +169,8 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
     if entry.tien_do is not None:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
-    if item is not None and getattr(entry, 'go_vuong_mac', False):
-        lines.append(f'- Vướng mắc "{item.vuong_mac or ""}" đã được gỡ (tin cho thấy điều vướng mắc đang chờ, hay nguyên '
-                     f'nhân của nó, đã được giải quyết)  → go_vuong')
-        keys.append('go_vuong')
+    # A blocker cleared is not asked about on its own: once the change is confirmed to be about this item, the update
+    # model's reading stands (a stale blocker left forever does more harm than one cleared a little early).
     return lines, keys
 
 
