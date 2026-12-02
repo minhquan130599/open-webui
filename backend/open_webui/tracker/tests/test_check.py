@@ -243,3 +243,19 @@ def test_a_change_on_the_wrong_item_does_not_repeat_new_work_of_the_same_message
                                   'trang_thai': False, 'ly_do': 'việc khác'},
         '- Việc: Cần đồng bộ': {'la_viec': True, 'ly_do': ''}}, [item])
     assert [n.ten for n in delta.hang_muc_moi] == [new.ten] and delta.cap_nhat == []
+
+
+def test_the_status_the_message_gives_replaces_a_wrong_one():
+    # cahn26124 M7: "Đã hoàn thành chia 160 nhóm…" proposed as "đang làm"; the check said no and it became not started.
+    readable = _one_message('Cập nhật ngày 18/11: Đã hoàn thành chia 160 nhóm các đơn vị triển khai theo kế hoạch.')
+    new = NewItem(ten='Chia 160 nhóm các đơn vị triển khai', trang_thai='dang_lam', nguon=['m1'])
+    _, counts, _ = _run_on(readable, StateDelta(hang_muc_moi=[new]), {'Chia 160 nhóm': {
+        'ly_do': 'tin báo đã hoàn thành', 'la_viec': True, 'trang_thai': False, 'trang_thai_dung': 'hoan_thanh'}})
+    assert new.trang_thai == 'hoan_thanh' and counts['kiem_tra_sua_trang_thai'] == 1
+    # A confirmed status (a cancelling) is never replaced.
+    change = ItemChange(id='i14', trang_thai='cancelled', nguon=['m1'])
+    delta = StateDelta()
+    delta.cap_nhat = [change]
+    _run_on(readable, delta, {'cập nhật việc đang có': {'ly_do': '', 'cung_viec': True, 'ten_moi': None,
+                                                         'trang_thai': True, 'trang_thai_dung': 'tam_dung'}}, [M14])
+    assert delta.cap_nhat[0].trang_thai == 'cancelled'

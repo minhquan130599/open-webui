@@ -19,7 +19,7 @@ import logging
 from typing import Optional
 
 from open_webui.tracker import llm
-from open_webui.tracker.schema import NewItem, PendingItem, new_item_id
+from open_webui.tracker.schema import STATUSES, NewItem, PendingItem, new_item_id
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +73,8 @@ Trả về đúng một JSON chỉ với các mục có trong đề xuất, vi�
 KEY_HELP = {
     'la_viec': '"la_viec": true|false (tin giao hoặc ghi nhận việc này cho người, kể cả qua trợ lý AI)',
     'cung_viec': '"cung_viec": true|false (tin nói về chính việc đang có ở trên)',
-    'ten_moi': '"ten_moi": "tên việc riêng chép đúng như trong tin" hoặc null',
+    'ten_moi': '"ten_moi": "tên việc riêng chép đúng như trong tin, bỏ phần báo trạng thái (Đã hoàn thành…)" hoặc null',
+    'trang_thai_dung': '"trang_thai_dung": "chua_bat_dau|dang_lam|bi_chan|tam_dung|hoan_thanh" hoặc null (trạng thái tin nói về việc này)',
     'ten': '"ten": true|false',
     'nguoi': '"nguoi": true|false',
     'han': '"han": true|false',
@@ -139,7 +140,8 @@ def _answer_schema(keys: list[str]) -> dict:
     "trang_thati" for "trang_thai", and a cancelling it had confirmed was dropped as not confirmed. The reason comes
     first: written after the answers, it once said "two different pieces of work" next to cung_viec true
     (vncert26105 M6)."""
-    kinds = {'ten_moi': {'type': ['string', 'null']}, 'nguoi_ten': {'type': 'array', 'items': {'type': 'string'}}}
+    kinds = {'ten_moi': {'type': ['string', 'null']}, 'nguoi_ten': {'type': 'array', 'items': {'type': 'string'}},
+             'trang_thai_dung': {'anyOf': [{'type': 'string', 'enum': list(STATUSES)}, {'type': 'null'}]}}
     fields = {'ly_do': {'type': 'string'}}
     fields.update({k: kinds.get(k, {'type': 'boolean'}) for k in keys})
     return {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
@@ -197,6 +199,12 @@ def _questions(entry, item, sender: str, siblings: tuple = ()) -> tuple[list[str
     if entry.trang_thai:
         lines.append(f'- Trạng thái: {STATUS_WORDS.get(entry.trang_thai, entry.trang_thai)}  → trang_thai')
         keys.append('trang_thai')
+    if entry.trang_thai or item is None:
+        # cahn26124 M7: "Đã hoàn thành chia 160 nhóm" proposed as "đang làm"; the check said no, and the item was
+        # left not started. The status the message gives is asked for, and applied when it differs.
+        lines.append('- Trạng thái tin nói về việc này (khi khác đề xuất hoặc đề xuất không ghi), null nếu tin không '
+                     'nói  → trang_thai_dung')
+        keys.append('trang_thai_dung')
     if entry.tien_do is not None:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
@@ -248,6 +256,12 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> Non
     if 'trang_thai' in keys and not _confirmed(answer, 'trang_thai'):
         entry.trang_thai = None
         dropped.append('trang_thai')
+    stated = answer.get('trang_thai_dung') if 'trang_thai_dung' in keys else None
+    if stated in STATUSES and entry.trang_thai is None:
+        # Applied only where no proposed status stands (not proposed, or not confirmed): a confirmed one (a
+        # cancelling included) is never replaced.
+        entry.trang_thai = stated
+        counts['kiem_tra_sua_trang_thai'] = counts.get('kiem_tra_sua_trang_thai', 0) + 1
     if 'tien_do' in keys and not _confirmed(answer, 'tien_do'):
         entry.tien_do = None
         dropped.append('tien_do')
