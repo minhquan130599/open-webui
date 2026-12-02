@@ -41,6 +41,7 @@
 	import Image from '$lib/components/common/Image.svelte';
 	import FileItem from '$lib/components/common/FileItem.svelte';
 	import ProfilePreview from './Message/ProfilePreview.svelte';
+	import TelegramSource from './Message/TelegramSource.svelte';
 	import ChatBubbleOvalEllipsis from '$lib/components/icons/ChatBubble.svelte';
 	import FaceSmile from '$lib/components/icons/FaceSmile.svelte';
 	import EmojiPicker from '$lib/components/common/EmojiPicker.svelte';
@@ -587,12 +588,8 @@
 							</div>
 
 							{#if message.app_id}<span class="text-[0.65rem] text-gray-500">App</span>{/if}
-							<!-- Posted from the Telegram bot (meta.source is set by the server only). -->
 							{#if message?.meta?.source === 'telegram'}
-								<span
-									class="shrink-0 rounded px-1 py-px text-[0.625rem] font-medium leading-4 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300"
-									title={$i18n.t('This message was sent from Telegram')}>{$i18n.t('Sent from Telegram')}</span
-								>
+								<TelegramSource />
 							{/if}
 							{#if message.created_at}
 								<div
@@ -662,15 +659,20 @@
 												{@const markId = trackerFileId(file) ?? ''}
 												{@const mark = $trackerFileMarks.marks[markId]}
 												{@const pending = $trackerFileMarks.pending.includes(markId)}
-												{@const canMark = $trackerFileMarks.can_manage || message.user_id === $user?.id}
+												{@const canMark =
+													$trackerFileMarks.can_manage || message.user_id === $user?.id}
 												{#if pending}
-													<div class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-900 text-gray-500">
+													<div
+														class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-900 text-gray-500"
+													>
 														<Tooltip content={$i18n.t('Reading this file again to update tasks…')}>
 															<Spinner className="size-3" />
 														</Tooltip>
 													</div>
 												{:else if mark}
-													<div class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-900 text-gray-700 dark:text-gray-200">
+													<div
+														class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-900 text-gray-700 dark:text-gray-200"
+													>
 														<Tooltip
 															content={[
 																$i18n.t('Reference only: no task updates'),
@@ -699,7 +701,11 @@
 													<div
 														class="absolute -top-1.5 -right-1.5 flex size-5 items-center justify-center rounded-full border border-gray-200 bg-white shadow-xs dark:border-gray-700 dark:bg-gray-900 pointer-events-none text-gray-500 opacity-0 transition group-hover/file:pointer-events-auto group-hover/file:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 dark:text-gray-400"
 													>
-														<Tooltip content={$i18n.t('Mark as reference only: no task updates from this file')}>
+														<Tooltip
+															content={$i18n.t(
+																'Mark as reference only: no task updates from this file'
+															)}
+														>
 															<button
 																type="button"
 																class="flex hover:text-gray-900 dark:hover:text-white"
@@ -802,13 +808,6 @@
 											class="text-gray-500 text-[0.625rem] pl-1 self-center"
 											>({$i18n.t('edited')})</span
 										>{/if}
-									<!-- Grouped under the previous message (no header): the Telegram label goes here. -->
-									{#if message?.meta?.source === 'telegram' && !(showUserProfile && !$$slots.header)}
-										<span
-											class="shrink-0 rounded px-1 py-px text-[0.625rem] font-medium leading-4 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300"
-											title={$i18n.t('This message was sent from Telegram')}>{$i18n.t('Sent from Telegram')}</span
-										>
-									{/if}
 								{/if}
 							</slot>
 						</div>
@@ -913,29 +912,34 @@
 
 						<slot name="footer" />
 
-						{#if !thread && message.reply_count > 0}
-							<div class="flex items-center gap-1.5 -mt-0.5 mb-1.5">
-								<button
-									class="flex min-w-0 items-center text-[0.6875rem] py-1 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 transition"
-									on:click={(event) => {
-										onThread(message.id, event.currentTarget);
-									}}
-								>
-									<span class="shrink-0 font-medium mr-1">
-										{$i18n.t('{{COUNT}} Replies', { COUNT: message.reply_count })}</span
-									><span class="truncate">
-										{' - '}{$i18n.t('Last reply')}
-										{dayjs
-											.unix(message.latest_reply_at / 1000000000)
-											.locale($i18n.language)
-											.fromNow()}</span
+						{#if (!thread && message.reply_count > 0) || (message?.meta?.source === 'telegram' && !(showUserProfile && !$$slots.header))}
+							<div class="mt-0.5 mb-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+								{#if message?.meta?.source === 'telegram' && !(showUserProfile && !$$slots.header)}
+									<TelegramSource />
+								{/if}
+								{#if !thread && message.reply_count > 0}
+									<button
+										class="flex min-w-0 items-center text-[0.6875rem] py-1 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 transition"
+										on:click={(event) => {
+											onThread(message.id, event.currentTarget);
+										}}
 									>
+										<span class="shrink-0 font-medium mr-1">
+											{$i18n.t('{{COUNT}} Replies', { COUNT: message.reply_count })}</span
+										><span class="truncate">
+											{' - '}{$i18n.t('Last reply')}
+											{dayjs
+												.unix(message.latest_reply_at / 1000000000)
+												.locale($i18n.language)
+												.fromNow()}</span
+										>
 
-									<span class="ml-1">
-										<ChevronRight className="size-2.5" strokeWidth="3" />
-									</span>
-									<!-- {$i18n.t('View Replies')} -->
-								</button>
+										<span class="ml-1">
+											<ChevronRight className="size-2.5" strokeWidth="3" />
+										</span>
+										<!-- {$i18n.t('View Replies')} -->
+									</button>
+								{/if}
 							</div>
 						{/if}
 					{/if}

@@ -26,7 +26,7 @@ from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, normalize
 
 log = logging.getLogger(__name__)
 
-EXTRACT_VERSION = 32
+EXTRACT_VERSION = 33
 SEGMENT_CHARS = 12_000
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
@@ -524,8 +524,11 @@ kỳ, dự án) áp dụng cho các dòng, và dòng nào là việc. Mỗi dòn
 - "phu_trach": người hoặc team ĐƯỢC GIAO làm, lấy từ dòng, thông tin đầu trang, tên sheet hoặc tên file (kế hoạch của
   một người). Chỉ ghi TÊN như được gọi trong bảng, bỏ danh xưng và mô tả kèm theo ("anh Việt system onsite thực hiện" →
   "Việt"; "Long (BE)" → "Long"). Người góp ý, người yêu cầu, khách hàng, đầu mối phía khách, người duyệt không phải người
-  phụ trách; câu mô tả cách làm ("PM phối hợp") không phải giao việc. Ô nhiều tên ("BA / FE Lead", "Hà, Nam") tách từng
-  tên. "nhom": những tên trong "phu_trach" là team, phòng ban hoặc chức vụ.
+  phụ trách; câu mô tả cách làm ("PM phối hợp") không phải giao việc. Bảng theo dõi khách hàng / đối tác: cột người
+  liên hệ của khách (đầu mối, người liên hệ, contact), thường đi kèm số điện thoại, email, Zalo, mạng xã hội, là người
+  để liên lạc, không phải người được giao; bảng không có cột người phụ trách riêng thì để "phu_trach" rỗng (hệ thống hỏi
+  bảng là của ai). "Đầu mối" / PIC là người trong nội bộ được giao theo dõi việc thì vẫn là người phụ trách. Ô nhiều tên
+  ("BA / FE Lead", "Hà, Nam") tách từng tên. "nhom": những tên trong "phu_trach" là team, phòng ban hoặc chức vụ.
 - "phoi_hop": người / team chỉ phối hợp, hỗ trợ (cột "người phối hợp", "bộ phận hỗ trợ"...), không phải người được giao;
   không đưa họ vào "phu_trach".
 - "han_goc": chép đúng chữ ghi hạn của việc; "han": ngày đó dạng YYYY-MM-DD. Hạn không phải một ngày ("Hàng tháng",

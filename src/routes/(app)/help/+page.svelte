@@ -371,7 +371,9 @@
 												<div class="text-sm font-medium text-gray-900 dark:text-gray-100">
 													{brand(step.title)}
 												</div>
-												<div class="text-sm text-gray-600 dark:text-gray-400 leading-relaxed">
+												<div
+													class="whitespace-pre-line text-sm text-gray-600 dark:text-gray-400 leading-relaxed"
+												>
 													{brand(step.text)}
 												</div>
 												{#if step.image}
