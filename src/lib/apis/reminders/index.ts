@@ -100,7 +100,7 @@ const request = async (token: string, path: string, method = 'GET', body?: unkno
 };
 
 export const getRemindAccess = (token: string): Promise<RemindAccess> => request(token, '/access');
-export const getRemindChannels = (token: string): Promise<{ id: string; name: string; members: number }[]> =>
+export const getRemindChannels = (token: string): Promise<{ id: string; name: string; members: number; joined: boolean }[]> =>
 	request(token, '/channels');
 export const getRemindChannel = (token: string, id: string): Promise<RemindChannel> => request(token, `/channels/${id}`);
 export const searchRemindPeople = (token: string, query: string): Promise<{ id: string; name: string; email: string }[]> =>

@@ -5124,7 +5124,7 @@
 	"This channel has no roles yet (Members & roles of the channel).": "Kênh chưa khai báo vai trò (Thành viên & chức vụ của kênh).",
 	"Roles declared in the channel (Members & roles).": "Vai trò khai báo trong kênh (Thành viên & chức vụ).",
 	"Add channel": "Thêm kênh",
-	"Select all channels ({{count}})": "Chọn tất cả kênh ({{count}})",
+	"Select all channels ({{count}})": "Chọn tất cả kênh tôi tham gia ({{count}})",
 	"Remove all channels": "Bỏ tất cả kênh",
 	"Anybody": "Người bất kỳ",
 	"administrators only": "chỉ quản trị viên",

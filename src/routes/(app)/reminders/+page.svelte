@@ -49,7 +49,7 @@
 
 	// ---- maker
 	let schedules: RemindSchedule[] = [];
-	let allChannels: { id: string; name: string; members: number }[] = [];
+	let allChannels: { id: string; name: string; members: number; joined?: boolean }[] = [];
 	let views: Record<string, RemindChannel> = {};
 	let form: { id: string | null; name: string; enabled: boolean; config: RemindConfig } | null = null;
 	let saving = false;
@@ -161,7 +161,8 @@
 
 	const addAllChannels = async () => {
 		if (!form) return;
-		const missing = allChannels.filter((c) => !form!.config.targets.some((t) => t.channel_id === c.id));
+		// Only the channels the user is in: an administrator may remind any channel, but adds the others one by one.
+		const missing = allChannels.filter((c) => c.joined !== false && !form!.config.targets.some((t) => t.channel_id === c.id));
 		form.config.targets = [
 			...form.config.targets,
 			...missing.map((c) => ({ channel_id: c.id, mode: 'all' as const, user_ids: [], roles: [] }))
@@ -359,7 +360,7 @@
 	$: shownChannels = allChannels.filter(
 		(c) => !form?.config.targets.some((t) => t.channel_id === c.id) && (!channelFilter || c.name.toLowerCase().includes(channelFilter.toLowerCase()))
 	);
-	$: remaining = allChannels.filter((c) => !form?.config.targets.some((t) => t.channel_id === c.id)).length;
+	$: remaining = allChannels.filter((c) => c.joined !== false && !form?.config.targets.some((t) => t.channel_id === c.id)).length;
 	$: several = (preview?.people ?? []).filter((p) => p.channels.length > 1);
 	$: notLinked = (preview?.people ?? []).filter((p) => !p.telegram);
 
