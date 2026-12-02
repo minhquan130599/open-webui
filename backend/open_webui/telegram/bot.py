@@ -668,7 +668,7 @@ async def _ask_direct(ctx: Ctx, message: dict, text: str) -> None:
             return
         from open_webui.telegram import format as fmt
 
-        parts = fmt.messages(fmt.clip_answer(answer['content'], ctx.settings['telegram.answer_max_chars']), header)
+        parts = fmt.answer_messages(answer['content'], header, ctx.settings['telegram.answer_max_chars'])
         if not answer['done']:
             parts[-1] += '\n\n<i>… câu trả lời còn dài, xem tiếp trên web.</i>'
         if progress:

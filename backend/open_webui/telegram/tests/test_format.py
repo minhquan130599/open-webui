@@ -68,9 +68,13 @@ def test_a_long_answer_is_cut_with_where_to_read_it_all():
     assert fmt.clip_answer(short, 500) == short
     long = ' '.join(['Việc số mười hai đang chậm hạn'] * 40)
     cut = fmt.clip_answer(long, 500)
-    body, note = cut.split('...', 1)
+    assert cut.endswith('...')
+    body = cut[:-3]
     assert len(body) <= 500 and not body.endswith(' ') and long.startswith(body)
-    assert fmt.WEB_NOTE in note
+    # Sent: the note in bold italics, as Telegram HTML (never "_..._" shown as written).
+    parts = fmt.answer_messages(long, '<b>Knight</b>', 500)
+    assert parts[-1].endswith(f'<b><i>{fmt.WEB_NOTE}</i></b>') and '_' not in parts[-1]
+    assert fmt.answer_messages(short, '', 500)[-1].count(fmt.WEB_NOTE) == 0
     # A code block opened before the cut is closed.
     code = '```' + chr(10) + 'x = 1' * 200
     assert fmt.clip_answer(code, 300).count('```') == 2

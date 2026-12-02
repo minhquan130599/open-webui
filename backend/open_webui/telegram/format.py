@@ -147,8 +147,8 @@ NEWLINE = chr(10)
 
 
 def clip_answer(text: str, limit: int) -> str:
-    """An answer of the AI cut to `limit` characters for Telegram, at a word, with "..." and where to read it all.
-    A code block left open by the cut is closed so the rest of the message is not shown as code."""
+    """An answer of the AI cut to `limit` characters for Telegram, at a word, ending with "...". A code block left
+    open by the cut is closed so the rest of the message is not shown as code."""
     text = text or ''
     if limit <= 0 or len(text) <= limit:
         return text
@@ -159,7 +159,18 @@ def clip_answer(text: str, limit: int) -> str:
     cut = cut.rstrip()
     if cut.count('```') % 2:
         cut += NEWLINE + '```'
-    return f'{cut}...{NEWLINE}{NEWLINE}_{WEB_NOTE}_'
+    return f'{cut}...'
+
+
+def answer_messages(markdown: str, header: str, limit: int) -> list[str]:
+    """An answer of the AI as Telegram HTML messages, cut at `limit` characters (clip_answer); a cut answer ends with
+    where to read it all, in bold italics (added as HTML after the Markdown is converted, so it is never shown as
+    "_..._")."""
+    clipped = clip_answer(markdown, limit)
+    parts = messages(clipped, header)
+    if clipped != (markdown or '') and parts:
+        parts[-1] += f'{NEWLINE}{NEWLINE}<b><i>{html.escape(WEB_NOTE)}</i></b>'
+    return parts
 
 
 def messages(markdown: str, header: str = '') -> list[str]:

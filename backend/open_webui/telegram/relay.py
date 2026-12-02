@@ -103,6 +103,7 @@ def render(channel_name: str, author: str, content: str, is_answer: bool, files:
 
     header = f'<b>#{html.escape(channel_name or "")}</b> · {html.escape(author or "")}'
     text = replace_mentions(content or '')
+    full = text
     if is_answer:
         text = fmt.clip_answer(text, limit)
     names = [f.get('name') or (f.get('file') or {}).get('filename') or '' for f in files or []]
@@ -110,7 +111,10 @@ def render(channel_name: str, author: str, content: str, is_answer: bool, files:
     if names:
         text += '\n' + '\n'.join(f'📎 {n}' for n in names)
     if is_answer:
-        return fmt.messages(text, header)
+        parts = fmt.messages(text, header)
+        if fmt.clip_answer(full, limit) != full and parts:
+            parts[-1] += f'\n\n<b><i>{html.escape(fmt.WEB_NOTE)}</i></b>'
+        return parts
     return [f'{header}\n{html.escape(text, quote=False)}'[:4000]]
 
 
