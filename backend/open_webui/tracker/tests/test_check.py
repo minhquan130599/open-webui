@@ -82,7 +82,7 @@ def test_only_confirmed_values_of_a_change_are_applied():
     assert counts['kiem_tra_bo_han'] == counts['kiem_tra_bo_trang_thai'] == counts['kiem_tra_bo_tien_do'] == 1
 
 
-def test_new_work_the_message_does_not_give_waits_and_unconfirmed_owner_is_left_empty():
+def test_new_work_the_message_does_not_give_is_dropped_and_unconfirmed_owner_is_left_empty():
     ask_ai = NewItem(ten='Thống kê tiến độ các deal', nguon=['m2'])
     real = NewItem(ten='Note lại tiến độ các deal đang follow', han='2026-11-30', nguon=['m2'],
                    giao_cho=Assignment(ten=['Lê Duy']))
@@ -91,7 +91,7 @@ def test_new_work_the_message_does_not_give_waits_and_unconfirmed_owner_is_left_
                                  'Note lại': {'la_viec': True, 'nguoi': False, 'han': True}})
     assert [n.ten for n in delta.hang_muc_moi] == ['Note lại tiến độ các deal đang follow']
     assert delta.hang_muc_moi[0].giao_cho is None and delta.hang_muc_moi[0].han == '2026-11-30'
-    assert len(pending) == 1 and pending[0]['ten'] == 'Thống kê tiến độ các deal'
+    assert pending == []  # what the check says is not work is dropped, not parked (cahn26124 M1)
 
 
 def test_work_split_off_a_wrong_item_is_checked_again_as_new_work():

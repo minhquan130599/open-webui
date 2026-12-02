@@ -12,7 +12,7 @@ value whether the message states exactly that. Code applies only what is confirm
   duplicate). Only a source message left with no confirmed outcome at all waits for a manager (one entry per message,
   named after the items). A change the update model gave a name of its own (other work written on a listed item) is
   checked as new work;
-- new work the model says the messages do not give waits for a manager instead of entering the progress.
+- new work the model says the messages do not give is dropped (counted, kept in the batch record).
 
 What a message means stays the model's call; code only reads the yes / no answers. Nothing is matched by words.
 """
@@ -321,10 +321,9 @@ async def check_delta(
 
     def settle_new(entry, refs, keys, answer) -> None:
         if _denied(answer, 'la_viec'):
+            # The check says the message gives no such work (a request to the AI, chat): dropped like a change not
+            # about its item, never parked (cahn26124 M1 "Knight giúp tôi remind PM…" waited for a manager).
             drop_new.add(id(entry))
-            owners = list(entry.giao_cho.ten) if entry.giao_cho else []
-            why = str(answer.get('ly_do') or '')[:200]
-            pending.append(_waiting(entry.ten, refs, ref_map, day, f'Kiểm tra lại: tin không giao việc này ({why})', owners))
             counts['kiem_tra_khong_phai_viec'] = counts.get('kiem_tra_khong_phai_viec', 0) + 1
             return
         _drop_unconfirmed(entry, answer, keys, counts)
