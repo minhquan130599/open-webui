@@ -695,7 +695,7 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
   "source": ["m1"]}],
  "merge": [{"keep": "id", "drop": ["id"]}],
  "withdraw": [{"id": "id of a task marked 'từ mX'", "source": "mX, an edited message that no longer states this task"}],
- "decisions": [{"text": "quyết định đã chốt (duyệt, chọn phương án); kế hoạch / các bước việc là tasks", "date": "YYYY-MM-DD", "source": ["m1"]}],
+ "decisions": [{"text": "...", "date": "YYYY-MM-DD", "source": ["m1"]}],
  "risks": [{"text": "...", "level": "low|medium|high", "source": ["m1"]}],
  "roles": [{"role": "AM", "people": ["tên"], "replace": true, "source": ["m1"]}],
  "ignore_files": [{"file": "tên tệp", "quote": "câu nguyên văn trong tin nói tệp này không phải đầu việc / không cần theo dõi"}],
