@@ -452,10 +452,13 @@ async def choose_rows(
 _OWNER_KINDS = {'self': 'tu_nhan', 'named': 'ten', 'none': 'khong_ro'}
 
 
-def _missing_owner(answer: dict, said: str, sender_id: Optional[str], ctx) -> Optional['assign.Resolved']:
+def _missing_owner(
+    answer: dict, said: str, sender_id: Optional[str], ctx, around: str = ''
+) -> Optional['assign.Resolved']:
     """Who owns the rows that name nobody, as the model read it from the message and the file name ("báo cáo của
-    em": the sender). The names are checked like any owner: written in the message or the file name, and a member
-    of the channel; nothing is guessed."""
+    em": the sender). The names are checked like any owner: written in the message or the file name (said). A name
+    only the conversation around shows (around) counts when it is a member of the channel, never a phrase that
+    happens to be written there ("hợp đồng mua hàng" for an owner "Mua hàng"); nothing is guessed."""
     owner = answer.get('owner_if_missing')
     if not isinstance(owner, dict):
         return None
@@ -463,7 +466,14 @@ def _missing_owner(answer: dict, said: str, sender_id: Optional[str], ctx) -> Op
     if kind in (None, 'khong_ro'):
         return None
     names = [str(n) for n in owner.get('names') or [] if str(n).strip()]
-    resolved = assign.resolve({'kieu': kind, 'ten': names}, names, [assign.Source(text=said, sender_id=sender_id)], ctx)
+    asked = {'kieu': kind, 'ten': names}
+    resolved = assign.resolve(asked, names, [assign.Source(text=said, sender_id=sender_id)], ctx)
+    if around and kind == 'ten':
+        wider = assign.resolve(asked, names, [assign.Source(text=f'{said}\n{around}', sender_id=sender_id)], ctx)
+        for name in wider.names:
+            if name not in resolved.names and wider.links.get(name):
+                resolved.names.append(name)
+                resolved.links[name] = wider.links[name]
     return resolved if resolved.names else None
 
 
@@ -476,7 +486,7 @@ def _give(item: WorkItem, owners: 'assign.Resolved') -> None:
 def apply_choices(
     state, choices: list[dict], message_id: str, day: str, ctx: 'assign.Context', sender_id: Optional[str],
     closed_by_id: Optional[dict] = None, said: str = '', sent_ns: int = 0, review: Optional[list] = None,
-    file_name: str = '',
+    file_name: str = '', around: str = '',
 ) -> dict:
     """Make the items the model chose from the file reading, and add the rows that are existing items to them. A row
     that is closed work unchanged stays closed; one that shows closed work done again or unfinished becomes a new
@@ -492,7 +502,7 @@ def apply_choices(
     review = review if review is not None else []
     for choice in choices:
         refs, answer = choice['refs'], choice['answer'] or {}
-        owners = _missing_owner(answer, said, sender_id, ctx)
+        owners = _missing_owner(answer, said, sender_id, ctx, around)
         if 'decided' in choice:
             decided, unresolved = choice['decided'], choice.get('unresolved') or {}
         else:

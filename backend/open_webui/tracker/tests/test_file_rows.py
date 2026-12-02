@@ -234,6 +234,14 @@ def test_rows_without_an_owner_go_to_who_the_message_says():
     choices = [{'refs': {'f1': rows[0]}, 'answer': {'owner_if_missing': {'type': 'named', 'names': ['Nguyễn Văn X']}, 'new': {'': ['f1']}}}]
     filerows.apply_choices(state, choices, 'm', '2026-11-26', ctx, 'u4', {}, said)
     assert state.hang_muc[0].phu_trach == []  # a name the message does not hold is not taken
+    # Only the conversation around writes the name: a member of the channel counts, a phrase written there does not
+    # ("hợp đồng mua hàng" is no owner "Mua hàng").
+    around = '[sau] Hà: hôm nay cần xong hợp đồng mua hàng; file này là kế hoạch của chị Chu Thị Thanh Thủy'
+    for names, owners in ((['Mua hàng'], []), (['Chu Thị Thanh Thủy'], ['Chu Thị Thanh Thủy'])):
+        state = ProjectState()
+        choices = [{'refs': {'f1': rows[0]}, 'answer': {'owner_if_missing': {'type': 'named', 'names': names}, 'new': {'': ['f1']}}}]
+        filerows.apply_choices(state, choices, 'm', '2026-11-26', ctx, 'u4', {}, 'Gửi kế hoạch\nKH.xlsx', around=around)
+        assert state.hang_muc[0].phu_trach == owners
 
 
 def test_a_newer_row_moves_the_task_to_its_new_owner():

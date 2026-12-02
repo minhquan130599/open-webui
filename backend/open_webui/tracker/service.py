@@ -761,11 +761,11 @@ async def _file_rows(
                     channel_name, label, kind, part, state.hang_muc, message.user_name, message.content, closed, context,
                     format_time(message.created_at, TZ)[:10],
                 )
-                # The owner the model names for rows without one must be written in what it read: the message, the
-                # file name or the conversation around them.
+                # The owner the model names for rows without one must be written in what it read: the message or
+                # the file name, or (a member of the channel) the conversation around them.
                 counts = filerows.apply_choices(
                     state, choices, message.id, day, ctx, sender_id, {e['id']: e for e in closed},
-                    f'{message.content or ""}\n{name}\n{context or ""}', message.created_at, review, label,
+                    f'{message.content or ""}\n{name}', message.created_at, review, label, context or '',
                 )
             lines.append(filerows.summary_line(label, kind, counts, len(part)))
             records.append({
