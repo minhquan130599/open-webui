@@ -580,12 +580,23 @@ def _owner(value) -> Optional[dict]:
     })
 
 
+def _fold_into(new: dict, change: dict) -> None:
+    """A later change of a new task of the same answer, applied to it: its values win, sources and helpers add up."""
+    for key, value in change.items():
+        if key in ('nguon', 'phoi_hop'):
+            listed = value if isinstance(value, list) else [value]
+            new[key] = list(dict.fromkeys([*(new.get(key) or []), *listed]))
+        else:
+            new[key] = value
+
+
 def from_answer(data):
     """The answer in the English shape the prompt asks for (ANSWER_SHAPE), as the internal delta. One list of tasks:
     with an id it changes that item, without one it is new. Fields the model left out stay out (unchanged)."""
     if not isinstance(data, dict) or not any(key in data for key in _ANSWER_KEYS):
         return data
     new, changes = [], []
+    by_key: dict[str, dict] = {}  # new tasks of this answer by the key the model gave them ("n1")
     for task in data.get('tasks') or []:
         if not isinstance(task, dict):
             continue
@@ -596,11 +607,19 @@ def from_answer(data):
             'tiep_theo': task.get('next'), 'dau_ra': task.get('output'), 'phoi_hop': task.get('helpers'),
         })
         task_id = str(task.get('id') or '').strip().lstrip('#')
+        if task_id and task_id in by_key:
+            # A later message of the batch changes work a message before it gave (both in this answer): the change
+            # goes into that new task, later values over earlier ones, every source kept.
+            _fold_into(by_key[task_id], entry)
+            continue
         if task_id:
             changes.append({**entry, 'id': task_id, 'quan_he': _RELATIONS.get(str(task.get('relation') or '').lower()),
                             **_present({'ly_do_huy': task.get('cancel_reason')})})
         elif str(task.get('status') or '').strip().lower() != 'cancelled':  # a new task cancelled at once: nothing to track
             new.append(entry)
+            key = str(task.get('key') or '').strip().lstrip('#')
+            if key:
+                by_key[key] = entry
 
     def listed(key: str, build) -> list:
         return [build(e) for e in data.get(key) or [] if isinstance(e, dict)]
@@ -629,7 +648,8 @@ def from_answer(data):
 
 # The answer the update model writes: English keys it reads without guessing, a note next to every field, one list of
 # tasks (an id changes that item, none makes a new one). Values are written in Vietnamese. Read by from_answer.
-ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed); omit for a new task",
+ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or the key of a new task written above in this answer; omit for a new task",
+  "key": "n1, n2… only on a new task that a later message of this batch changes (that later task uses this as its id)",
   "relation": "only with the id of a closed task: same|repeat|reopen",
   "title": "tên việc (new task; for a listed task only to rename it)",
   "due": "YYYY-MM-DD, only when the message states a deadline",

@@ -562,3 +562,21 @@ def test_a_new_row_that_is_work_told_in_chat_is_asked_about(monkeypatch):
     choices = asyncio.run(filerows.choose_rows('c', 'KH.csv', {'type': 'task_list'}, rows, items, 's', 'm'))
     assert choices[0]['decided'] == {'f1': ('existing', 'c1'), 'f2': ('new', '')}
     assert choices[0]['verify'] and all(v['viec'] == 'c1' for v in choices[0]['verify'])
+
+
+def test_a_later_message_of_the_batch_changes_a_task_written_above():
+    # cat-lạng-sơn: m1 gives the tasks, m2 reports one done and moves another; in one batch the model writes the
+    # change with the key of the new task (never a position: "1", "4" were lost).
+    delta = StateDelta.model_validate({'tasks': [
+        {'key': 'n1', 'title': 'Gửi bản dự thảo Báo cáo NCKT', 'due': '2026-11-23', 'status': 'doing', 'source': ['m1'],
+         'owner': {'type': 'named', 'names': ['Tiến Vũ']}},
+        {'key': 'n2', 'title': 'Phối hợp PA05 rà soát Báo cáo NCKT', 'due': '2026-11-25', 'source': ['m1']},
+        {'id': 'n1', 'status': 'done', 'due': '2026-11-25', 'result': 'Đã gửi dự thảo', 'source': ['m2']},
+        {'id': 'n2', 'due': '2026-12-20', 'source': ['m2']},
+        {'id': 'a1b2c3d4', 'progress': 80, 'source': ['m6']},
+    ]})
+    first, second = delta.hang_muc_moi
+    assert (first.trang_thai, first.han, first.nguon, first.ket_qua) == ('hoan_thanh', '2026-11-25', ['m1', 'm2'], 'Đã gửi dự thảo')
+    assert first.giao_cho.ten == ['Tiến Vũ']
+    assert (second.han, second.nguon) == ('2026-12-20', ['m1', 'm2'])
+    assert [c.id for c in delta.cap_nhat] == ['a1b2c3d4']
