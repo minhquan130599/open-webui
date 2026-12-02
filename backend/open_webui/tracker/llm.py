@@ -381,7 +381,9 @@ def _payload(messages: list[dict], max_tokens: Optional[int], disable_thinking: 
     # max_tokens None: not sent, the server lets the model write up to the end of its context window.
     payload = {
         'messages': messages,
-        'temperature': 0.1,
+        # Greedy and seeded: the same messages give the same reading every time (a rebuild, a re-run to compare a fix).
+        'temperature': 0,
+        'seed': 7,
         'stream': False,
     }
     if max_tokens:
