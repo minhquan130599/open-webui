@@ -45,8 +45,9 @@ nói vậy hoặc nói khác.
   nhật việc X đã hoàn thành"): đó vẫn là việc của người, như khi họ tự viết ra. Chỉ không phải việc khi tin nhờ trợ lý
   AI tự làm một việc của nó (liệt kê, thống kê, đọc / xóa tệp, giải thích) hoặc sửa dữ liệu chung (đổi hạn hàng loạt,
   đổi tên khách hàng trong các việc), không có việc nào của người.
-- Cùng việc: cùng một việc dù tin viết tên khác (viết gọn, gọi theo nội dung, theo mã, theo khách hàng hay một phần của
-  nó); so cả với chi tiết của việc đang có.
+- Cùng việc: cùng một việc của cùng đối tượng, dù tin viết tên khác (viết gọn, gọi theo nội dung, theo mã của chính
+  việc đó hay một phần của nó); so cả với chi tiết của việc đang có. Cùng loại việc nhưng khác đối tượng (khách hàng,
+  mã, dự án, tỉnh, đợt khác: "phỏng vấn PH01" và "phỏng vấn PH02") là hai việc khác nhau.
 - Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận việc của mình); người được hỏi ý kiến,
   được báo cáo, người liên hệ phía khách hàng, trợ lý AI không phải người phụ trách. Người và hạn phải gắn với chính việc
   này trong câu, không phải của một việc khác được nhắc trong cùng tin.
