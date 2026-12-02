@@ -1354,7 +1354,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 if cancelled is None:
                     continue
                 state.hang_muc = [i for i in state.hang_muc if i is not cancelled]
-                pending.append(to_review(cancelled, f'Tin nhắn đề nghị hủy việc này: {request["ly_do"] or "không nêu lý do"}'))
+                grounds = request['ly_do'] or 'không nêu lý do'
+                pending.append(to_review(cancelled, f'Tin nhắn đề nghị hủy việc này: {grounds}', grounds))
                 counts['de_nghi_huy'] = counts.get('de_nghi_huy', 0) + 1
             for item in state.hang_muc:
                 if item.id in changed_groups:

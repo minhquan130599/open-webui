@@ -1,7 +1,16 @@
 """What a K9 report states is kept on the item: the time of the deadline, the latest result, output, next step and the
 people helping; a request to cancel never cancels by itself (pure functions)."""
 
-from open_webui.tracker.schema import ProjectState, StateDelta, WorkItem, apply_delta, clean_time, report_details
+from open_webui.tracker.schema import (
+    ProjectState,
+    StateDelta,
+    WorkItem,
+    apply_delta,
+    NewItem,
+    clean_time,
+    normalize_key,
+    report_details,
+)
 
 
 def _state():
@@ -47,3 +56,40 @@ def test_a_cancel_request_is_listed_never_applied_as_a_status():
 
 def test_details_without_a_report_stay_as_they_were():
     assert report_details(['a', 'b'], '2026-12-01') == ['a', 'b']
+
+
+def test_a_cancel_request_waits_with_its_grounds_and_becomes_the_same_item_again():
+    from open_webui.tracker.schema import PENDING_ONLY, PendingItem, to_review
+
+    entry = PendingItem.model_validate(to_review(_state().hang_muc[0], 'Tin nhắn đề nghị hủy việc này: Khách dừng', 'Khách dừng'))
+    assert entry.de_nghi_huy == 'Khách dừng' and entry.phu_trach_doc_duoc == ['Bùi Trí Thành']
+    back = WorkItem.model_validate(entry.model_dump(exclude=PENDING_ONLY))
+    assert (back.id, back.ten, back.phu_trach, back.han) == ('a1', 'Nghiệm thu đợt 3 DVC25098', ['Bùi Trí Thành'], '2026-12-31')
+    # Other waiting entries carry no request.
+    assert PendingItem.model_validate(to_review(back, 'Bước dự kiến')).de_nghi_huy == ''
+
+
+def _cancelled(at_ns: int) -> dict:
+    item = _state().hang_muc[0].model_dump()
+    return {**item, 'archive_kind': 'huy', 'archived_at': at_ns, 'archived_by': 'u1'}
+
+
+def test_work_asked_again_after_it_was_cancelled_is_a_new_item_noted_with_the_cancelled_one():
+    cancelled_at = 1_765_000_000 * 10**9
+    entry = _cancelled(cancelled_at)
+    empty = ProjectState()
+    archive = {'a1': entry}
+    keys = frozenset({normalize_key(entry['ten'])})
+    # The model relates it to the cancelled item it was shown and says it is asked again (the service turns the
+    # task with the closed id into this new item, _closed_as_relations).
+    again = StateDelta(hang_muc_moi=[NewItem(ten='Nghiệm thu đợt 3 DVC25098', viec_cu='a1', quan_he='lap_lai', nguon=['m1'])])
+    state, _ = apply_delta(empty, again, {'m1': 'msg:x'}, '2026-12-10', keys, archive, sent_ns=cancelled_at + 1)
+    assert len(state.hang_muc) == 1 and state.hang_muc[0].id != 'a1'
+    assert any('việc đã hủy' in d for d in state.hang_muc[0].chi_tiet)
+    # The same name without a relation, after the cancelling: also new work, noted.
+    same = StateDelta.model_validate({'tasks': [{'source': ['m1'], 'title': 'Nghiệm thu đợt 3 DVC25098'}], 'summary': 's'})
+    state, _ = apply_delta(empty, same, {'m1': 'msg:x'}, '2026-12-10', keys, archive, sent_ns=cancelled_at + 1)
+    assert len(state.hang_muc) == 1 and any('Trùng tên việc đã hủy' in d for d in state.hang_muc[0].chi_tiet)
+    # Read again from before the cancelling (a rebuild): the cancelled work stays cancelled.
+    state, _ = apply_delta(empty, same, {'m1': 'msg:x'}, '2026-12-10', keys, archive, sent_ns=cancelled_at - 1)
+    assert state.hang_muc == []

@@ -321,14 +321,27 @@ class PendingItem(WorkItem):
     phu_trach_doc_duoc: list[str] = Field(default_factory=list)
     # Why it waits, shown to the manager ("Bước dự kiến trong tệp X, chưa triển khai").
     ly_do: str = ''
+    # A message asked to cancel this item: the grounds it gave. The manager confirms the cancelling (the item goes to
+    # the archive as cancelled, like cancelling by hand) or adds it back to the progress.
+    de_nghi_huy: str = ''
 
 
-def to_review(item: 'WorkItem', reason: str) -> dict:
+# Fields of a waiting entry that are not part of the work item it becomes.
+PENDING_ONLY = frozenset({'tin_lien_quan', 'phu_trach_doc_duoc', 'ly_do', 'de_nghi_huy'})
+
+
+def to_review(item: 'WorkItem', reason: str, cancel_reason: str = '') -> dict:
     """An item taken out of the progress, as a waiting entry with its reason: its owners, due date and sources are
-    kept, so adding it back restores it as it was."""
+    kept, so adding it back restores it as it was. cancel_reason: a message asked to cancel it, on these grounds."""
     data = item.model_dump()
     return PendingItem(
-        **{**data, 'tin_lien_quan': list(item.nguon), 'phu_trach_doc_duoc': list(item.phu_trach), 'ly_do': reason}
+        **{
+            **data,
+            'tin_lien_quan': list(item.nguon),
+            'phu_trach_doc_duoc': list(item.phu_trach),
+            'ly_do': reason,
+            'de_nghi_huy': cancel_reason,
+        }
     ).model_dump()
 
 

@@ -19,6 +19,8 @@ from open_webui.internal.db import Base, get_async_db_context
 from open_webui.models.channels import Channel
 from open_webui.models.messages import Message
 from open_webui.tracker.schema import (
+    MAX_DETAILS,
+    PENDING_ONLY,
     SCHEMA_VERSION,
     WorkItem,
     drop_marked_files,
@@ -27,6 +29,16 @@ from open_webui.tracker.schema import (
     merge_pending,
     reconcile,
 )
+
+
+def _archive_entry(item: WorkItem, kind: str, now: int, user_id: str) -> dict:
+    """An item as the archive keeps it. 'dong' closes it as done: an unfinished item is marked completed (progress 100,
+    completed today) so reports count it as done, and reopening restores the status it had; 'huy' keeps it as it stands."""
+    entry = {**item.model_dump(), 'archive_kind': kind, 'archived_at': now, 'archived_by': user_id}
+    if kind == 'dong' and item.trang_thai != 'hoan_thanh':
+        entry['closed_from'] = {'trang_thai': item.trang_thai, 'tien_do': item.tien_do, 'hoan_thanh_luc': item.hoan_thanh_luc}
+        entry.update(trang_thai='hoan_thanh', tien_do=100, hoan_thanh_luc=_today(), cap_nhat_luc=_today())
+    return entry
 
 
 def _today() -> str:
@@ -632,21 +644,33 @@ class TrackerTable:
             if not moved:
                 return 0
             state.hang_muc = [item for item in state.hang_muc if item.id not in wanted]
-            archived = []
-            for item in moved:
-                entry = {**item.model_dump(), 'archive_kind': kind, 'archived_at': now, 'archived_by': user_id}
-                if kind == 'dong' and item.trang_thai != 'hoan_thanh':
-                    entry['closed_from'] = {
-                        'trang_thai': item.trang_thai,
-                        'tien_do': item.tien_do,
-                        'hoan_thanh_luc': item.hoan_thanh_luc,
-                    }
-                    entry.update(trang_thai='hoan_thanh', tien_do=100, hoan_thanh_luc=_today(), cap_nhat_luc=_today())
-                archived.append(entry)
+            archived = [_archive_entry(item, kind, now, user_id) for item in moved]
             row.archive = [*(row.archive or []), *archived]
             self._save_state(row, state, now)
             await db.commit()
             return len(moved)
+
+    async def cancel_pending(self, channel_id: str, item_id: str, user_id: str, db: Optional[AsyncSession] = None) -> bool:
+        """Confirm a message's request to cancel a waiting item: it goes to the archive as cancelled, as cancelling by
+        hand does (reports list it as cancelled, it can be reopened), with the grounds the message gave."""
+        now = time.time_ns()
+        async with get_async_db_context(db) as db:
+            row = await self._locked_row(db, channel_id)
+            if not row or not row.state:
+                return False
+            state = load_state(row.state)
+            entry = next((p for p in state.cho_xac_nhan if p.id == item_id), None)
+            if entry is None:
+                return False
+            state.cho_xac_nhan = [p for p in state.cho_xac_nhan if p.id != item_id]
+            item = WorkItem.model_validate(entry.model_dump(exclude=PENDING_ONLY))
+            if entry.de_nghi_huy:
+                item.chi_tiet = [f'Căn cứ hủy: {entry.de_nghi_huy}', *item.chi_tiet][:MAX_DETAILS]
+            row.archive = [*(row.archive or []), _archive_entry(item, 'huy', now, user_id)]
+            self._save_state(row, state, now)
+            await db.commit()
+            log.info('Tracker: %s confirmed cancelling "%s" in %s', user_id, item.ten, channel_id)
+            return True
 
     async def reopen_item(self, channel_id: str, item_id: str, db: Optional[AsyncSession] = None) -> bool:
         """Move an archived item back into the open list."""
@@ -686,7 +710,7 @@ class TrackerTable:
             state.cho_xac_nhan = [p for p in state.cho_xac_nhan if p.id != item_id]
             result = ''
             if confirm:
-                data = entry.model_dump(exclude={'tin_lien_quan', 'phu_trach_doc_duoc', 'ly_do'})
+                data = entry.model_dump(exclude=PENDING_ONLY)
                 # Its messages become its sources, so it can be traced and retracted like any other item.
                 item = WorkItem.model_validate({**data, 'nguon': list(entry.tin_lien_quan), 'cap_nhat_luc': _today()})
                 state.hang_muc.append(item)

@@ -10,6 +10,7 @@
 		archiveTrackerItems,
 		assignTrackerItem,
 		closeDoneTrackerItems,
+		cancelPendingTrackerItem,
 		confirmPendingTrackerItem,
 		deletePendingTrackerItem,
 		getChannelTeam,
@@ -42,7 +43,15 @@
 
 	const POLL_MS = 20_000;
 
-	type Filter = 'all' | 'mine' | 'overdue' | 'blocked' | 'active' | 'done' | 'unassigned' | 'waiting';
+	type Filter =
+		| 'all'
+		| 'mine'
+		| 'overdue'
+		| 'blocked'
+		| 'active'
+		| 'done'
+		| 'unassigned'
+		| 'waiting';
 
 	let tracker: TrackerState | null = null;
 	let items: TrackerItem[] = [];
@@ -116,9 +125,15 @@
 			.trim();
 
 	// Why an owner name cannot be reminded: another company, not a channel member, or an account that left.
-	const ownerNote = (item: TrackerWorkItem, name: string): { text: string; className: string } | null => {
+	const ownerNote = (
+		item: TrackerWorkItem,
+		name: string
+	): { text: string; className: string } | null => {
 		if (item.ben_ngoai?.includes(name))
-			return { text: $i18n.t('External'), className: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300' };
+			return {
+				text: $i18n.t('External'),
+				className: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'
+			};
 		if (item.doi_nhom?.includes(name))
 			return {
 				text: $i18n.t('Team, no members declared'),
@@ -127,13 +142,19 @@
 		if (item.phu_trach_links?.[name]) {
 			const linked = team?.members.find((m) => m.id === item.phu_trach_links?.[name]);
 			return linked?.left
-				? { text: $i18n.t('Left'), className: 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300' }
+				? {
+						text: $i18n.t('Left'),
+						className: 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+					}
 				: null;
 		}
 		if (!team) return null;
 		const member = team.members.find((m) => key(m.name) === key(name));
 		if (member?.left)
-			return { text: $i18n.t('Left'), className: 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300' };
+			return {
+				text: $i18n.t('Left'),
+				className: 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300'
+			};
 		const aliased = team.aliases.some((a) => a.ten === key(name));
 		if (!member && !aliased && !(item.phu_trach_ids?.length === item.phu_trach.length))
 			return {
@@ -160,8 +181,9 @@
 		if (!name || !team) return false;
 		const tokens = key(name).split(' ');
 		return (
-			team.members.filter((m) => key(m.name).split(' ').slice(-tokens.length).join(' ') === tokens.join(' '))
-				.length > 1
+			team.members.filter(
+				(m) => key(m.name).split(' ').slice(-tokens.length).join(' ') === tokens.join(' ')
+			).length > 1
 		);
 	};
 
@@ -437,6 +459,12 @@
 		act(
 			() => confirmPendingTrackerItem(localStorage.token, channel.id, itemId),
 			$i18n.t('Work item added to the progress; assign who does it')
+		);
+	// A message asked to cancel it: cancelled as by hand (archived, listed as cancelled, can be reopened).
+	const cancelPending = (itemId: string) =>
+		act(
+			() => cancelPendingTrackerItem(localStorage.token, channel.id, itemId),
+			$i18n.t('Work item cancelled')
 		);
 	const deletePending = (itemId: string) =>
 		act(
@@ -830,14 +858,13 @@
 								<span class="min-w-0 text-xs font-medium text-violet-800 dark:text-violet-200"
 									>{group.reason} ({group.entries.length})</span
 								>
-								{#if group.entries.length > 1}
+								{#if group.entries.length > 1 && !group.entries.some((e) => e.de_nghi_huy)}
 									<span class="flex shrink-0 gap-1 text-xs">
 										<button
 											type="button"
 											class="rounded-md bg-gray-900 px-2 py-0.5 text-white hover:bg-gray-700 disabled:opacity-50 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200"
 											disabled={busy}
-											on:click={() => resolveMany(group.entries, true)}
-											>{$i18n.t('Add all')}</button
+											on:click={() => resolveMany(group.entries, true)}>{$i18n.t('Add all')}</button
 										>
 										<button
 											type="button"
@@ -872,7 +899,9 @@
 														).join(', ')}</span
 													>
 												{:else}
-													<span class="text-amber-700 dark:text-amber-300">{$i18n.t('Unassigned')}</span>
+													<span class="text-amber-700 dark:text-amber-300"
+														>{$i18n.t('Unassigned')}</span
+													>
 												{/if}
 												<button
 													type="button"
@@ -898,22 +927,41 @@
 											</div>
 										</div>
 										<div class="flex shrink-0 gap-1">
-											<button
-												type="button"
-												class="rounded-md bg-gray-900 px-2 py-0.5 text-white hover:bg-gray-700 disabled:opacity-50 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200"
-												disabled={busy}
-												on:click={() => confirmPending(entry.id ?? '')}
-											>
-												{$i18n.t('Add to progress')}
-											</button>
-											<button
-												type="button"
-												class="rounded-md px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
-												disabled={busy}
-												on:click={() => deletePending(entry.id ?? '')}
-											>
-												{$i18n.t('Delete')}
-											</button>
+											{#if entry.de_nghi_huy}
+												<button
+													type="button"
+													class="rounded-md bg-gray-900 px-2 py-0.5 text-white hover:bg-gray-700 disabled:opacity-50 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200"
+													disabled={busy}
+													on:click={() => cancelPending(entry.id ?? '')}
+												>
+													{$i18n.t('Confirm cancel')}
+												</button>
+												<button
+													type="button"
+													class="rounded-md px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+													disabled={busy}
+													on:click={() => confirmPending(entry.id ?? '')}
+												>
+													{$i18n.t('Do not cancel')}
+												</button>
+											{:else}
+												<button
+													type="button"
+													class="rounded-md bg-gray-900 px-2 py-0.5 text-white hover:bg-gray-700 disabled:opacity-50 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200"
+													disabled={busy}
+													on:click={() => confirmPending(entry.id ?? '')}
+												>
+													{$i18n.t('Add to progress')}
+												</button>
+												<button
+													type="button"
+													class="rounded-md px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+													disabled={busy}
+													on:click={() => deletePending(entry.id ?? '')}
+												>
+													{$i18n.t('Delete')}
+												</button>
+											{/if}
 										</div>
 									</li>
 								{/each}
@@ -1064,7 +1112,9 @@
 									{#if tag}
 										<span
 											class="whitespace-nowrap rounded-full px-1.5 py-0.5 text-[0.6875rem] {tag.className}"
-											title={item.han ? `${dayjs(item.han).format('DD/MM/YYYY')}${item.han_gio ? ` ${item.han_gio}` : ''}` : ''}>{tag.text}</span
+											title={item.han
+												? `${dayjs(item.han).format('DD/MM/YYYY')}${item.han_gio ? ` ${item.han_gio}` : ''}`
+												: ''}>{tag.text}</span
 										>
 									{:else if !item.han && !isDone(item)}
 										<span class="text-[0.6875rem] text-gray-400">{$i18n.t('No due date')}</span>
@@ -1373,7 +1423,9 @@
 										{fromNs(entry.period_end)}
 										{#if entry.created_at && entry.created_at - entry.period_end > 15 * 60 * 1e9}
 											<span class="text-gray-400"
-												>· {$i18n.t('summarized {{time}}', { time: fromNs(entry.created_at) })}</span
+												>· {$i18n.t('summarized {{time}}', {
+													time: fromNs(entry.created_at)
+												})}</span
 											>
 										{/if}
 									</div>
@@ -1385,7 +1437,6 @@
 						</ul>
 					{/if}
 				</div>
-
 			</div>
 		{/if}
 	</div>
@@ -1407,7 +1458,9 @@
 			<div class="text-xs text-gray-500">{assignFor.ten}</div>
 			<div class="flex flex-col gap-1 overflow-y-auto">
 				{#each team.members.filter((m) => !m.left) as member (member.id)}
-					<label class="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-gray-50 dark:hover:bg-gray-800">
+					<label
+						class="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-gray-50 dark:hover:bg-gray-800"
+					>
 						<input
 							type="checkbox"
 							checked={assignIds.includes(member.id)}

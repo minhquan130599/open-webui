@@ -126,6 +126,15 @@ async def confirm_pending_item(channel_id: str, item_id: str, user=Depends(get_v
     return {'status': True, 'id': result}
 
 
+@router.post('/channels/{channel_id}/pending/{item_id}/cancel')
+async def cancel_pending_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
+    """Confirm a message's request to cancel: the waiting item is archived as cancelled, as cancelling by hand is."""
+    await _get_managed_channel(channel_id, user)
+    if not await Trackers.cancel_pending(channel_id, item_id, user.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    return {'status': True}
+
+
 @router.delete('/channels/{channel_id}/pending/{item_id}')
 async def delete_pending_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
     await _get_managed_channel(channel_id, user)

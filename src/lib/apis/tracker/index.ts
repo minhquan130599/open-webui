@@ -43,6 +43,7 @@ export type TrackerPendingItem = TrackerWorkItem & {
 	tin_lien_quan: string[]; // its sources: "msg:<id>", and for a file row "file:<id>" / "table:…"
 	phu_trach_doc_duoc: string[]; // owners as the AI read them
 	ly_do?: string; // why it waits ("Bước dự kiến trong tệp X, chưa triển khai")
+	de_nghi_huy?: string; // a message asked to cancel it, on these grounds
 };
 
 export type TrackerProjectState = {
@@ -189,6 +190,10 @@ export const confirmPendingTrackerItem = async (
 	itemId: string
 ): Promise<{ status: boolean; id: string }> =>
 	request(token, `${channelPath(channelId)}/pending/${encodeURIComponent(itemId)}/confirm`, 'POST');
+
+// Confirm a message's request to cancel: archived as cancelled, as cancelling by hand.
+export const cancelPendingTrackerItem = async (token: string, channelId: string, itemId: string) =>
+	request(token, `${channelPath(channelId)}/pending/${encodeURIComponent(itemId)}/cancel`, 'POST');
 
 export const deletePendingTrackerItem = async (token: string, channelId: string, itemId: string) =>
 	request(token, `${channelPath(channelId)}/pending/${encodeURIComponent(itemId)}`, 'DELETE');
