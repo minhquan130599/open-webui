@@ -126,32 +126,24 @@ def test_an_unreadable_check_leaves_the_proposal_as_it_was():
     assert counts['kiem_tra_loi'] == 1 and record[0]['kiem_tra'][0]['loi']
 
 
-def test_a_change_on_the_wrong_item_becomes_the_work_the_message_names():
-    # A row of a plan table read as a change of another item, without a name: the check copies the name from the
-    # message; it is kept only when written there, then checked as new work.
+def test_a_change_on_the_wrong_item_is_dropped_never_made_new_work_from_the_message():
+    # The check only verifies: a change not about its item is dropped; the message, with no other outcome, waits.
+    # Copying words of the message into new work made duplicates (vncert26105 M8, cahn26124 M7).
     change = ItemChange(id='i14', han='2026-12-05', nguon=['m1'], giao_cho=Assignment(ten=['Vương Bá Tuấn']))
     delta = _changes(change)
-    pending, counts, _ = _run(delta, {
-        'cập nhật việc đang có': {'cung_viec': False, 'ten_moi': 'cập nhật lại report theo mẫu mới', 'han': False},
-        '- Việc: cập nhật lại report': {'la_viec': True, 'nguoi': True, 'han': False},
-    }, [M14])
-    assert delta.cap_nhat == [] and pending == []
-    new = delta.hang_muc_moi[0]
-    assert new.ten == 'cập nhật lại report theo mẫu mới' and new.giao_cho.ten == ['Vương Bá Tuấn'] and new.han is None
-    # A name the message does not write: nothing is made, the message waits for a manager.
-    delta = _changes(ItemChange(id='i14', han='2026-12-05', nguon=['m1']))
-    pending, _, _ = _run(delta, {'cập nhật việc đang có': {'cung_viec': False, 'ten_moi': 'Soạn hợp đồng', 'han': False}},
-                         [M14])
-    assert delta.hang_muc_moi == [] and len(pending) == 1
+    pending, counts, _ = _run(delta, {'cập nhật việc đang có': {'ly_do': 'việc khác', 'cung_viec': False, 'han': False}},
+                              [M14])
+    assert delta.cap_nhat == [] and delta.hang_muc_moi == [] and len(pending) == 1
+    assert pending[0]['ten'] == 'Có thể cập nhật "Note lại tiến độ các deal đang follow"'
+    assert pending[0]['chi_tiet'][0].startswith('Tin: cập nhật lại report')
 
 
 def test_the_check_answer_is_held_to_the_keys_asked():
     # The model once wrote "trang_thati": a cancelling it had confirmed was dropped. The schema allows only the keys asked.
-    schema = check._answer_schema(['cung_viec', 'trang_thai', 'ten_moi'])
-    assert schema['required'] == ['ly_do', 'cung_viec', 'trang_thai', 'ten_moi']
+    schema = check._answer_schema(['cung_viec', 'trang_thai'])
+    assert schema['required'] == ['ly_do', 'cung_viec', 'trang_thai']
     assert schema['additionalProperties'] is False
     assert schema['properties']['trang_thai'] == {'type': 'boolean'}
-    assert schema['properties']['ten_moi'] == {'type': ['string', 'null']}
     seen = {}
 
     async def fake(messages, **kwargs):
@@ -171,7 +163,7 @@ def test_a_blocker_not_confirmed_is_not_written():
     # hcm-bd4-prj-nonbca-26 M6: a request to review a date was written as the item's blocker.
     change = ItemChange(id='i14', vuong_mac='Ngày dự kiến ký không phù hợp thực tế', nguon=['m2'])
     delta = _changes(change)
-    _, counts, record = _run(delta, {'Vướng mắc: Ngày dự kiến': {'cung_viec': True, 'ten_moi': None, 'vuong_mac': False,
+    _, counts, record = _run(delta, {'Vướng mắc: Ngày dự kiến': {'cung_viec': True, 'vuong_mac': False,
                                                                'ly_do': 'là đề nghị cập nhật'}}, [M14])
     assert delta.cap_nhat[0].vuong_mac is None and counts['kiem_tra_bo_vuong_mac'] == 1
     assert 'vuong_mac' in check._answer_schema(['cung_viec', 'vuong_mac'])['required']
@@ -216,49 +208,14 @@ def _run_on(readable, delta, answers_by_word, items=None):
     return pending, counts, record
 
 
-def test_work_given_to_a_team_goes_to_the_person_the_message_names():
-    # vncert26105 M4: "PIC: Quyết team EDR" was given to the team "EDR".
-    readable = _one_message('Đầu việc: Kiểm tra hiệu năng máy sau khi cài agent. PIC: Quyết team EDR - đang thực hiện')
-    new = NewItem(ten='Kiểm tra hiệu năng máy', nguon=['m1'], giao_cho=Assignment(kieu='chuc_vu', chuc_vu='EDR'))
-    _, counts, _ = _run_on(readable, StateDelta(hang_muc_moi=[new]),
-                           {'Kiểm tra hiệu năng': {'la_viec': True, 'nguoi': False, 'nguoi_ten': ['Quyết', 'Tuấn'], 'ly_do': ''}})
-    assert (new.giao_cho.kieu, new.giao_cho.ten, new.giao_cho.chuc_vu) == ('ten', ['Quyết'], 'EDR')  # "Tuấn" not written
-    alone = NewItem(ten='Kiểm tra hiệu năng máy', nguon=['m1'], giao_cho=Assignment(kieu='chuc_vu', chuc_vu='EDR'))
-    _run_on(readable, StateDelta(hang_muc_moi=[alone]),
-            {'Kiểm tra hiệu năng': {'la_viec': True, 'nguoi': True, 'nguoi_ten': [], 'ly_do': ''}})
-    assert alone.giao_cho.kieu == 'chuc_vu'
-
-
-def test_a_change_on_the_wrong_item_does_not_repeat_new_work_of_the_same_message():
-    # vncert26105 M8: the new work was proposed, and the change written on another item came back as the same work.
-    text = 'Đã cài đặt xong EDR. Cần đồng bộ về thời gian nộp báo cáo EDR (nếu cần) với VNCERT'
-    readable = _one_message(text)
-    new = NewItem(ten='Cần đồng bộ về thời gian nộp báo cáo EDR (nếu cần) với VNCERT', nguon=['m1'])
-    change = ItemChange(id='g1', trang_thai='dang_lam', nguon=['m1'])
-    item = WorkItem(id='g1', ten='Giục VNCERT về hồ sơ nghiệm thu')
-    delta = StateDelta(hang_muc_moi=[new])
-    delta.cap_nhat = [change]
-    pending, _, record = _run_on(readable, delta, {
-        'cập nhật việc đang có': {'cung_viec': False, 'ten_moi': 'Cần đồng bộ về thời gian nộp báo cáo EDR (nếu cần) với VNCERT',
-                                  'trang_thai': False, 'ly_do': 'việc khác'},
-        '- Việc: Cần đồng bộ': {'la_viec': True, 'ly_do': ''}}, [item])
-    assert [n.ten for n in delta.hang_muc_moi] == [new.ten] and delta.cap_nhat == []
-
-
-def test_the_status_the_message_gives_replaces_a_wrong_one():
-    # cahn26124 M7: "Đã hoàn thành chia 160 nhóm…" proposed as "đang làm"; the check said no and it became not started.
+def test_a_status_not_confirmed_is_left_empty_never_replaced_by_the_check():
+    # The check answers yes / no about what was proposed; it does not write values of its own.
     readable = _one_message('Cập nhật ngày 18/11: Đã hoàn thành chia 160 nhóm các đơn vị triển khai theo kế hoạch.')
     new = NewItem(ten='Chia 160 nhóm các đơn vị triển khai', trang_thai='dang_lam', nguon=['m1'])
-    _, counts, _ = _run_on(readable, StateDelta(hang_muc_moi=[new]), {'Chia 160 nhóm': {
-        'ly_do': 'tin báo đã hoàn thành', 'la_viec': True, 'trang_thai': False, 'trang_thai_dung': 'hoan_thanh'}})
-    assert new.trang_thai == 'hoan_thanh' and counts['kiem_tra_sua_trang_thai'] == 1
-    # A confirmed status (a cancelling) is never replaced.
-    change = ItemChange(id='i14', trang_thai='cancelled', nguon=['m1'])
-    delta = StateDelta()
-    delta.cap_nhat = [change]
-    _run_on(readable, delta, {'cập nhật việc đang có': {'ly_do': '', 'cung_viec': True, 'ten_moi': None,
-                                                         'trang_thai': True, 'trang_thai_dung': 'tam_dung'}}, [M14])
-    assert delta.cap_nhat[0].trang_thai == 'cancelled'
+    _run_on(readable, StateDelta(hang_muc_moi=[new]), {'Chia 160 nhóm': {
+        'ly_do': 'tin báo đã hoàn thành', 'la_viec': True, 'trang_thai': False}})
+    assert new.trang_thai is None
+    assert set(check._answer_schema(['la_viec', 'trang_thai'])['properties']) == {'ly_do', 'la_viec', 'trang_thai'}
 
 
 def test_a_change_denied_while_the_message_is_recorded_makes_no_waiting_entry():
@@ -271,35 +228,13 @@ def test_a_change_denied_while_the_message_is_recorded_makes_no_waiting_entry():
     delta = StateDelta(hang_muc_moi=[new])
     delta.cap_nhat = [ItemChange(id='p1', ket_qua='Đã cài đặt xong EDR', nguon=['m1'])]
     pending, counts, _ = _run_on(readable, delta, {
-        'cập nhật việc đang có': {'ly_do': 'việc khác', 'cung_viec': False, 'ten_moi': None},
+        'cập nhật việc đang có': {'ly_do': 'việc khác', 'cung_viec': False},
         '- Việc: Đồng bộ': {'ly_do': '', 'la_viec': True}}, [item])
-    assert pending == [] and counts['kiem_tra_bo_khong_ro'] == 1 and [n.ten for n in delta.hang_muc_moi] == [new.ten]
+    assert pending == [] and counts['kiem_tra_bo_thay_doi'] == 1 and [n.ten for n in delta.hang_muc_moi] == [new.ten]
     # Alone, the same unsure change waits, named after the item, the message in its details.
     alone = StateDelta()
     alone.cap_nhat = [ItemChange(id='p1', ket_qua='Đã cài đặt xong EDR', nguon=['m1'])]
-    pending, _, _ = _run_on(readable, alone, {'cập nhật việc đang có': {'ly_do': 'việc khác', 'cung_viec': False, 'ten_moi': None}}, [item])
+    pending, _, _ = _run_on(readable, alone, {'cập nhật việc đang có': {'ly_do': 'việc khác', 'cung_viec': False}}, [item])
     assert pending[0]['ten'] == 'Có thể cập nhật "Kiểm tra hiệu năng máy"' and pending[0]['chi_tiet'][0].startswith('Tin: ')
 
 
-def test_the_split_question_lists_the_other_items_the_message_updates():
-    # cahn26124 M7: the plan step was updated, and the same sentence came back as new work from another change.
-    readable = _one_message('Đã hoàn thành chia 160 nhóm các đơn vị triển khai theo kế hoạch. Khách đang chuẩn bị máy.')
-    step = WorkItem(id='s1', ten='Hoàn thành chia 160 nhóm các đơn vị triển khai')
-    test = WorkItem(id='s2', ten='Cài đặt thử nghiệm tại PH04')
-    delta = StateDelta()
-    delta.cap_nhat = [ItemChange(id='s1', trang_thai='hoan_thanh', nguon=['m1']),
-                      ItemChange(id='s2', tiep_theo='Khách chuẩn bị máy', nguon=['m1'])]
-    prompts = []
-
-    async def fake(messages, **kwargs):
-        prompts.append(messages[-1]['content'])
-        return json.dumps({'ly_do': '', 'cung_viec': True, 'ten_moi': None, 'trang_thai': True})
-
-    real = llm.generate_text
-    llm.generate_text = fake
-    try:
-        asyncio.run(check.check_delta('c', delta, readable, {'m1': 'msg:a'}, {'s1': step, 's2': test}, '2026-11-18', {}, []))
-    finally:
-        llm.generate_text = real
-    about_test = next(p for p in prompts if 'Việc đang có: Cài đặt thử nghiệm' in p)
-    assert 'tin này đã được ghi cho các việc: "Hoàn thành chia 160 nhóm các đơn vị triển khai"' in about_test

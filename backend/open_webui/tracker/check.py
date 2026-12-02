@@ -6,8 +6,12 @@ alone: the source messages, the item it would change, and the values proposed, o
 value whether the message states exactly that. Code applies only what is confirmed:
 
 - a value not confirmed (owner, deadline, status, progress, new name) is not applied (left empty / unchanged);
-- a change the model cannot confirm is about that item is not applied to it: with a name it becomes new work, without
-  one it waits for a manager (the waiting list), so an item is never overwritten by a message about something else;
+- a change the model cannot confirm is about that item is not applied to it, so an item is never overwritten by a
+  message about something else. The check only verifies: it never makes new work out of a rejected change by copying
+  words of the message (that work was nearly always recorded elsewhere by the same answer and came back as a
+  duplicate). Only a source message left with no confirmed outcome at all waits for a manager (one entry per message,
+  named after the items). A change the update model gave a name of its own (other work written on a listed item) is
+  checked as new work;
 - new work the model says the messages do not give waits for a manager instead of entering the progress.
 
 What a message means stays the model's call; code only reads the yes / no answers. Nothing is matched by words.
@@ -19,7 +23,7 @@ import logging
 from typing import Optional
 
 from open_webui.tracker import llm
-from open_webui.tracker.schema import STATUSES, NewItem, PendingItem, new_item_id
+from open_webui.tracker.schema import NewItem, PendingItem, new_item_id
 
 log = logging.getLogger(__name__)
 
@@ -55,8 +59,7 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
   nó, là việc khác.
 - Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận / tự báo việc của mình); người được
   hỏi ý kiến, được báo cáo, người liên hệ phía khách hàng, khách hàng hay bên ngoài mà việc đang chờ ("chờ VTB lên
-  lịch"), trợ lý AI không phải người phụ trách. Tin nêu tên người kèm nhóm ("PIC: Nam team SOC") thì người phụ
-  trách là người đó; ghi cả nhóm là sai. Người và hạn phải gắn với chính việc
+  lịch"), trợ lý AI không phải người phụ trách. Người và hạn phải gắn với chính việc
   này trong câu, không phải của một việc khác được nhắc trong cùng tin.
 - Hạn là lúc việc phải xong, không phải ngày gửi tin hay ngày bắt đầu. Việc diễn ra vào một lúc định sẵn (phỏng vấn,
   họp, gặp khách, dự đào tạo) thì lúc đó là hạn. Khi phần còn lại của việc được dời sang ngày mới, ngày mới là hạn.
@@ -73,8 +76,6 @@ Trả về đúng một JSON chỉ với các mục có trong đề xuất, vi�
 KEY_HELP = {
     'la_viec': '"la_viec": true|false (tin giao hoặc ghi nhận việc này cho người, kể cả qua trợ lý AI)',
     'cung_viec': '"cung_viec": true|false (tin nói về chính việc đang có ở trên)',
-    'ten_moi': '"ten_moi": "tên việc riêng chép đúng như trong tin, bỏ phần báo trạng thái (Đã hoàn thành…)" hoặc null',
-    'trang_thai_dung': '"trang_thai_dung": "chua_bat_dau|dang_lam|bi_chan|tam_dung|hoan_thanh" hoặc null (trạng thái tin nói về việc này)',
     'ten': '"ten": true|false',
     'nguoi': '"nguoi": true|false',
     'han': '"han": true|false',
@@ -82,7 +83,6 @@ KEY_HELP = {
     'tien_do': '"tien_do": true|false',
     'go_vuong': '"go_vuong": true|false',
     'vuong_mac': '"vuong_mac": true|false',
-    'nguoi_ten': '"nguoi_ten": ["tên người làm chép đúng như trong tin"] hoặc []',
 }
 
 
@@ -140,10 +140,8 @@ def _answer_schema(keys: list[str]) -> dict:
     "trang_thati" for "trang_thai", and a cancelling it had confirmed was dropped as not confirmed. The reason comes
     first: written after the answers, it once said "two different pieces of work" next to cung_viec true
     (vncert26105 M6)."""
-    kinds = {'ten_moi': {'type': ['string', 'null']}, 'nguoi_ten': {'type': 'array', 'items': {'type': 'string'}},
-             'trang_thai_dung': {'anyOf': [{'type': 'string', 'enum': list(STATUSES)}, {'type': 'null'}]}}
     fields = {'ly_do': {'type': 'string'}}
-    fields.update({k: kinds.get(k, {'type': 'boolean'}) for k in keys})
+    fields.update({k: {'type': 'boolean'} for k in keys})
     return {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
 
 
@@ -159,9 +157,8 @@ async def _ask(prompt: str, keys: list[str]) -> Optional[dict]:
         return None
 
 
-def _questions(entry, item, sender: str, siblings: tuple = ()) -> tuple[list[str], list[str]]:
-    """The proposal lines and the answer keys for one proposed new item (item None) or change. siblings: the names
-    of the new work proposed from the same messages (a change about other work is not that work again)."""
+def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
+    """The proposal lines and the answer keys for one proposed new item (item None) or change."""
     lines, keys = [], []
     if item is None:
         lines.append(f'- Việc: {entry.ten}  → la_viec')
@@ -172,26 +169,11 @@ def _questions(entry, item, sender: str, siblings: tuple = ()) -> tuple[list[str
         if entry.ten and entry.ten.strip() != item.ten.strip():
             lines.append(f'- Việc đó đổi tên thành: {entry.ten}  → ten')
             keys.append('ten')
-        else:
-            # Without a name of its own, a change about other work could only wait; the message may name that work
-            # (a row of a plan table): the model copies the name, code checks it is written there.
-            # vncert26105 M8: the new work was proposed, and the same sentence came back here as more new work.
-            already = ('; tin này đã được ghi cho các việc: ' + '; '.join(f'"{n}"' for n in siblings)
-                       + ' (không chép lại các việc đó, ghi null)') if siblings else ''
-            lines.append('- Nếu tin không nói về việc đang có mà nêu một việc riêng (ví dụ một dòng trong bảng kế '
-                         f'hoạch): tên việc đó, chép đúng như trong tin{already}  → ten_moi')
-            keys.append('ten_moi')
     owners = _owner_text(entry.giao_cho, sender)
     if owners:
         replace = item is not None and entry.giao_cho is not None and entry.giao_cho.thay_the
         lines.append(f'- Người phụ trách{" (thay người cũ)" if replace else ""}: {owners}  → nguoi')
         keys.append('nguoi')
-        if entry.giao_cho.kieu in ('chuc_vu', 'ca_nhom'):
-            # vncert26105 M4 "PIC: Quyết team EDR" given to the team "EDR": the model names the person, code checks
-            # the name is written in the message.
-            lines.append('- Tên người làm việc này nếu tin có nêu: tên riêng ở nhãn PIC / người phụ trách, hay tên riêng '
-                         'đứng trước nhóm của họ ("PIC: Long team SOC" là Long), [] khi tin chỉ nêu nhóm  → nguoi_ten')
-            keys.append('nguoi_ten')
     due = _due_text(entry.han, entry.han_gio)
     if due:
         lines.append(f'- Hạn: {due}  → han')
@@ -199,12 +181,6 @@ def _questions(entry, item, sender: str, siblings: tuple = ()) -> tuple[list[str
     if entry.trang_thai:
         lines.append(f'- Trạng thái: {STATUS_WORDS.get(entry.trang_thai, entry.trang_thai)}  → trang_thai')
         keys.append('trang_thai')
-    if entry.trang_thai or item is None:
-        # cahn26124 M7: "Đã hoàn thành chia 160 nhóm" proposed as "đang làm"; the check said no, and the item was
-        # left not started. The status the message gives is asked for, and applied when it differs.
-        lines.append('- Trạng thái tin nói về việc này (khi khác đề xuất hoặc đề xuất không ghi), null nếu tin không '
-                     'nói  → trang_thai_dung')
-        keys.append('trang_thai_dung')
     if entry.tien_do is not None:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
@@ -229,20 +205,6 @@ def _named_in(name, refs: list[str], readable: dict) -> Optional[str]:
     return name[:200] if key and f' {key} ' in folded else None
 
 
-def _named_people(entry, answer: dict, keys: list[str], refs: list[str], readable: dict, counts: dict) -> None:
-    """Work given to a team or everyone while the message names who does it: those people (each name must be
-    written in the source messages), the team kept as the group they were named in."""
-    if 'nguoi_ten' not in keys or entry.giao_cho is None:
-        return
-    names = answer.get('nguoi_ten')
-    names = [n for n in (_named_in(n, refs, readable) for n in (names if isinstance(names, list) else [])) if n]
-    if names:
-        role = entry.giao_cho.chuc_vu if entry.giao_cho.kieu == 'chuc_vu' else None
-        entry.giao_cho = entry.giao_cho.model_copy(update={'kieu': 'ten', 'ten': names, 'chuc_vu': role})
-        answer['nguoi'] = True  # the people the message names: the owner is confirmed as them
-        counts['kiem_tra_nguoi_cu_the'] = counts.get('kiem_tra_nguoi_cu_the', 0) + 1
-
-
 def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> None:
     dropped = []
     if 'nguoi' in keys and not _confirmed(answer, 'nguoi'):
@@ -256,12 +218,6 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> Non
     if 'trang_thai' in keys and not _confirmed(answer, 'trang_thai'):
         entry.trang_thai = None
         dropped.append('trang_thai')
-    stated = answer.get('trang_thai_dung') if 'trang_thai_dung' in keys else None
-    if stated in STATUSES and entry.trang_thai is None:
-        # Applied only where no proposed status stands (not proposed, or not confirmed): a confirmed one (a
-        # cancelling included) is never replaced.
-        entry.trang_thai = stated
-        counts['kiem_tra_sua_trang_thai'] = counts.get('kiem_tra_sua_trang_thai', 0) + 1
     if 'tien_do' in keys and not _confirmed(answer, 'tien_do'):
         entry.tien_do = None
         dropped.append('tien_do')
@@ -331,13 +287,7 @@ async def check_delta(
     async def one(entry, item):
         refs = [r for r in entry.nguon if r in readable] or list(readable)
         sender = readable[refs[0]].user_name if refs else ''
-        # What else the same message records: its new work and the other items it changes (cahn26124 M7: the item
-        # "Hoàn thành chia 160 nhóm" was updated, and the same sentence came back as new work from another change).
-        siblings = () if item is None else tuple(dict.fromkeys(
-            [n.ten for n in delta.hang_muc_moi if set(n.nguon) & set(refs)]
-            + [items_by_id[c.id].ten for c in delta.cap_nhat
-               if c is not entry and c.id != item.id and c.id in items_by_id and set(c.nguon) & set(refs)]))
-        lines, keys = _questions(entry, item, sender, siblings)
+        lines, keys = _questions(entry, item, sender)
         target = ''
         if item is not None:
             details = ''.join(f'\n  · {d}' for d in (item.chi_tiet or [])[:DETAIL_LINES])
@@ -366,8 +316,8 @@ async def check_delta(
 
     pending: list[dict] = []
     drop_new, drop_changes, become_new = set(), set(), []
-    recorded: set = set()  # messages with a confirmed change
-    unclear: dict[tuple, list] = {}  # source messages -> the items they might change (one waiting entry per message)
+    recorded: set = set()  # messages with a confirmed outcome (a confirmed change or a kept new item)
+    unclear: dict[tuple, list] = {}  # source messages -> the items they might change
 
     def settle_new(entry, refs, keys, answer) -> None:
         if _denied(answer, 'la_viec'):
@@ -377,7 +327,6 @@ async def check_delta(
             pending.append(_waiting(entry.ten, refs, ref_map, day, f'Kiểm tra lại: tin không giao việc này ({why})', owners))
             counts['kiem_tra_khong_phai_viec'] = counts.get('kiem_tra_khong_phai_viec', 0) + 1
             return
-        _named_people(entry, answer, keys, refs, readable, counts)
         _drop_unconfirmed(entry, answer, keys, counts)
 
     for entry, item, refs, keys, answer in await asyncio.gather(*(one(entry, item) for entry, item in todo)):
@@ -388,52 +337,40 @@ async def check_delta(
             continue
         if not _confirmed(answer, 'cung_viec'):
             drop_changes.add(id(entry))
-            title = entry.ten if entry.ten and entry.ten.strip() != item.ten.strip() else None
-            if not title and _denied(answer, 'cung_viec'):
-                title = _named_in(answer.get('ten_moi'), refs, readable)
-                from open_webui.tracker.schema import normalize_key
-
-                if title and normalize_key(title) in {normalize_key(n.ten) for n in delta.hang_muc_moi}:
-                    title = None  # the same work is already proposed as new
-            if title and _denied(answer, 'cung_viec'):
-                # Other work than the item it was written on: new work. Its values were judged against the wrong
-                # item, so it is checked again below as the new work it is.
+            if entry.ten and entry.ten.strip() != item.ten.strip() and _denied(answer, 'cung_viec'):
+                # The update model named other work and wrote it on a listed item: that work, asked about as new
+                # work (its values were judged against the wrong item).
                 become_new.append(NewItem(
-                    ten=title, han=entry.han, han_gio=entry.han_gio, trang_thai=entry.trang_thai, tien_do=entry.tien_do,
+                    ten=entry.ten, han=entry.han, han_gio=entry.han_gio, trang_thai=entry.trang_thai, tien_do=entry.tien_do,
                     vuong_mac=entry.vuong_mac, nguon=list(entry.nguon), giao_cho=entry.giao_cho,
                     ket_qua=entry.ket_qua, tiep_theo=entry.tiep_theo, dau_ra=entry.dau_ra, phoi_hop=list(entry.phoi_hop),
                 ))
                 counts['kiem_tra_tach_viec_moi'] = counts.get('kiem_tra_tach_viec_moi', 0) + 1
             else:
                 owners = list(entry.giao_cho.ten) if entry.giao_cho else []
-                unclear.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners,
-                                                             _denied(answer, 'cung_viec')))
+                unclear.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners))
                 counts['kiem_tra_khong_ro_viec'] = counts.get('kiem_tra_khong_ro_viec', 0) + 1
             continue
-        _named_people(entry, answer, keys, refs, readable, counts)
         _drop_unconfirmed(entry, answer, keys, counts)
         recorded.update(refs)
 
-    # Work split off a wrong item, asked about as new work.
+    # Work named on a wrong item, asked about as new work.
     for entry, item, refs, keys, answer in await asyncio.gather(*(one(new, None) for new in become_new)):
         if note(entry, item, refs, answer):
             settle_new(entry, refs, keys, answer)
 
-    # Changes not surely about their item: one waiting entry per message, naming the items it might change.
+    # Changes not about their item are dropped. A message left with no confirmed outcome at all waits for a manager:
+    # one entry per message, named after the items it might change, the message in the details.
     kept_new = [n for n in [*delta.hang_muc_moi, *become_new] if id(n) not in drop_new]
     recorded.update(r for n in kept_new for r in n.nguon)
     for refs, guesses in unclear.items():
-        if refs and set(refs) <= recorded and all(denied for *_, denied in guesses):
-            # The check says the message is not about these items, and what the message does say is recorded
-            # (vncert26105 M8: its new work was kept; "may update the perf check" only made a waiting entry nobody
-            # could act on).
-            counts['kiem_tra_bo_khong_ro'] = counts.get('kiem_tra_bo_khong_ro', 0) + 1
+        if refs and set(refs) <= recorded:
+            counts['kiem_tra_bo_thay_doi'] = counts.get('kiem_tra_bo_thay_doi', 0) + 1
             continue
         text = ' '.join((readable[refs[0]].content or '').split())[:300] if refs else ''
-        names = '; '.join(f'"{name}"' for name, *_ in guesses)
-        reasons = ' | '.join(why for _, why, *_ in guesses if why)
-        owners = list(dict.fromkeys(o for _, _, people, _ in guesses for o in people))
-        # Named after the items; the message itself goes in the details.
+        names = '; '.join(f'"{name}"' for name, _, _ in guesses)
+        reasons = ' | '.join(why for _, why, _ in guesses if why)
+        owners = list(dict.fromkeys(o for _, _, people in guesses for o in people))
         pending.append(_waiting(f'Có thể cập nhật {names}', list(refs), ref_map, day,
                                 f'Kiểm tra lại: chưa chắc tin nói về việc này ({reasons})', owners,
                                 details=[f'Tin: {text}'] if text else None))

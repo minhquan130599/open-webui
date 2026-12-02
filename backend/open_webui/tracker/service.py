@@ -670,7 +670,7 @@ def _closed_as_relations(delta, archive, open_items=()) -> None:
             # Without a name of its own the work is the closed one's (test-k9-meo M12 became an item named "việc đã
             # đóng").
             ten=change.ten or closed_name or 'việc đã đóng', viec_cu=change.id, quan_he=change.quan_he or 'cung_viec',
-            han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai or 'dang_lam', tien_do=change.tien_do,
+            han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai, tien_do=change.tien_do,
             vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho,
         ))
     delta.cap_nhat = kept
