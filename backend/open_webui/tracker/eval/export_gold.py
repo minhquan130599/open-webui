@@ -58,6 +58,87 @@ async def row_texts(file_ids: set) -> dict:
     return out
 
 
+def _key(text: str) -> str:
+    import re, unicodedata
+    text = unicodedata.normalize('NFD', (text or '').lower()).replace('đ', 'd')
+    text = ''.join(c for c in text if unicodedata.category(c) != 'Mn')
+    return re.sub(r'[^a-z0-9]+', ' ', text).strip()
+
+
+def _words(text: str) -> set:
+    return {w for w in _key(text).split() if len(w) > 1}
+
+
+def _like(a: str, b: str) -> float:
+    x, y = _words(a), _words(b)
+    return len(x & y) / max(1, min(len(x), len(y)))
+
+
+async def file_sources(file_ids: set) -> dict:
+    """file id -> {'name', 'lines': the file's text lines, 'quotes': [{ten, trich_dan, trang, dong, khoa}] from the
+    newest cached reading of the file}."""
+    from open_webui.models.files import Files
+    out = {}
+    async with get_async_db_context() as db:
+        for fid in file_ids:
+            rows = (await db.execute(text("SELECT id, data::text FROM tracker_item WHERE source_type = 'file_tasks' "
+                                          "AND id LIKE 'tasks:%' AND source_ids::text LIKE :f"), {'f': f'%{fid}%'})).all()
+            quotes = []
+            if rows:
+                newest = max(rows, key=lambda r: int(r[0].split(':')[1][1:]) if r[0].split(':')[1][1:].isdigit() else 0)
+                data = json.loads(newest[1] or '{}')
+                quotes = [{k: i.get(k) for k in ('ten', 'trich_dan', 'trang', 'dong', 'khoa', 'sheet')} for i in data.get('items') or []]
+            out[fid] = {'quotes': quotes, 'lines': []}
+    for fid in file_ids:
+        try:
+            f = await Files.get_file_by_id(fid)
+            content = ((f.data or {}).get('content') or '') if f else ''
+            out[fid]['lines'] = [l.strip() for l in content.split('\n') if l.strip()]
+        except Exception as error:
+            print('content', fid, error, file=sys.stderr)
+    return out
+
+
+def quotes_for(entry: dict, fids: list, sources: dict, fname: dict) -> list:
+    """Where in the file the item comes from: the quote the reading kept (matched by the item's table key, else by
+    name) with the lines around it in the file's text; without a quote, the file lines closest to the item."""
+    out = []
+    for fid in fids:
+        src = sources.get(fid) or {}
+        keys = {s.split('#')[0] for s in entry.get('nguon') or entry.get('tin_lien_quan') or [] if s.startswith('table:')}
+        best, score = None, 0.0
+        for q in src.get('quotes') or []:
+            if q.get('khoa') and q['khoa'].split('#')[0] in keys:
+                best, score = q, 9
+                break
+            s = _like(entry.get('ten') or '', q.get('ten') or '')
+            if s > score:
+                best, score = q, s
+        lines = src.get('lines') or []
+        quote = best.get('trich_dan') if best and score >= 0.5 else ''
+        at = None
+        if quote:
+            # The quote's own words, found on one line (a table cell may be split over lines: the line that holds
+            # most of the quote, when it holds nearly all of a long enough part of it).
+            qk = _key(quote)
+            at = next((n for n, l in enumerate(lines) if qk and qk in _key(l)), None)
+            if at is None:
+                ranked = sorted(((len(_words(l) & _words(quote)) / max(1, len(_words(l))), n) for n, l in enumerate(lines)
+                                 if len(_words(l)) >= 4), reverse=True)
+                at = ranked[0][1] if ranked and ranked[0][0] >= 0.8 else None
+        else:
+            want = ' '.join([entry.get('ten') or '', *(entry.get('chi_tiet') or [])[:2]])
+            ranked = sorted(((_like(want, l), n) for n, l in enumerate(lines) if len(_words(l)) >= 4), reverse=True)
+            at = ranked[0][1] if ranked and ranked[0][0] >= 0.6 else None
+        context = lines[max(0, at - 1): at + 3] if at is not None else []
+        where = ''
+        if best and score >= 0.5:
+            where = (f'trang {best["trang"]}' if best.get('trang') else '') or (f'dòng {best["dong"]}' if best.get('dong') else '')
+        if quote or context:
+            out.append({'file': fname.get(fid, '?'), 'where': where, 'quote': quote or '', 'context': [c[:400] for c in context]})
+    return out
+
+
 async def channel(name: str, source: str) -> dict:
     async with get_async_db_context() as db:
         cid = (await db.execute(text('SELECT id FROM channel WHERE name = :n'), {'n': name})).scalar()
@@ -86,6 +167,7 @@ async def channel(name: str, source: str) -> dict:
     fname = {f['id']: f['name'] for m in msgs for f in m['files']}
     file_ids = {s[5:] for e in [*items, *waiting] for s in (e.get('nguon') or e.get('tin_lien_quan') or []) if s.startswith('file:')}
     cells = await row_texts(file_ids)
+    fsrc = await file_sources(file_ids)
 
     def entry(e, i, kind):
         src = e.get('nguon') or e.get('tin_lien_quan') or []
@@ -100,7 +182,8 @@ async def channel(name: str, source: str) -> dict:
                         rows.append({'file': fname.get(fid, ''), 'sheet': sheet, 'row': int(n), 'text': cells[(fid, sheet, int(n))]})
         out = {k: e.get(k) for k in FIELDS}
         out.update(key=f'{kind}{i}', kind=kind, nguon=src, msgs=[num[s[4:]] for s in src if s.startswith('msg:') and s[4:] in num],
-                   files=[fname.get(f, '?') for f in fids], rows=rows, ly_do=e.get('ly_do'))
+                   files=[fname.get(f, '?') for f in fids], rows=rows, ly_do=e.get('ly_do'),
+                   quotes=[] if rows else quotes_for(e, fids, fsrc, fname))
         return out
     return {'name': name, 'id': cid, 'proposal': label, 'messages': msgs,
             'items': [entry(e, i, 'V') for i, e in enumerate(items, 1)],
