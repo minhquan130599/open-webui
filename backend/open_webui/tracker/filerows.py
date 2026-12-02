@@ -86,10 +86,13 @@ Dòng nào là việc cần theo dõi? {note}
   "file công việc của tôi"); "named" khi tin hoặc tên tệp nêu đây là kế hoạch / việc của người hoặc nhóm khác ("file công
   việc của nhân sự A", "KHCV_Tháng 12_A") ("names" chép đúng như trong tin hoặc tên tệp); "none" khi không rõ. Người
   phối hợp không phải người được giao.
+- "message_values": dòng mà tin nhắn gửi kèm nói rõ hạn hoặc người phụ trách khác với tệp (tin là lời người gửi, mới
+  hơn tệp: "cập nhật deadline cho KH-04 là 20/11") -> {{"f3": {{"han": "YYYY-MM-DD", "han_goc": "chép đúng chữ ngày
+  trong tin", "phu_trach": ["tên như trong tin"]}}}}; chỉ ghi phần tin nói, cho đúng việc của dòng đó; {{}} khi không có.
 Chỉ ghi mã dòng và id, không chép lại nội dung. Trả về JSON đúng thứ tự:
 {{"reason": "...", "owner_if_missing": {{"type": "self|named|none", "names": []}},
  "existing": {{"f3": "<id>"}}, "closed": {{"f4": "<id>"}}, "reopen": {{"f5": "<id>"}}, "new": {{"<đối tượng>": ["f1", "f2"]}},
- "planned": {{"<đối tượng>": ["f6"]}}}}"""
+ "planned": {{"<đối tượng>": ["f6"]}}, "message_values": {{}}}}"""
 
 # One listed item that several rows went to, or a row of one person's plan that went to another person's item: a
 # small question with only that item and those rows, so the model compares them closely instead of among 30 rows and
@@ -446,7 +449,80 @@ async def choose_rows(
                 results[i]['decided'][ref] = ('existing', item_id) if label == chosen else ('new', '')
 
         await asyncio.gather(*(verify(item_id, places) for item_id, places in clashes.items()))
+    await _same_as_message_items(results, items, name, channel, sender, message)
     return results
+
+
+# A row the model made new work while an item written from messages (no file row behind it) is close in meaning: the
+# same work told twice, once in chat and once in the plan ("khảo sát nhanh lại sau sự cố CG10115" / "kiểm tra kết quả
+# xử lý sự cố CG10115, kiểm tra nhanh qua điện thoại"). Closeness (embeddings, else shared words) only picks the pairs
+# worth asking; the model says whether the row is that item. Asked for the closest pairs first, at most SAME_MAX.
+SAME_PROMPT = """Tệp "{name}" gửi vào kênh "{channel}" ({sender}: {message}).
+<du_lieu>
+Dòng trong tệp: {row}
+Việc đang có, ghi từ tin nhắn trước đó: {item}
+</du_lieu>
+Dòng này có CHÍNH LÀ việc đang có không (cùng một việc của cùng đối tượng, chỉ khác cách viết, hoặc tệp ghi thêm hạn /
+trạng thái mới)? Bước khác, việc khác của cùng khách hàng, hay việc của người khác thì không.
+Trả về đúng một JSON: {{"chinh_la": true|false, "ly_do": "một câu"}}"""
+SAME_MAX = 12
+
+
+def _item_detail_line(item: WorkItem) -> str:
+    details = '; '.join(_clip(d, 120) for d in item.chi_tiet[:3])
+    return ' | '.join([_clip(item.ten, 160), 'phụ trách: ' + (', '.join(item.phu_trach) or '-'), 'hạn: ' + (item.han or '-'),
+                       item.trang_thai, *(['chi tiết: ' + details] if details else [])])
+
+
+async def _same_as_message_items(results: list[dict], items: list[WorkItem], name: str, channel: str, sender: str,
+                                 message: str) -> None:
+    from open_webui.tracker import relevance
+    from open_webui.tracker.schema import _words
+
+    taken = {value for r in results for kind, value in r['decided'].values() if kind == 'existing'}
+    chat_items = [i for i in items if i.id not in taken and not any(s.startswith(('table:', 'file:')) for s in i.nguon)]
+    new_rows = [(n, ref) for n, r in enumerate(results) for ref, (kind, _) in r['decided'].items() if kind == 'new']
+    if not chat_items or not new_rows:
+        return
+    queries = [' '.join([results[n]['refs'][ref].get('ten') or '', results[n]['refs'][ref].get('trich') or ''])
+               for n, ref in new_rows]
+    texts = [item_text(i) for i in chat_items]
+    scores = await relevance._matrix(texts, queries)
+    pairs = []
+    for q, place in enumerate(new_rows):
+        if scores is not None:
+            best = int(scores[:, q].argmax())
+            pairs.append((float(scores[best, q]), place, chat_items[best]))
+        else:
+            asked = _words(queries[q])
+            shared = [len(_words(t) & asked) / max(1, min(len(asked), len(_words(t)))) for t in texts]
+            best = max(range(len(texts)), key=shared.__getitem__)
+            if shared[best] > 0:
+                pairs.append((shared[best], place, chat_items[best]))
+    pairs = sorted(pairs, key=lambda p: p[0], reverse=True)[:SAME_MAX]
+    if not pairs:
+        return
+    semaphore = asyncio.Semaphore(VERIFY_PARALLEL)
+
+    async def ask(place, item):
+        n, ref = place
+        prompt = SAME_PROMPT.format(name=name, channel=channel, sender=sender, message=_clip(message, 300) or '(không có chữ)',
+                                    row=row_line('r1', results[n]['refs'][ref]), item=_item_detail_line(item))
+        async with semaphore:
+            return place, item, await _ask(prompt, 300)
+
+    said_same: dict[str, list] = {}
+    for place, item, answer in await asyncio.gather(*(ask(place, item) for _, place, item in pairs)):
+        n, ref = place
+        results[n].setdefault('verify', []).append(
+            {'kieu': 'dong_moi_voi_viec_tu_tin', 'viec': item.id, 'dong': results[n]['refs'][ref].get('key') or ref,
+             'tra_loi': answer})
+        if answer.get('chinh_la') is True or str(answer.get('chinh_la')).strip().lower() == 'true':
+            said_same.setdefault(item.id, []).append(place)
+    for item_id, places in said_same.items():
+        if len(places) == 1:  # two rows that both "are" the item: neither is taken, both stay new work
+            n, ref = places[0]
+            results[n]['decided'][ref] = ('existing', item_id)
 
 
 _OWNER_KINDS = {'self': 'tu_nhan', 'named': 'ten', 'none': 'khong_ro'}
@@ -477,6 +553,39 @@ def _missing_owner(
     return resolved if resolved.names else None
 
 
+def _with_message_values(refs: dict, answers: list[dict], said: str, counts: dict) -> dict:
+    """The rows with what the message sent with the file says instead of the file (a deadline or owner it changes):
+    the sender's words are newer than the file. A value is taken only when it is written in the message (the date as
+    the model copied it, each name); what the message means stays the model's call."""
+    from open_webui.tracker.extract import _checked_date, _written_in
+
+    folded = f' {normalize_key(said)} '
+    out = dict(refs)
+    for answer in answers:
+        values = answer.get('message_values') if isinstance(answer, dict) else None
+        if not isinstance(values, dict):
+            continue
+        for ref, value in values.items():
+            ref = _ref(ref)
+            if ref not in out or not isinstance(value, dict):
+                continue
+            row = dict(out[ref])
+            due, rejected = _checked_date(value.get('han'), value.get('han_goc'), folded)
+            if due and due != row.get('han'):
+                row['han'] = due
+                counts['message_values'] = counts.get('message_values', 0) + 1
+            elif rejected:
+                counts['message_values_rejected'] = counts.get('message_values_rejected', 0) + 1
+            names = [' '.join(str(n).split()) for n in value.get('phu_trach') or [] if str(n).strip()]
+            if names and all(_written_in(n, folded) for n in names):
+                row['phu_trach'] = names
+                counts['message_values'] = counts.get('message_values', 0) + 1
+            elif names:
+                counts['message_values_rejected'] = counts.get('message_values_rejected', 0) + 1
+            out[ref] = row
+    return out
+
+
 def _give(item: WorkItem, owners: 'assign.Resolved') -> None:
     item.phu_trach, item.phu_trach_links = list(owners.names), dict(owners.links)
     item.nhom, item.ben_ngoai, item.doi_nhom = owners.group, list(owners.external), list(owners.teams)
@@ -503,6 +612,7 @@ def apply_choices(
     for choice in choices:
         refs, answer = choice['refs'], choice['answer'] or {}
         owners = _missing_owner(answer, said, sender_id, ctx, around)
+        refs = _with_message_values(refs, [answer, choice.get('recheck') or {}], said, counts)
         if 'decided' in choice:
             decided, unresolved = choice['decided'], choice.get('unresolved') or {}
         else:

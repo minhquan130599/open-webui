@@ -58,6 +58,7 @@ Trả về đúng một JSON chỉ với các mục có trong đề xuất: {{{k
 KEY_HELP = {
     'la_viec': '"la_viec": true|false (tin giao hoặc ghi nhận việc này cho người, kể cả qua trợ lý AI)',
     'cung_viec': '"cung_viec": true|false (tin nói về chính việc đang có ở trên)',
+    'ten_moi': '"ten_moi": "tên việc riêng chép đúng như trong tin" hoặc null',
     'ten': '"ten": true|false',
     'nguoi': '"nguoi": true|false',
     'han': '"han": true|false',
@@ -138,6 +139,12 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
         if entry.ten and entry.ten.strip() != item.ten.strip():
             lines.append(f'- Việc đó đổi tên thành: {entry.ten}  → ten')
             keys.append('ten')
+        else:
+            # Without a name of its own, a change about other work could only wait; the message may name that work
+            # (a row of a plan table): the model copies the name, code checks it is written there.
+            lines.append('- Nếu tin không nói về việc đang có mà nêu một việc riêng (ví dụ một dòng trong bảng kế '
+                         'hoạch): tên việc đó, chép đúng như trong tin  → ten_moi')
+            keys.append('ten_moi')
     owners = _owner_text(entry.giao_cho, sender)
     if owners:
         replace = item is not None and entry.giao_cho is not None and entry.giao_cho.thay_the
@@ -154,6 +161,19 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
     return lines, keys
+
+
+def _named_in(name, refs: list[str], readable: dict) -> Optional[str]:
+    """The name the model copied for other work, kept only when it is written in the source messages (accents, case
+    and punctuation aside)."""
+    from open_webui.tracker.schema import normalize_key
+
+    name = ' '.join(str(name or '').split())
+    if not name or name.lower() in ('null', 'none'):
+        return None
+    folded = ' ' + ' '.join(normalize_key('\n'.join([readable[r].content or '', *readable[r].attachments])) for r in refs) + ' '
+    key = normalize_key(name)
+    return name[:200] if key and f' {key} ' in folded else None
 
 
 def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> None:
@@ -262,6 +282,8 @@ async def check_delta(
         if not _confirmed(answer, 'cung_viec'):
             drop_changes.add(id(entry))
             title = entry.ten if entry.ten and entry.ten.strip() != item.ten.strip() else None
+            if not title and _denied(answer, 'cung_viec'):
+                title = _named_in(answer.get('ten_moi'), refs, readable)
             if title and _denied(answer, 'cung_viec'):
                 # Other work than the item it was written on: new work. Its values were judged against the wrong
                 # item, so it is checked again below as the new work it is.

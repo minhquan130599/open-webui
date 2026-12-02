@@ -124,3 +124,22 @@ def test_an_unreadable_check_leaves_the_proposal_as_it_was():
     pending, counts, record = _run(delta, {})
     assert delta.hang_muc_moi[0].han == '2026-12-03' and pending == []
     assert counts['kiem_tra_loi'] == 1 and record[0]['kiem_tra'][0]['loi']
+
+
+def test_a_change_on_the_wrong_item_becomes_the_work_the_message_names():
+    # A row of a plan table read as a change of another item, without a name: the check copies the name from the
+    # message; it is kept only when written there, then checked as new work.
+    change = ItemChange(id='i14', han='2026-12-05', nguon=['m1'], giao_cho=Assignment(ten=['Vương Bá Tuấn']))
+    delta = _changes(change)
+    pending, counts, _ = _run(delta, {
+        'cập nhật việc đang có': {'cung_viec': False, 'ten_moi': 'cập nhật lại report theo mẫu mới', 'han': False},
+        '- Việc: cập nhật lại report': {'la_viec': True, 'nguoi': True, 'han': False},
+    }, [M14])
+    assert delta.cap_nhat == [] and pending == []
+    new = delta.hang_muc_moi[0]
+    assert new.ten == 'cập nhật lại report theo mẫu mới' and new.giao_cho.ten == ['Vương Bá Tuấn'] and new.han is None
+    # A name the message does not write: nothing is made, the message waits for a manager.
+    delta = _changes(ItemChange(id='i14', han='2026-12-05', nguon=['m1']))
+    pending, _, _ = _run(delta, {'cập nhật việc đang có': {'cung_viec': False, 'ten_moi': 'Soạn hợp đồng', 'han': False}},
+                         [M14])
+    assert delta.hang_muc_moi == [] and len(pending) == 1

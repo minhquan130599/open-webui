@@ -506,3 +506,59 @@ def test_items_show_where_they_come_from():
     chat, _ = build_update_messages('c', state, [early, late], dt.UTC, 500, late.created_at)
     text = chat[1]['content']
     assert '#plan' in text and 'từ m2 (tệp đính kèm)' in text and 'tạo 2026-11-20' in text
+
+
+def test_the_message_sent_with_a_file_wins_over_the_file():
+    row = {**_rows(1)[0], 'han': '2026-11-19'}
+    item = WorkItem(id='e1', ten='Bước 1', han='2026-11-20', nguon=['msg:old'])
+    state = ProjectState(hang_muc=[item])
+    said = 'Đọc file kế hoạch. Cập nhật deadline cho Bước 1 là 20/11, nhân sự Vũ Việt Tiến\nKH.csv'
+    answer = {'existing': {'f1': 'e1'},
+              'message_values': {'f1': {'han': '2026-11-20', 'han_goc': '20/11', 'phu_trach': ['Vũ Việt Tiến']}}}
+    counts = filerows.apply_choices(state, [{'refs': {'f1': row}, 'answer': answer}], 'm', '2026-11-19', _ctx(), 'u3',
+                                    said=said)
+    assert item.han == '2026-11-20' and item.phu_trach == ['Vũ Việt Tiến'] and counts['message_values'] == 2
+    # A value the message does not write is not taken: the file's row stands.
+    answer = {'existing': {'f1': 'e1'},
+              'message_values': {'f1': {'han': '2026-11-25', 'han_goc': '25/11', 'phu_trach': ['Hoàng Thu Hà']}}}
+    counts = filerows.apply_choices(state, [{'refs': {'f1': row}, 'answer': answer}], 'm2', '2026-11-20', _ctx(), 'u3',
+                                    said='Gửi kế hoạch mới\nKH.csv')
+    assert item.han == '2026-11-19' and counts['message_values_rejected'] == 2
+
+
+def test_a_new_row_that_is_work_told_in_chat_is_asked_about(monkeypatch):
+    import asyncio
+
+    from open_webui.tracker import relevance
+
+    rows = service._file_candidates([{'file_id': 'f-1', 'name': 'KH.csv', 'items': [
+        {'ten': 'Kiểm tra kết quả xử lý sự cố cho khách CG10115', 'trich_dan': 'KH-03-04 | kiểm tra nhanh qua điện thoại',
+         'dong': 10, 'khoa': 'table:CSV:KH-03-04#1', 'xac_minh': True, 'han': '2026-12-25'},
+        {'ten': 'Thiết kế quick survey cho Pentest', 'trich_dan': 'KH-06-01', 'dong': 17, 'khoa': 'table:CSV:KH-06-01#1',
+         'xac_minh': True}]}], [], 0, frozenset())
+    items = [
+        WorkItem(id='c1', ten='Khảo sát nhanh lại sau khi xử lý sự cố qua điện thoại (CG10115)', nguon=['msg:a']),
+        # Read from a file earlier: the row prompt already compared it, never asked again here.
+        WorkItem(id='t1', ten='Thiết kế quick survey', nguon=['msg:b', 'file:f-0', 'table:CSV:KH-06-01#1']),
+    ]
+    asked = []
+
+    async def fake_ask(prompt, max_tokens):
+        asked.append(prompt)
+        if 'CHÍNH LÀ việc đang có không' in prompt:
+            assert 'Khảo sát nhanh lại' in prompt and 'Thiết kế quick survey' not in prompt.split('Việc đang có')[1]
+            return {'chinh_la': 'CG10115' in prompt.split('Dòng trong tệp')[1].split('\n')[0], 'ly_do': '...'}
+        return {'new': {'': ['f1', 'f2']}}
+
+    async def no_neighbours(items, part):
+        return list(range(len(items)))
+
+    async def no_embeddings(texts, queries):
+        return None
+
+    monkeypatch.setattr(filerows, '_ask', fake_ask)
+    monkeypatch.setattr(filerows, '_neighbours', no_neighbours)
+    monkeypatch.setattr(relevance, '_matrix', no_embeddings)
+    choices = asyncio.run(filerows.choose_rows('c', 'KH.csv', {'type': 'task_list'}, rows, items, 's', 'm'))
+    assert choices[0]['decided'] == {'f1': ('existing', 'c1'), 'f2': ('new', '')}
+    assert choices[0]['verify'] and all(v['viec'] == 'c1' for v in choices[0]['verify'])
