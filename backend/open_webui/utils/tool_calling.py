@@ -359,7 +359,12 @@ def final_answer_payload(payload):
     The tool list is left out, not sent empty: vLLM (and OpenAI) refuse `tools: []` ("`tools` must not be an empty
     array"), which ended the answer with that error instead of the final answer. tool_choice goes with it, since
     it may only be sent together with tools. The tool calls already in the messages stay valid without the list.
+
+    The request to answer is the last user turn, not a system message: system messages are merged into the first
+    one before sending (normalize_messages_for_model), where a model deep in a run of tool calls ignored it and
+    wrote one more tool call; with no tools listed the vLLM tool parser dropped that call and the answer came back
+    empty (replayed on S1, 2026-12-02: 3 of 4 empty with the system note, 3 of 3 answered as the last user turn).
     """
     final = {key: value for key, value in payload.items() if key not in ('tools', 'tool_choice', 'parallel_tool_calls')}
-    final['messages'] = [*payload.get('messages', []), {'role': 'system', 'content': FINAL_ANSWER_PROMPT}]
+    final['messages'] = [*payload.get('messages', []), {'role': 'user', 'content': FINAL_ANSWER_PROMPT}]
     return final
