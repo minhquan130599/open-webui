@@ -103,6 +103,8 @@ export const getRemindAccess = (token: string): Promise<RemindAccess> => request
 export const getRemindChannels = (token: string): Promise<{ id: string; name: string; members: number }[]> =>
 	request(token, '/channels');
 export const getRemindChannel = (token: string, id: string): Promise<RemindChannel> => request(token, `/channels/${id}`);
+export const getRemindChannelViews = (token: string, ids: string[]): Promise<RemindChannel[]> =>
+	request(token, '/channels/views', 'POST', { ids });
 export const searchRemindPeople = (token: string, query: string): Promise<{ id: string; name: string; email: string }[]> =>
 	request(token, `/people?query=${encodeURIComponent(query)}`);
 export const getRemindGroups = (token: string): Promise<{ id: string; name: string; members: number | null }[]> =>

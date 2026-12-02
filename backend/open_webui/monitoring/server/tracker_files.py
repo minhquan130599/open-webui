@@ -25,8 +25,8 @@ async def extractions(range: str = '7d'):
     items = await rows(
         """SELECT t.id, t.channel_id, c.name AS channel, t.source_ids, t.created_at / 1000000 AS created_at,
                t.data::jsonb->>'name' AS name, t.data::jsonb->>'kind' AS kind,
-               jsonb_array_length(coalesce(t.data::jsonb->'items', '[]'::jsonb)) AS items,
-               (SELECT count(*) FROM jsonb_array_elements(coalesce(t.data::jsonb->'items', '[]'::jsonb)) AS e(value)
+               jsonb_array_length((CASE WHEN jsonb_typeof(t.data::jsonb->'items') = 'array' THEN t.data::jsonb->'items' ELSE '[]'::jsonb END)) AS items,
+               (SELECT count(*) FROM jsonb_array_elements((CASE WHEN jsonb_typeof(t.data::jsonb->'items') = 'array' THEN t.data::jsonb->'items' ELSE '[]'::jsonb END)) AS e(value)
                  WHERE coalesce((e.value->>'xac_minh')::boolean, false) = false) AS unverified,
                (t.data::jsonb->'report') - 'spec' AS report,
                t.data::jsonb->'report'->>'signature' AS signature
@@ -38,9 +38,9 @@ async def extractions(range: str = '7d'):
     conflicts = await rows(
         """SELECT t.id AS batch_id, t.channel_id, c.name AS channel, t.period_end / 1000000 AS at, e.value AS entry
            FROM tracker_item t LEFT JOIN channel c ON c.id = t.channel_id,
-                jsonb_array_elements(coalesce(t.data::jsonb->'file_tasks', '[]'::jsonb)) AS e(value)
+                jsonb_array_elements((CASE WHEN jsonb_typeof(t.data::jsonb->'file_tasks') = 'array' THEN t.data::jsonb->'file_tasks' ELSE '[]'::jsonb END)) AS e(value)
            WHERE t.source_type = 'message_batch' AND t.created_at >= :start
-             AND jsonb_array_length(coalesce(e.value->'conflicts', '[]'::jsonb)) > 0
+             AND jsonb_array_length((CASE WHEN jsonb_typeof(e.value->'conflicts') = 'array' THEN e.value->'conflicts' ELSE '[]'::jsonb END)) > 0
            ORDER BY t.period_end DESC LIMIT 100""",
         start=start * 1_000_000,
     )
@@ -110,20 +110,20 @@ async def tracked_channels():
     items = await rows(
         """SELECT s.channel_id, c.name AS channel, s.pending_count, s.processed_at / 1000000 AS processed_at,
                s.fail_count, s.last_error, (s.lease_until > :now) AS running, s.force,
-               jsonb_array_length(coalesce(s.state::jsonb->'hang_muc', '[]'::jsonb)) AS open_items,
-               (SELECT count(*) FROM jsonb_array_elements(coalesce(s.state::jsonb->'hang_muc', '[]'::jsonb)) i
-                 WHERE jsonb_array_length(coalesce(i->'phu_trach', '[]'::jsonb)) = 0) AS unassigned_items,
-               (SELECT count(*) FROM jsonb_array_elements(coalesce(s.state::jsonb->'hang_muc', '[]'::jsonb)) i
-                 WHERE jsonb_array_length(coalesce(i->'phu_trach_ids', '[]'::jsonb))
-                     < jsonb_array_length(coalesce(i->'phu_trach', '[]'::jsonb))
-                       - jsonb_array_length(coalesce(i->'ben_ngoai', '[]'::jsonb))
-                       - jsonb_array_length(coalesce(i->'doi_nhom', '[]'::jsonb))) AS unlinked_items,
-               (SELECT count(*) FROM jsonb_array_elements(coalesce(s.state::jsonb->'hang_muc', '[]'::jsonb)) i
-                 WHERE jsonb_array_length(coalesce(i->'doi_nhom', '[]'::jsonb)) > 0) AS team_items,
+               jsonb_array_length((CASE WHEN jsonb_typeof(s.state::jsonb->'hang_muc') = 'array' THEN s.state::jsonb->'hang_muc' ELSE '[]'::jsonb END)) AS open_items,
+               (SELECT count(*) FROM jsonb_array_elements((CASE WHEN jsonb_typeof(s.state::jsonb->'hang_muc') = 'array' THEN s.state::jsonb->'hang_muc' ELSE '[]'::jsonb END)) i
+                 WHERE jsonb_array_length((CASE WHEN jsonb_typeof(i->'phu_trach') = 'array' THEN i->'phu_trach' ELSE '[]'::jsonb END)) = 0) AS unassigned_items,
+               (SELECT count(*) FROM jsonb_array_elements((CASE WHEN jsonb_typeof(s.state::jsonb->'hang_muc') = 'array' THEN s.state::jsonb->'hang_muc' ELSE '[]'::jsonb END)) i
+                 WHERE jsonb_array_length((CASE WHEN jsonb_typeof(i->'phu_trach_ids') = 'array' THEN i->'phu_trach_ids' ELSE '[]'::jsonb END))
+                     < jsonb_array_length((CASE WHEN jsonb_typeof(i->'phu_trach') = 'array' THEN i->'phu_trach' ELSE '[]'::jsonb END))
+                       - jsonb_array_length((CASE WHEN jsonb_typeof(i->'ben_ngoai') = 'array' THEN i->'ben_ngoai' ELSE '[]'::jsonb END))
+                       - jsonb_array_length((CASE WHEN jsonb_typeof(i->'doi_nhom') = 'array' THEN i->'doi_nhom' ELSE '[]'::jsonb END))) AS unlinked_items,
+               (SELECT count(*) FROM jsonb_array_elements((CASE WHEN jsonb_typeof(s.state::jsonb->'hang_muc') = 'array' THEN s.state::jsonb->'hang_muc' ELSE '[]'::jsonb END)) i
+                 WHERE jsonb_array_length((CASE WHEN jsonb_typeof(i->'doi_nhom') = 'array' THEN i->'doi_nhom' ELSE '[]'::jsonb END)) > 0) AS team_items,
                o.name AS owner_name, (o.role = 'pending' OR o.id IS NULL) AS owner_left,
                (SELECT string_agg(mu.name, ', ') FROM channel_member cm JOIN "user" mu ON mu.id = cm.user_id
                  WHERE cm.channel_id = s.channel_id AND cm.role = 'manager' AND cm.is_active) AS managers,
-               jsonb_array_length(coalesce(s.archive::jsonb, '[]'::jsonb)) AS archived_items,
+               jsonb_array_length((CASE WHEN jsonb_typeof(s.archive::jsonb) = 'array' THEN s.archive::jsonb ELSE '[]'::jsonb END)) AS archived_items,
                (SELECT count(*) FROM message m WHERE m.channel_id = s.channel_id) AS messages,
                -- A rebuild under way: messages read so far (up to its own watermark) out of those in the channel.
                (s.rebuild IS NOT NULL) AS rebuilding,
@@ -272,7 +272,7 @@ async def _trace(channel_id: str, item_id: str) -> dict:
             for r in await rows(
                 """SELECT m.id, m.created_at / 1000000 AS created_at, m.content, m.parent_id, u.name AS user_name,
                        (SELECT string_agg(coalesce(f->>'name', f->'file'->>'filename', ''), ', ')
-                          FROM jsonb_array_elements(coalesce(m.data::jsonb->'files', '[]'::jsonb)) f) AS files
+                          FROM jsonb_array_elements((CASE WHEN jsonb_typeof(m.data::jsonb->'files') = 'array' THEN m.data::jsonb->'files' ELSE '[]'::jsonb END)) f) AS files
                    FROM message m LEFT JOIN "user" u ON u.id = m.user_id
                    WHERE m.channel_id = :channel AND m.id = ANY(:ids)""",
                 channel=channel_id,
@@ -298,7 +298,7 @@ async def _trace(channel_id: str, item_id: str) -> dict:
             """SELECT t.id, t.created_at / 1000000 AS created_at, t.data::jsonb->>'name' AS name,
                    t.data::jsonb->>'kind' AS kind, t.data::jsonb->'report'->'spec' AS spec,
                    t.data::jsonb->'report'->'tieu_de_cot' AS titles, e.value AS entry
-               FROM tracker_item t, jsonb_array_elements(coalesce(t.data::jsonb->'items', '[]'::jsonb)) e(value)
+               FROM tracker_item t, jsonb_array_elements((CASE WHEN jsonb_typeof(t.data::jsonb->'items') = 'array' THEN t.data::jsonb->'items' ELSE '[]'::jsonb END)) e(value)
                WHERE t.source_type = 'file_tasks' AND t.source_ids::jsonb ?| CAST(:files AS text[])
                  AND (e.value->>'khoa' = ANY(CAST(:keys AS text[]))
                       OR (cardinality(CAST(:keys AS text[])) = 0 AND e.value->>'ten' = :name))
@@ -594,7 +594,7 @@ async def _active_channels(days: int) -> list:
     return clean(
         await rows(
             """SELECT s.channel_id, c.name AS channel, (s.lease_until > :now) AS running,
-                   jsonb_array_length(coalesce(s.state::jsonb->'hang_muc', '[]'::jsonb)) AS open_items,
+                   jsonb_array_length((CASE WHEN jsonb_typeof(s.state::jsonb->'hang_muc') = 'array' THEN s.state::jsonb->'hang_muc' ELSE '[]'::jsonb END)) AS open_items,
                    (SELECT count(*) FROM message m WHERE m.channel_id = s.channel_id) AS messages,
                    (SELECT max(m.created_at) FROM message m WHERE m.channel_id = s.channel_id) / 1000000 AS last_message
                FROM tracker_state s JOIN channel c ON c.id = s.channel_id

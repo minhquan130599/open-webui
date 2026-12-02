@@ -108,6 +108,19 @@ async def channels(user=Depends(get_verified_user)):
     return out
 
 
+class ViewsForm(BaseModel):
+    ids: list[str]
+
+
+@router.post('/channels/views')
+async def channel_views(form: ViewsForm, user=Depends(get_verified_user)):
+    """Members and roles of many channels in one call (a schedule with many channels, "Select all channels"):
+    the allowed channels are read once and the page redraws once. Channels the user may not remind are left out."""
+    settings = await _maker(user)
+    allowed = {c.id: c for c in await service.allowed_channels(user, settings)}
+    return [await service.channel_view(allowed[i]) for i in dict.fromkeys(form.ids[:500]) if i in allowed]
+
+
 @router.get('/channels/{channel_id}')
 async def channel(channel_id: str, user=Depends(get_verified_user)):
     settings = await _maker(user)

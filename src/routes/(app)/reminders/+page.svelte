@@ -9,7 +9,7 @@
 		createRemindSchedule,
 		deleteRemindSchedule,
 		getRemindAccess,
-		getRemindChannel,
+		getRemindChannelViews,
 		getRemindChannels,
 		getRemindGroups,
 		getRemindReceived,
@@ -107,10 +107,13 @@
 		}
 	};
 
-	const loadView = async (channelId: string) => {
-		if (views[channelId]) return;
+	// Members and roles of the channels not read yet, all in one call (the page redraws once, not per channel).
+	const loadViews = async (channelIds: string[]) => {
+		const ids = [...new Set(channelIds)].filter((id) => !views[id]);
+		if (!ids.length) return;
 		try {
-			views = { ...views, [channelId]: await getRemindChannel(localStorage.token, channelId) };
+			const read = await getRemindChannelViews(localStorage.token, ids);
+			views = { ...views, ...Object.fromEntries(read.map((v) => [v.id, v])) };
 		} catch (e: any) {
 			toast.error(e?.detail ?? String(e));
 		}
@@ -120,7 +123,7 @@
 		form = schedule
 			? { id: schedule.id, name: schedule.name, enabled: schedule.enabled, config: structuredClone(schedule.config) }
 			: { id: null, name: '', enabled: true, config: blank() };
-		for (const target of form.config.targets) loadView(target.channel_id);
+		loadViews(form.config.targets.map((t) => t.channel_id));
 		for (const id of form.config.people) if (!peopleNames[id]) peopleNames[id] = id;
 		preview = null;
 		refresh();
@@ -155,7 +158,7 @@
 		form.config.targets = [...form.config.targets, { channel_id: channelId, mode: 'all', user_ids: [], roles: [] }];
 		adding = false;
 		channelFilter = '';
-		await loadView(channelId);
+		await loadViews([channelId]);
 		refresh();
 	};
 
@@ -168,10 +171,7 @@
 		];
 		adding = false;
 		refresh();
-		// Members and roles are read a few channels at a time (only needed to show counts and pick people).
-		for (let i = 0; i < missing.length; i += 5) {
-			await Promise.all(missing.slice(i, i + 5).map((c) => loadView(c.id)));
-		}
+		await loadViews(missing.map((c) => c.id));
 	};
 
 	const removeAllChannels = () => {
