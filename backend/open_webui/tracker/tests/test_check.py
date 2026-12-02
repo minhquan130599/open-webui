@@ -71,7 +71,7 @@ def test_a_change_not_surely_about_the_item_waits_for_a_manager():
 
 
 def test_only_confirmed_values_of_a_change_are_applied():
-    change = ItemChange(id='i14', trang_thai='hoan_thanh', han='2026-12-05', tien_do=100, nguon=['m2'],
+    change = ItemChange(id='i14', trang_thai='hoan_thanh', han='2026-12-05', tien_do=30, nguon=['m2'],
                         giao_cho=Assignment(kieu='ca_nhom'))
     delta = _changes(change)
     _, counts, _ = _run(delta, {'cập nhật việc đang có': {'cung_viec': True, 'nguoi': True, 'han': False,
@@ -238,3 +238,13 @@ def test_a_change_denied_while_the_message_is_recorded_makes_no_waiting_entry():
     assert pending[0]['ten'] == 'Có thể cập nhật "Kiểm tra hiệu năng máy"' and pending[0]['chi_tiet'][0].startswith('Tin: ')
 
 
+
+
+def test_a_percentage_no_message_writes_is_not_kept():
+    # cahn26124 M8: "Đã cài đặt thử nghiệm tại PH04 1 máy và đang theo dõi" proposed and confirmed as 10%.
+    readable = _one_message('Đã cài đặt thử nghiệm tại PH04 1 máy và đang theo dõi. Báo cáo 70% xong phần A.')
+    invented = NewItem(ten='Cài đặt thử nghiệm tại PH04', tien_do=10, nguon=['m1'])
+    written = NewItem(ten='Phần A', tien_do=70, nguon=['m1'])
+    _, counts, _ = _run_on(readable, StateDelta(hang_muc_moi=[invented, written]), {
+        'Cài đặt thử nghiệm': {'ly_do': '', 'la_viec': True}, 'Phần A': {'ly_do': '', 'la_viec': True, 'tien_do': True}})
+    assert invented.tien_do is None and written.tien_do == 70 and counts['tien_do_khong_co_trong_tin'] == 1

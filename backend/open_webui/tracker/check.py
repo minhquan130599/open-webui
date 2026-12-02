@@ -205,6 +205,21 @@ def _named_in(name, refs: list[str], readable: dict) -> Optional[str]:
     return name[:200] if key and f' {key} ' in folded else None
 
 
+def _progress_written(entry, readable: dict, counts: dict) -> None:
+    """A percentage is kept only when that number is written in the source messages: code checks the value, as it
+    checks owners' names (cahn26124: "10%" given to a test install no message put a number on, and confirmed)."""
+    if entry.tien_do is None:
+        return
+    from open_webui.tracker.schema import normalize_key
+
+    refs = [r for r in entry.nguon if r in readable] or list(readable)
+    folded = ' ' + ' '.join(normalize_key('
+'.join([readable[r].content or '', *readable[r].attachments])) for r in refs) + ' '
+    if f' {int(entry.tien_do)} ' not in folded:
+        entry.tien_do = None
+        counts['tien_do_khong_co_trong_tin'] = counts.get('tien_do_khong_co_trong_tin', 0) + 1
+
+
 def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> None:
     dropped = []
     if 'nguoi' in keys and not _confirmed(answer, 'nguoi'):
@@ -247,6 +262,8 @@ async def check_delta(
 ) -> list[dict]:
     """Ask about each proposed new item and change (see the module doc) and keep only what is confirmed.
     readable: ref -> PromptMessage of the messages read in this call. Returns waiting-list entries."""
+    for entry in [*delta.hang_muc_moi, *delta.cap_nhat]:
+        _progress_written(entry, readable, counts)
     todo = []
     for new in delta.hang_muc_moi:
         if new.viec_cu:  # a closed item done again / reopened: apply_delta decides from the relation
