@@ -164,7 +164,7 @@ def test_the_check_answer_is_held_to_the_keys_asked():
         assert asyncio.run(check._ask('p', ['la_viec'])) == {'la_viec': True, 'ly_do': 'x'}
     finally:
         llm.generate_text = real
-    assert seen['json_schema']['required'] == ['la_viec', 'ly_do']
+    assert seen['json_schema']['required'] == ['ly_do', 'la_viec']  # the reason first (vncert26105 M6)
 
 
 def test_a_blocker_not_confirmed_is_not_written():
