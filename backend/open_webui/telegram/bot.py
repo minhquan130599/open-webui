@@ -41,6 +41,7 @@ POLL_SECONDS = 25
 TEXT_LIMIT = 4000
 COMMANDS = [
     ('start', 'Bắt đầu / menu chính'),
+    ('knight', 'Gọi Knight: /knight câu hỏi (trong kênh: hỏi Knight trong kênh)'),
     ('chat', 'Cuộc trò chuyện mới với Knight (lưu trên web)'),
     ('kenh', 'Chọn kênh để gửi tin (/kenh tên để tìm)'),
     ('caidat', 'Cài đặt, hủy liên kết'),
@@ -56,8 +57,10 @@ HELP = (
     'dưới tên bạn như tin nhắn thường, có nhãn "Gửi từ Telegram".\n'
     f'• Trong kênh: <b>{kb.OVERVIEW}</b>, <b>{kb.OVERDUE}</b>, <b>{kb.MINE}</b> hỏi Knight về tiến độ kênh; '
     f'<b>{kb.EXPORT}</b> gửi về đây file báo cáo tiến độ (PDF / Word / Excel).\n'
-    '• Muốn Knight trả lời thì gọi tên trong tin, ví dụ <code>@Knight tiến độ dự án thế nào?</code>; câu trả lời '
-    'được gửi về đây. Trả lời (reply) vào câu trả lời của Knight để hỏi tiếp trong cùng luồng.\n'
+    '• Gọi Knight trong kênh: gõ <code>/</code> rồi chọn <b>/knight</b> trong danh sách lệnh, ví dụ '
+    '<code>/knight tiến độ dự án thế nào?</code>; hoặc gõ đủ <code>@Knight</code> trong tin (Telegram không tự gợi '
+    'ý @Knight vì Knight không phải tài khoản Telegram). Câu trả lời được gửi về đây. Trả lời (reply) vào câu trả lời '
+    'của Knight để hỏi tiếp trong cùng luồng.\n'
     '• Trả lời (reply) vào một tin bot chuyển từ kênh về: tin của bạn vào đúng luồng của tin đó.\n'
     '• Có thể gửi file hoặc ảnh (tối đa 20 MB), chú thích đi kèm thành nội dung tin.\n'
     '• Tự xóa lịch sử chat: chọn ở web, <b>Cài đặt → Tài khoản → Telegram</b>.\n'
@@ -396,6 +399,16 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
     if command in ('/chat', '/hoi', '/moi') or text == kb.CHAT or text in kb.OLD_CHAT_BUTTONS:
         await _new_chat(ctx)
         return
+    if command == '/knight':
+        question = knight_question(text)
+        channel = await _current_channel(ctx)
+        if not question:
+            await ctx.send('Gõ câu hỏi sau lệnh, ví dụ <code>/knight tiến độ dự án thế nào?</code>', _keyboard(ctx))
+        elif channel:
+            await _ask_channel_ai(ctx, channel, question)
+        else:
+            await _ask_direct(ctx, message, question)
+        return
     if command:
         await ctx.send('Không có lệnh này. Dùng /chat để chat với Knight, /kenh để chọn kênh, /caidat để cài đặt, '
                        '/help để xem hướng dẫn.', _keyboard(ctx))
@@ -467,6 +480,13 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
         await ctx.send(f'✅ Đã gửi vào {where}, nhưng AI không trả lời được trong kênh này (model không còn quyền dùng?).', _keyboard(ctx))
         return
     await ctx.send(f'✅ Đã gửi vào {where}.', _keyboard(ctx))
+
+
+def knight_question(text: str) -> str:
+    """The question after /knight (also "/knight@ten_bot câu hỏi", as Telegram writes it when picked from the menu
+    in some clients)."""
+    parts = (text or '').split(maxsplit=1)
+    return parts[1].strip() if len(parts) > 1 else ''
 
 
 async def _target(ctx: Ctx, message: dict):
@@ -889,7 +909,8 @@ async def _choose_channel(ctx: Ctx, channel_id: str) -> None:
     await ctx.send(
         f'📁 Đang gửi vào <b>#{html.escape(channel.name)}</b>.\n'
         'Tin nhắn, file và ảnh bạn gửi ở đây được đăng vào kênh dưới tên bạn như tin nhắn thường (có nhãn "Gửi từ '
-        'Telegram"). Gọi <code>@Knight</code> trong tin để Knight trả lời; câu trả lời được gửi về đây.',
+        'Telegram"). Gọi Knight: gõ <code>/</code> rồi chọn <b>/knight</b> (ví dụ <code>/knight tiến độ thế nào?</code>), '
+        'hoặc gõ đủ <code>@Knight</code> trong tin; câu trả lời được gửi về đây.',
         kb.channel_keyboard(channel.name),
     )
 
