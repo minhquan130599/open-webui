@@ -46,10 +46,9 @@ CHECK_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
 Đối chiếu từng mục với nghĩa của tin, không đòi trùng chữ ("Đang vướng" là bị chặn, "đã xong" là hoàn thành). Ghi true
 khi tin nói như vậy hoặc người đọc bình thường hiểu ngay ra như vậy; chỉ ghi false khi tin không nhắc gì tới điều đó
 hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
-- Việc: người dùng thường nhờ trợ lý AI (Knight) ghi việc vào kế hoạch ("Knight tạo task…", "bổ sung đầu việc…", "cập
-  nhật việc X đã hoàn thành"): đó vẫn là việc của người, như khi họ tự viết ra. Chỉ không phải việc khi tin nhờ trợ lý
-  AI tự làm một việc của nó (liệt kê, thống kê, đọc / xóa tệp, giải thích) hoặc sửa dữ liệu chung (đổi hạn hàng loạt,
-  đổi tên khách hàng trong các việc), không có việc nào của người.
+- Việc: đúng khi tin giao, báo cáo hay nêu việc này cho người (việc phải làm, đang làm, đã làm, hay việc người gửi
+  phải theo dõi), dù người viết thẳng hay nhờ trợ lý AI (Knight) ghi giúp. Sai khi tin chỉ nhờ trợ lý AI tự làm một
+  việc của nó (liệt kê, thống kê, nhắc, đọc / xóa tệp, giải thích) hoặc sửa dữ liệu chung, không có việc nào của người.
 - Đổi tên chỉ đúng khi tin nói rõ vẫn là việc đó được gọi tên khác; bước tiếp theo hay một việc khác của cùng dự
   án là việc mới (cung_viec false), không phải đổi tên.
 - Cùng việc: cùng một việc của cùng đối tượng, dù tin viết tên khác (viết gọn, gọi theo nội dung, theo mã của chính
@@ -74,7 +73,7 @@ Trả về đúng một JSON chỉ với các mục có trong đề xuất, vi�
 {{"ly_do": "một câu", {keys}}}"""
 
 KEY_HELP = {
-    'la_viec': '"la_viec": true|false (tin giao hoặc ghi nhận việc này cho người, kể cả qua trợ lý AI)',
+    'la_viec': '"la_viec": true|false (tin giao, báo cáo hay nêu việc này cho người)',
     'cung_viec': '"cung_viec": true|false (tin nói về chính việc đang có ở trên)',
     'ten': '"ten": true|false',
     'nguoi': '"nguoi": true|false',
