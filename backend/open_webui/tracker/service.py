@@ -11,6 +11,7 @@ from open_webui.tracker import llm, media, relevance
 from open_webui.tracker.config import (
     TRACKER_BATCH_MAX_CHARS,
     TRACKER_BATCH_MAX_MESSAGES,
+    TRACKER_GROUP_GAP_SECONDS,
     TRACKER_GROUP_MAX_MESSAGES,
     TRACKER_MAX_TOKENS,
     TRACKER_MESSAGE_MAX_CHARS,
@@ -265,8 +266,9 @@ def _split_long(messages: list[PromptMessage]) -> list[PromptMessage]:
 
 
 def _prompt_groups(messages: list[PromptMessage]) -> list[list[PromptMessage]]:
-    """Consecutive groups, in order, that each fit the batch budget and hold at most TRACKER_GROUP_MAX_MESSAGES. Two
-    parts of one message never share a call (a call names each message once)."""
+    """Consecutive groups, in order, that each fit the batch budget and hold at most TRACKER_GROUP_MAX_MESSAGES, of
+    messages sent close together (TRACKER_GROUP_GAP_SECONDS). Two parts of one message never share a call (a call
+    names each message once)."""
     groups, current, used = [], [], 0
     for message in messages:
         size = len(message.content or '') + sum(len(a) for a in message.attachments) + 80
@@ -274,6 +276,7 @@ def _prompt_groups(messages: list[PromptMessage]) -> list[list[PromptMessage]]:
             used + size > TRACKER_BATCH_MAX_CHARS
             or len(current) >= TRACKER_GROUP_MAX_MESSAGES
             or any(m.id == message.id for m in current)
+            or message.created_at - current[-1].created_at > TRACKER_GROUP_GAP_SECONDS * 1_000_000_000
         ):
             groups.append(current)
             current, used = [], 0

@@ -59,6 +59,10 @@ TRACKER_BATCH_MAX_CHARS = _int_env('TRACKER_BATCH_MAX_CHARS', 24_000)
 # in order, each call seeing what the previous ones changed, as when they arrived one by one: one call over a
 # few dozen messages wrote the summary of a completion report but left the items' status unchanged.
 TRACKER_GROUP_MAX_MESSAGES = _int_env('TRACKER_GROUP_MAX_MESSAGES', 8)
+# A message sent this long after the one before starts a new call: live, messages are read about a minute and a half
+# after the channel goes quiet, so messages hours or days apart were never read together; a rebuild keeps that, each
+# call seeing what the earlier ones changed (a report sent days after the task was given updates the listed item).
+TRACKER_GROUP_GAP_SECONDS = _int_env('TRACKER_GROUP_GAP_SECONDS', 900)
 # A longer message is not cut: it is read in parts of this size over consecutive updates.
 TRACKER_MESSAGE_MAX_CHARS = _int_env('TRACKER_MESSAGE_MAX_CHARS', 12_000)
 TRACKER_STATE_MAX_CHARS = _int_env('TRACKER_STATE_MAX_CHARS', 12_000)

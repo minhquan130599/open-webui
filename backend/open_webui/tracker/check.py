@@ -39,8 +39,8 @@ CHECK_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
 </du_lieu>
 {target}Một trợ lý đã đọc tin trên và đề xuất:
 {proposal}
-Đối chiếu từng mục với đúng chữ trong tin, không suy đoán thêm. Ghi true khi tin nói đúng như vậy, false khi tin không
-nói vậy hoặc nói khác.
+Đối chiếu từng mục với nghĩa của tin, không suy đoán thêm và không đòi trùng chữ ("Đang vướng" là bị chặn, "đã xong"
+là hoàn thành). Ghi true khi tin nói như vậy, false khi tin không nói vậy hoặc nói khác.
 - Việc: người dùng thường nhờ trợ lý AI (Knight) ghi việc vào kế hoạch ("Knight tạo task…", "bổ sung đầu việc…", "cập
   nhật việc X đã hoàn thành"): đó vẫn là việc của người, như khi họ tự viết ra. Chỉ không phải việc khi tin nhờ trợ lý
   AI tự làm một việc của nó (liệt kê, thống kê, đọc / xóa tệp, giải thích) hoặc sửa dữ liệu chung (đổi hạn hàng loạt,
@@ -53,7 +53,9 @@ nói vậy hoặc nói khác.
   này trong câu, không phải của một việc khác được nhắc trong cùng tin.
 - Hạn là lúc việc phải xong, không phải ngày gửi tin hay ngày bắt đầu. Việc diễn ra vào một lúc định sẵn (phỏng vấn,
   họp, gặp khách, dự đào tạo) thì lúc đó là hạn. Khi phần còn lại của việc được dời sang ngày mới, ngày mới là hạn.
-- Trạng thái và tiến độ chỉ đúng khi tin báo như vậy.
+  Tin là danh sách việc của một ngày ("To do list 30/11", "việc hôm nay") thì hạn là ngày đó.
+- Trạng thái và tiến độ chỉ đúng khi tin báo như vậy. Bước trong kế hoạch mà ngày làm còn sau ngày gửi tin là
+  "chưa bắt đầu".
 Trả về đúng một JSON chỉ với các mục có trong đề xuất: {{{keys}, "ly_do": "một câu"}}"""
 
 KEY_HELP = {

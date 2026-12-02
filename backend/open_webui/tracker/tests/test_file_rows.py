@@ -595,3 +595,12 @@ def test_a_message_that_says_the_blocker_is_gone_clears_it():
         {'id': 'n1', 'blocker_cleared': True, 'source': ['m2']},
     ]})
     assert delta.hang_muc_moi[0].vuong_mac is None and delta.hang_muc_moi[0].nguon == ['m1', 'm2']
+
+
+def test_messages_sent_far_apart_are_read_in_separate_calls():
+    from open_webui.tracker.prompts import PromptMessage
+
+    day = 86_400 * 10**9
+    sent = [0, 60 * 10**9, 10 * day, 10 * day + 30 * 10**9, 13 * day]
+    messages = [PromptMessage(id=f'm{i}', created_at=t, user_name='A', content='x') for i, t in enumerate(sent)]
+    assert [[m.id for m in g] for g in service._prompt_groups(messages)] == [['m0', 'm1'], ['m2', 'm3'], ['m4']]
