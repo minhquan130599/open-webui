@@ -79,6 +79,7 @@ KEY_HELP = {
     'tien_do': '"tien_do": true|false',
     'go_vuong': '"go_vuong": true|false',
     'vuong_mac': '"vuong_mac": true|false',
+    'nguoi_ten': '"nguoi_ten": ["tên người làm chép đúng như trong tin"] hoặc []',
 }
 
 
@@ -134,7 +135,8 @@ def _denied(answer: dict, key: str) -> bool:
 def _answer_schema(keys: list[str]) -> dict:
     """The answer as a JSON schema: exactly the keys asked, then ly_do. Without it the model once wrote
     "trang_thati" for "trang_thai", and a cancelling it had confirmed was dropped as not confirmed."""
-    fields = {k: ({'type': ['string', 'null']} if k == 'ten_moi' else {'type': 'boolean'}) for k in keys}
+    kinds = {'ten_moi': {'type': ['string', 'null']}, 'nguoi_ten': {'type': 'array', 'items': {'type': 'string'}}}
+    fields = {k: kinds.get(k, {'type': 'boolean'}) for k in keys}
     fields['ly_do'] = {'type': 'string'}
     return {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
 
@@ -151,8 +153,9 @@ async def _ask(prompt: str, keys: list[str]) -> Optional[dict]:
         return None
 
 
-def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
-    """The proposal lines and the answer keys for one proposed new item (item None) or change."""
+def _questions(entry, item, sender: str, siblings: tuple = ()) -> tuple[list[str], list[str]]:
+    """The proposal lines and the answer keys for one proposed new item (item None) or change. siblings: the names
+    of the new work proposed from the same messages (a change about other work is not that work again)."""
     lines, keys = [], []
     if item is None:
         lines.append(f'- Việc: {entry.ten}  → la_viec')
@@ -166,14 +169,22 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
         else:
             # Without a name of its own, a change about other work could only wait; the message may name that work
             # (a row of a plan table): the model copies the name, code checks it is written there.
+            # vncert26105 M8: the new work was proposed, and the same sentence came back here as more new work.
+            already = ('; đã ghi thành việc mới từ tin này: ' + '; '.join(f'"{n}"' for n in siblings)
+                       + ' (không chép lại các việc đó, ghi null)') if siblings else ''
             lines.append('- Nếu tin không nói về việc đang có mà nêu một việc riêng (ví dụ một dòng trong bảng kế '
-                         'hoạch): tên việc đó, chép đúng như trong tin  → ten_moi')
+                         f'hoạch): tên việc đó, chép đúng như trong tin{already}  → ten_moi')
             keys.append('ten_moi')
     owners = _owner_text(entry.giao_cho, sender)
     if owners:
         replace = item is not None and entry.giao_cho is not None and entry.giao_cho.thay_the
         lines.append(f'- Người phụ trách{" (thay người cũ)" if replace else ""}: {owners}  → nguoi')
         keys.append('nguoi')
+        if entry.giao_cho.kieu in ('chuc_vu', 'ca_nhom'):
+            # vncert26105 M4 "PIC: Quyết team EDR" given to the team "EDR": the model names the person, code checks
+            # the name is written in the message.
+            lines.append('- Nếu tin nêu tên người làm việc này (kể cả tên kèm nhóm của họ): tên người đó  → nguoi_ten')
+            keys.append('nguoi_ten')
     due = _due_text(entry.han, entry.han_gio)
     if due:
         lines.append(f'- Hạn: {due}  → han')
@@ -203,6 +214,20 @@ def _named_in(name, refs: list[str], readable: dict) -> Optional[str]:
     folded = ' ' + ' '.join(normalize_key('\n'.join([readable[r].content or '', *readable[r].attachments])) for r in refs) + ' '
     key = normalize_key(name)
     return name[:200] if key and f' {key} ' in folded else None
+
+
+def _named_people(entry, answer: dict, keys: list[str], refs: list[str], readable: dict, counts: dict) -> None:
+    """Work given to a team or everyone while the message names who does it: those people (each name must be
+    written in the source messages), the team kept as the group they were named in."""
+    if 'nguoi_ten' not in keys or entry.giao_cho is None:
+        return
+    names = answer.get('nguoi_ten')
+    names = [n for n in (_named_in(n, refs, readable) for n in (names if isinstance(names, list) else [])) if n]
+    if names:
+        role = entry.giao_cho.chuc_vu if entry.giao_cho.kieu == 'chuc_vu' else None
+        entry.giao_cho = entry.giao_cho.model_copy(update={'kieu': 'ten', 'ten': names, 'chuc_vu': role})
+        answer['nguoi'] = True  # the people the message names: the owner is confirmed as them
+        counts['kiem_tra_nguoi_cu_the'] = counts.get('kiem_tra_nguoi_cu_the', 0) + 1
 
 
 def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> None:
@@ -287,7 +312,8 @@ async def check_delta(
     async def one(entry, item):
         refs = [r for r in entry.nguon if r in readable] or list(readable)
         sender = readable[refs[0]].user_name if refs else ''
-        lines, keys = _questions(entry, item, sender)
+        siblings = tuple(n.ten for n in delta.hang_muc_moi if item is not None and set(n.nguon) & set(refs))
+        lines, keys = _questions(entry, item, sender, siblings)
         target = ''
         if item is not None:
             details = ''.join(f'\n  · {d}' for d in (item.chi_tiet or [])[:DETAIL_LINES])
@@ -326,6 +352,7 @@ async def check_delta(
             pending.append(_waiting(entry.ten, refs, ref_map, day, f'Kiểm tra lại: tin không giao việc này ({why})', owners))
             counts['kiem_tra_khong_phai_viec'] = counts.get('kiem_tra_khong_phai_viec', 0) + 1
             return
+        _named_people(entry, answer, keys, refs, readable, counts)
         _drop_unconfirmed(entry, answer, keys, counts)
 
     for entry, item, refs, keys, answer in await asyncio.gather(*(one(entry, item) for entry, item in todo)):
@@ -339,6 +366,10 @@ async def check_delta(
             title = entry.ten if entry.ten and entry.ten.strip() != item.ten.strip() else None
             if not title and _denied(answer, 'cung_viec'):
                 title = _named_in(answer.get('ten_moi'), refs, readable)
+                from open_webui.tracker.schema import normalize_key
+
+                if title and normalize_key(title) in {normalize_key(n.ten) for n in delta.hang_muc_moi}:
+                    title = None  # the same work is already proposed as new
             if title and _denied(answer, 'cung_viec'):
                 # Other work than the item it was written on: new work. Its values were judged against the wrong
                 # item, so it is checked again below as the new work it is.
@@ -353,6 +384,7 @@ async def check_delta(
                 unclear.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners))
                 counts['kiem_tra_khong_ro_viec'] = counts.get('kiem_tra_khong_ro_viec', 0) + 1
             continue
+        _named_people(entry, answer, keys, refs, readable, counts)
         _drop_unconfirmed(entry, answer, keys, counts)
 
     # Work split off a wrong item, asked about as new work.

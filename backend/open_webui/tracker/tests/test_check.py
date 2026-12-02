@@ -191,3 +191,55 @@ def test_a_new_item_without_a_stated_status_is_not_started():
     again = StateDelta.model_validate({'tasks': [{'title': 'Triển khai EDR', 'source': ['m1']}]})
     state, _ = apply_delta(state, again, {'m1': 'msg:a'}, '2026-12-02')
     assert state.hang_muc[1].trang_thai == 'dang_lam'
+
+
+def _one_message(text: str) -> dict:
+    return {'m1': PromptMessage(id='a', created_at=NS, user_name='Đỗ Dũng Việt Hà', content=text)}
+
+
+def _run_on(readable, delta, answers_by_word, items=None):
+    async def fake(messages, **kwargs):
+        prompt = messages[-1]['content']
+        for word, answer in answers_by_word.items():
+            if word in prompt:
+                return json.dumps(answer, ensure_ascii=False)
+        return 'không phải json'
+
+    real = llm.generate_text
+    llm.generate_text = fake
+    try:
+        counts, record = {}, []
+        pending = asyncio.run(check.check_delta('vn', delta, readable, {'m1': 'msg:a'},
+                                                {i.id: i for i in items or []}, '2026-11-26', counts, record))
+    finally:
+        llm.generate_text = real
+    return pending, counts, record
+
+
+def test_work_given_to_a_team_goes_to_the_person_the_message_names():
+    # vncert26105 M4: "PIC: Quyết team EDR" was given to the team "EDR".
+    readable = _one_message('Đầu việc: Kiểm tra hiệu năng máy sau khi cài agent. PIC: Quyết team EDR - đang thực hiện')
+    new = NewItem(ten='Kiểm tra hiệu năng máy', nguon=['m1'], giao_cho=Assignment(kieu='chuc_vu', chuc_vu='EDR'))
+    _, counts, _ = _run_on(readable, StateDelta(hang_muc_moi=[new]),
+                           {'Kiểm tra hiệu năng': {'la_viec': True, 'nguoi': False, 'nguoi_ten': ['Quyết', 'Tuấn'], 'ly_do': ''}})
+    assert (new.giao_cho.kieu, new.giao_cho.ten, new.giao_cho.chuc_vu) == ('ten', ['Quyết'], 'EDR')  # "Tuấn" not written
+    alone = NewItem(ten='Kiểm tra hiệu năng máy', nguon=['m1'], giao_cho=Assignment(kieu='chuc_vu', chuc_vu='EDR'))
+    _run_on(readable, StateDelta(hang_muc_moi=[alone]),
+            {'Kiểm tra hiệu năng': {'la_viec': True, 'nguoi': True, 'nguoi_ten': [], 'ly_do': ''}})
+    assert alone.giao_cho.kieu == 'chuc_vu'
+
+
+def test_a_change_on_the_wrong_item_does_not_repeat_new_work_of_the_same_message():
+    # vncert26105 M8: the new work was proposed, and the change written on another item came back as the same work.
+    text = 'Đã cài đặt xong EDR. Cần đồng bộ về thời gian nộp báo cáo EDR (nếu cần) với VNCERT'
+    readable = _one_message(text)
+    new = NewItem(ten='Cần đồng bộ về thời gian nộp báo cáo EDR (nếu cần) với VNCERT', nguon=['m1'])
+    change = ItemChange(id='g1', trang_thai='dang_lam', nguon=['m1'])
+    item = WorkItem(id='g1', ten='Giục VNCERT về hồ sơ nghiệm thu')
+    delta = StateDelta(hang_muc_moi=[new])
+    delta.cap_nhat = [change]
+    pending, _, record = _run_on(readable, delta, {
+        'cập nhật việc đang có': {'cung_viec': False, 'ten_moi': 'Cần đồng bộ về thời gian nộp báo cáo EDR (nếu cần) với VNCERT',
+                                  'trang_thai': False, 'ly_do': 'việc khác'},
+        '- Việc: Cần đồng bộ': {'la_viec': True, 'ly_do': ''}}, [item])
+    assert [n.ten for n in delta.hang_muc_moi] == [new.ten] and delta.cap_nhat == []
