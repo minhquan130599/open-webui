@@ -27,7 +27,7 @@ SETTINGS: list[tuple[str, str, Any]] = [
     # Answers of the AI sent to Telegram are cut at this many characters (the full answer stays on the web), and an
     # account may ask the AI this many times a day from Telegram (0: no limit): Telegram must not be a way to pull
     # the company's data out in bulk.
-    ('telegram.answer_max_chars', 'int:100-4000', 500),
+    ('telegram.answer_max_chars', 'int:100-4000', 2500),
     ('telegram.ai_per_day', 'int:0-1000', 30),
     ('telegram.blocked_channels', 'list', []),  # channel ids that cannot be used from Telegram
 ]
