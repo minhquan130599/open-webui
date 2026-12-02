@@ -97,17 +97,13 @@ async def access(user=Depends(get_verified_user)):
 
 @router.get('/channels')
 async def channels(user=Depends(get_verified_user)):
-    """Channels the user may remind (the "+ Add channel" list). "joined": the user is in the channel; "Select all
-    channels" takes only those (an admin may remind any channel, but adds the ones not joined one by one)."""
+    """Channels the user may remind (the "+ Add channel" list, and "Select all channels"): only channels they are in."""
     settings = await _maker(user)
     from open_webui.models.channels import Channels
-    from open_webui.tracker import mywork
 
-    joined = {c.id for c in await mywork.readable_channels(user)}
     out = []
     for channel in await service.allowed_channels(user, settings):
-        out.append({'id': channel.id, 'name': channel.name, 'joined': channel.id in joined,
-                    'members': len(await Channels.get_members_by_channel_id(channel.id))})
+        out.append({'id': channel.id, 'name': channel.name, 'members': len(await Channels.get_members_by_channel_id(channel.id))})
     out.sort(key=lambda c: (c['name'] or '').lower())
     return out
 

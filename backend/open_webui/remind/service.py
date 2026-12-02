@@ -47,13 +47,13 @@ def _project(channels: list) -> list:
 
 
 async def allowed_channels(user, settings: dict) -> list:
-    """Channels the user may remind: admins any channel; else, by the admin's choice, the channels they run (owner
-    or manager) or every channel they are a member of."""
-    from open_webui.models.channels import Channels
+    """Channels the user may remind, always among the channels they are in (an admin too: a channel an admin has
+    not joined is neither shown nor accepted); by the admin's choice, the ones they run (owner or manager) or all
+    of them."""
     from open_webui.tracker import mywork
 
     if user.role == 'admin':
-        return _project(await Channels.get_channels())
+        return _project(await mywork.readable_channels(user))
     if settings['remind.who'] == 'admins':
         return []
     if settings['remind.who'] == 'members':
@@ -126,7 +126,7 @@ async def normalize_config(raw: dict, user, settings: dict) -> dict:
         if channel_id in seen:
             continue
         if channel_id not in allowed:
-            raise ValueError('Có kênh bạn không được nhắc (chỉ kênh bạn là chủ hoặc quản lý)')
+            raise ValueError('Có kênh bạn không được nhắc (chỉ các kênh bạn đang tham gia và được phép nhắc)')
         mode = target.get('mode') or 'all'
         if mode not in ('all', 'pick', 'roles'):
             raise ValueError('Cách chọn người nhận không đúng')
