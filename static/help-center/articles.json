@@ -455,85 +455,85 @@
 				"user",
 				"admin"
 			],
-			"title": "Liên kết Telegram với tài khoản",
-			"desc": "Liên kết một lần, xác nhận bằng mã 6 số gửi qua email, để gửi tin nhắn vào kênh ngay từ Telegram",
-			"minutes": 4,
-			"icon": "✈️",
+			"title": "Cài bot riêng và liên kết Telegram",
+			"desc": "Tạo bot của riêng bạn bằng @BotFather, nhập token, rồi liên kết Telegram bằng mã 6 số gửi qua email",
+			"minutes": 6,
+			"icon": "🔗",
+			"lead": "Mỗi người dùng một bot Telegram riêng: bot chỉ trả lời Telegram đã liên kết với bạn, nên lộ token chỉ ảnh hưởng tới bạn. Cài một lần là dùng được cho hỏi Knight, gửi tin vào kênh, nhận nhắc việc và báo cáo định kỳ.",
 			"steps": [
 				{
-					"title": "Mở Cài đặt",
-					"text": "Bấm ảnh đại diện ở góc dưới bên trái rồi chọn Cài đặt (hoặc nhấn Ctrl + .).",
+					"title": "Mở Cài đặt → Tài khoản",
+					"text": "Bấm ảnh đại diện ở góc dưới bên trái → Cài đặt (hoặc Ctrl + .) → Tài khoản, kéo xuống ô Telegram. Không thấy ô Telegram: quản trị viên chưa bật Telegram, hoặc tài khoản của bạn chưa có quyền Telegram.",
 					"image": "/help-center/images/tgc-w1-cai-dat.png",
 					"caption": "Menu tài khoản → Cài đặt"
 				},
 				{
-					"title": "Bấm Liên kết Telegram",
-					"text": "Chọn mục Tài khoản, kéo xuống ô Telegram rồi bấm Liên kết Telegram. Không thấy ô Telegram: quản trị viên chưa bật \"Gửi tin nhắn vào kênh từ Telegram\", hoặc tài khoản của bạn chưa có quyền Telegram.",
-					"image": "/help-center/images/tgc-w2-lien-ket.png",
-					"caption": "Ô Telegram trong Cài đặt → Tài khoản khi chưa liên kết"
+					"title": "Tạo bot riêng ở @BotFather",
+					"text": "Trong Telegram, tìm và mở @BotFather (có dấu tích xanh), gửi /newbot.",
+					"numbered": [
+						"Đặt tên hiển thị cho bot, ví dụ \"NCS AI của Hương\".",
+						"Đặt username kết thúc bằng \"bot\", ví dụ ncs_huong_bot.",
+						"BotFather trả về token dạng 123456789:AA…: sao chép token này."
+					]
 				},
 				{
-					"title": "Bấm Mở Telegram",
-					"text": "Ô Telegram hiện hướng dẫn, nút Mở Telegram và dòng \"Đang chờ bạn bấm Start trên Telegram…\". Link chỉ dùng một lần, trong 10 phút. Giữ nguyên cửa sổ NCS AI này cho tới khi liên kết xong: mã xác nhận sẽ được nhập ở đây.",
+					"title": "Dán token và Lưu bot",
+					"text": "Trở lại ô Telegram, ở mục Bot riêng của bạn: dán token vào ô Token bot rồi bấm Lưu bot. NCS AI báo \"Đã lưu bot\" và hiện tên bot (@…).",
+					"note": "Không gửi token cho bất kỳ ai, kể cả quản trị viên. Lộ token: vào @BotFather tạo token mới (/revoke) rồi bấm Đổi token ở đây. Bấm Xóa để gỡ bot: nhắc việc và báo cáo sẽ ngừng gửi qua Telegram cho tới khi nhập bot lại."
+				},
+				{
+					"title": "Bấm Liên kết Telegram",
+					"text": "Có bot rồi, bấm Liên kết Telegram. Ô Telegram hiện nút Mở Telegram và dòng \"Đang chờ bạn bấm Start trên Telegram…\". Link chỉ dùng một lần, trong 10 phút; giữ nguyên cửa sổ NCS AI này cho tới khi xong, vì mã xác nhận sẽ nhập ở đây.",
 					"image": "/help-center/images/tgc-w3-mo-telegram.png",
 					"caption": "Bấm Mở Telegram; cửa sổ NCS AI chờ bạn bấm Start"
 				},
 				{
 					"title": "Cho trình duyệt mở Telegram",
-					"text": "Trình duyệt mở trang t.me của bot và hỏi có mở Telegram Desktop không: bấm Open (Mở). Máy chưa cài Telegram Desktop hoặc không thấy hộp hỏi: bấm START BOT trên trang để mở Telegram trên web hoặc điện thoại. Có thể tích \"Always allow…\" để lần sau không phải hỏi lại.",
+					"text": "Bấm Mở Telegram. Trình duyệt hỏi có mở Telegram Desktop không: bấm Open (Mở). Máy chưa cài Telegram Desktop: bấm START BOT trên trang để mở Telegram trên web hoặc điện thoại.",
 					"image": "/help-center/images/tg-b2b-mo-ung-dung.png",
 					"caption": "Bấm Open; không có Telegram Desktop thì bấm START BOT"
 				},
 				{
-					"title": "Bấm Start trong chat với bot",
-					"text": "Telegram mở cuộc chat với bot NCS AI. Bấm START (BẮT ĐẦU) ở cuối khung chat. Không thấy nút Start hoặc bấm không có phản hồi: quay lại NCS AI, bấm Liên kết Telegram lần nữa để lấy link mới.",
+					"title": "Bấm Start trong chat với bot của bạn",
+					"text": "Telegram mở chat với bot bạn vừa tạo. Bấm START (BẮT ĐẦU) ở cuối khung chat. Trước khi bạn bấm Start, bot không nhắn được cho bạn.",
 					"image": "/help-center/images/tgc-t1-start.png",
 					"caption": "Bấm START ở cuối khung chat với bot"
 				},
 				{
-					"title": "Bot báo đã gửi mã",
-					"text": "Bot chưa liên kết ngay: bot gửi một mã xác nhận 6 chữ số tới email của tài khoản NCS AI và trả lời \"📧 Mã xác nhận gồm 6 chữ số đã được gửi tới email mi***@… của tài khoản NCS AI. Nhập mã đó trên trang web NCS AI đang chờ liên kết để hoàn tất (không gửi mã vào đây)\". Mã có hiệu lực 10 phút.",
-					"image": "/help-center/images/tgc-t1b-da-gui-ma.png",
-					"caption": "Bot báo mã đã được gửi tới email (địa chỉ được che bớt)"
-				},
-				{
 					"title": "Lấy mã trong email",
-					"text": "Mở hộp thư của tài khoản NCS AI (xem cả thư rác). Email \"Mã xác nhận liên kết Telegram - NCS AI\" ghi mã 6 chữ số và tên tài khoản Telegram đang xin liên kết. Email báo một Telegram lạ mà bạn không bấm Start: không nhập mã, không có gì được liên kết.",
+					"text": "Bot báo đã gửi một mã 6 chữ số tới email tài khoản NCS AI (địa chỉ được che bớt). Mở hộp thư (xem cả thư rác): email \"Mã xác nhận liên kết Telegram - NCS AI\" ghi mã và tên Telegram đang xin liên kết. Email báo một Telegram lạ mà bạn không bấm Start: không nhập mã.",
 					"image": "/help-center/images/tgc-e1-email-ma.png",
 					"caption": "Email chứa mã xác nhận và tên Telegram đang xin liên kết"
 				},
 				{
 					"title": "Nhập mã trên web",
-					"text": "Quay lại cửa sổ NCS AI: ô Telegram đã chuyển sang ô nhập mã, ghi email nhận mã (che bớt) và tên Telegram đang chờ liên kết. Gõ 6 chữ số rồi bấm Xác nhận. Nhập mã trên web, không gửi mã vào chat với bot. Không phải bạn bấm Start: bấm Hủy bỏ.",
+					"text": "Quay lại cửa sổ NCS AI: ô Telegram đã chuyển sang ô Mã xác nhận. Gõ 6 chữ số rồi bấm Xác nhận. Nhập mã trên web, không gửi mã vào chat với bot.",
 					"image": "/help-center/images/tgc-w5-nhap-ma.png",
-					"caption": "Nhập mã 6 số nhận qua email rồi bấm Xác nhận"
-				},
-				{
-					"title": "Nhập sai hoặc mã hết hạn",
-					"text": "Nhập sai, ô báo \"Mã không đúng. Còn N lần thử.\" Mã có hiệu lực 10 phút và chỉ được nhập sai 5 lần. Hết hạn hoặc sai quá 5 lần: liên kết dừng lại, bấm Liên kết Telegram để bắt đầu lại từ đầu (Start trên bot lần nữa, nhận mã mới). Đóng trang trước khi nhập mã cũng phải bắt đầu lại.",
-					"image": "/help-center/images/tgc-w6-sai-ma.png",
-					"caption": "Mã sai: còn bao nhiêu lần thử"
+					"caption": "Nhập mã 6 số nhận qua email rồi bấm Xác nhận",
+					"note": "Mã có hiệu lực 10 phút và chỉ được nhập sai 5 lần. Hết hạn hoặc sai quá 5 lần: bấm Liên kết Telegram để làm lại từ bước 4."
 				},
 				{
 					"title": "Bot xác nhận đã liên kết",
-					"text": "Nhập đúng mã, NCS AI báo \"Đã liên kết Telegram\" và bot gửi \"✅ Đã liên kết với <tên của bạn> (<email>)\" kèm bàn phím dưới ô nhập: 📁 Chọn kênh và ⚙️ Cài đặt. Cách gửi tin vào kênh: xem bài \"Gửi tin nhắn vào kênh từ Telegram\".",
-					"image": "/help-center/images/tgc-t2-da-lien-ket.png",
-					"caption": "Bot xác nhận đã liên kết và hiện bàn phím"
+					"text": "NCS AI báo \"Đã liên kết Telegram\"; bot gửi lời chào kèm bàn phím: 💬 Hỏi trực tiếp, 📁 Chọn kênh, 🆕 Cuộc trò chuyện mới, ⚙️ Cài đặt. Cách dùng: xem bài \"Dùng Telegram: hỏi Knight, gửi tin vào kênh, xuất báo cáo\"."
 				},
 				{
-					"title": "Xem hoặc bỏ liên kết",
-					"text": "Ô Telegram trong Cài đặt → Tài khoản ghi Đã liên kết cùng tên Telegram của bạn và tên bot. Mở Telegram để mở lại chat với bot. Bỏ liên kết khi không dùng Telegram đó nữa: bạn sẽ không gửi được tin nhắn vào kênh từ Telegram. Liên kết một Telegram khác sẽ thay liên kết cũ.",
+					"title": "Tự xóa lịch sử chat (không bắt buộc)",
+					"text": "Trong ô Telegram, mục Tự xóa lịch sử chat: chọn bot tự xóa tin trong chat sau bao lâu (tối đa 2 ngày, vì Telegram chỉ cho bot xóa tin trong 48 giờ). Tin đã đăng vào kênh và cuộc trò chuyện lưu trên web không bị xóa."
+				},
+				{
+					"title": "Xem, đổi hoặc bỏ liên kết",
+					"text": "Ô Telegram ghi Đã liên kết, tên Telegram và tên bot. Mở Telegram để mở lại chat với bot. Bỏ liên kết khi không dùng Telegram đó nữa: bạn không gửi được tin vào kênh và không nhận nhắc việc, báo cáo qua Telegram cho tới khi liên kết lại.",
 					"image": "/help-center/images/tgc-w4-da-lien-ket.png",
 					"caption": "Tài khoản đã liên kết Telegram"
 				},
 				{
 					"title": "Không liên kết được: chưa cấu hình email",
-					"text": "Bấm Liên kết Telegram mà ô báo \"Liên kết Telegram cần gửi mã xác nhận qua email, nhưng quản trị viên chưa cấu hình gửi email\": hệ thống chưa gửi được email nên chưa liên kết được. Báo quản trị viên cấu hình gửi email (xem bài \"Cấu hình bot Telegram\"). Tài khoản không có email cũng không liên kết được.",
+					"text": "Ô báo \"Liên kết Telegram cần gửi mã xác nhận qua email, nhưng quản trị viên chưa cấu hình gửi email\": báo quản trị viên cấu hình hộp thư Email nhắc việc. Báo \"Không gửi được email mã xác nhận\": thử lại sau ít phút.",
 					"image": "/help-center/images/tgc-w7-chua-co-email.png",
 					"caption": "Thông báo khi chưa cấu hình gửi email"
 				}
 			],
-			"tip": "Mỗi tài khoản NCS AI gắn với một Telegram. Chỉ người đọc được hộp thư của tài khoản mới hoàn tất liên kết, nên link t.me bị chuyển cho người khác cũng không liên kết được. Bot báo mã liên kết không đúng hoặc đã hết hạn: bấm Liên kết Telegram trên web để lấy link mới. Bot báo tài khoản chưa được gửi tin nhắn vào kênh qua Telegram: nhờ quản trị viên cấp quyền Telegram. Mỗi ngày bot tự xóa lịch sử chat; sau đó nếu không thấy bàn phím của bot, gõ /start."
+			"tip": "Bot chỉ làm những gì tài khoản NCS AI của bạn được phép và chỉ nhận tin trong chat riêng với bạn. Tin nhắn và file đi qua máy chủ Telegram, nên chỉ gửi nội dung công ty cho phép."
 		},
 		{
 			"id": "telegram_chat",
@@ -542,47 +542,120 @@
 				"user",
 				"admin"
 			],
-			"title": "Gửi tin nhắn vào kênh từ Telegram",
-			"desc": "Chọn kênh rồi gửi tin nhắn, file, ảnh từ Telegram vào kênh trên web (một chiều, không có AI)",
-			"minutes": 3,
-			"icon": "💬",
+			"title": "Dùng Telegram: hỏi Knight, gửi tin vào kênh, xuất báo cáo",
+			"desc": "Hỏi Knight ngoài kênh, nhắn vào kênh, hỏi tiến độ bằng một nút và nhận file báo cáo PDF / Word / Excel ngay trong Telegram",
+			"minutes": 6,
+			"icon": "✈️",
+			"lead": "Cần cài bot riêng và liên kết Telegram trước (bài \"Cài bot riêng và liên kết Telegram\"). Mọi thứ trong bot chạy bằng tài khoản NCS AI của bạn, với đúng quyền như trên web.",
 			"steps": [
 				{
-					"title": "Bot chỉ chuyển tin nhắn vào kênh",
-					"text": "Liên kết xong (xem bài \"Liên kết Telegram với tài khoản\"), bot không trò chuyện với AI. Việc duy nhất bot làm là chuyển tin nhắn bạn gửi vào một kênh bạn chọn trên {{name}}. Gõ tin khi chưa chọn kênh: bot nhắc chọn kênh trước và không gửi tin đi đâu."
+					"title": "Bàn phím của bot",
+					"text": "Dưới ô nhập có bàn phím cố định:",
+					"table": {
+						"head": [
+							"Nút",
+							"Lệnh",
+							"Dùng để"
+						],
+						"rows": [
+							[
+								"💬 Hỏi trực tiếp",
+								"/hoi",
+								"Hỏi Knight ngoài kênh, như chat riêng trên web"
+							],
+							[
+								"📁 Chọn kênh",
+								"/kenh",
+								"Chọn kênh để nhắn vào (/kenh tên để tìm)"
+							],
+							[
+								"🆕 Cuộc trò chuyện mới",
+								"/moi",
+								"Bắt đầu cuộc hỏi đáp mới với Knight"
+							],
+							[
+								"⚙️ Cài đặt",
+								"/caidat",
+								"Xem tài khoản, hướng dẫn, hủy liên kết"
+							]
+						]
+					}
+				},
+				{
+					"title": "Hỏi Knight trực tiếp",
+					"text": "Bấm 💬 Hỏi trực tiếp rồi gõ câu hỏi. Bot hiện \"⏳ Đang trả lời…\" rồi gửi câu trả lời; mỗi lần hỏi một câu, đợi xong rồi hỏi tiếp.",
+					"bullets": [
+						"Gửi kèm file hoặc ảnh (tối đa 20 MB), chú thích là câu hỏi: Knight đọc file rồi trả lời.",
+						"File Knight tạo ra (PDF, Word, Excel…) được gửi về chat.",
+						"Cuộc trò chuyện được lưu trên web như chat riêng: bấm 🌐 Mở trên web để xem đầy đủ hoặc hỏi tiếp trên máy tính.",
+						"Các câu hỏi sau nối vào cùng cuộc trò chuyện; bấm 🆕 Cuộc trò chuyện mới (/moi) khi chuyển sang việc khác."
+					]
 				},
 				{
 					"title": "Chọn kênh",
-					"text": "Bấm 📁 Chọn kênh (hoặc gõ /kenh). Bot hiện các kênh bạn được viết trên web: kênh dùng gần đây có ⭐ ở đầu, mỗi trang 6 kênh. Gõ /kenh <tên> để tìm, ví dụ /kenh bd2. Không thấy kênh: bạn không có quyền viết trong kênh đó, hoặc quản trị viên không cho gửi vào kênh đó từ Telegram.",
+					"text": "Bấm 📁 Chọn kênh (hoặc /kenh). Bot hiện các kênh bạn được viết: kênh dùng gần đây có ⭐, mỗi trang 6 kênh; gõ /kenh <tên> để tìm, ví dụ /kenh bd2. Không thấy kênh: bạn không có quyền viết trong kênh đó, hoặc quản trị viên không cho dùng kênh đó qua Telegram.",
 					"image": "/help-center/images/tgc-t5-chon-kenh.png",
 					"caption": "Danh sách kênh để chọn, 6 kênh mỗi trang"
 				},
 				{
-					"title": "Gửi tin vào kênh",
-					"text": "Bot báo \"📁 Đang gửi vào #<kênh>\". Từ đó mỗi tin bạn gõ được đăng vào kênh dưới tên bạn, như tin viết trên web, và bot báo \"✅ Đã gửi vào #<kênh>\". Bấm 🔄 Đổi kênh để chọn kênh khác.",
+					"title": "Nhắn vào kênh",
+					"text": "Bot báo \"📁 Đang gửi vào #<kênh>\". Mỗi tin bạn gõ được đăng vào kênh dưới tên bạn, như tin viết trên web, có nhãn \"Gửi từ Telegram\", và bot báo \"✅ Đã gửi vào #<kênh>\". Tin vào kênh cũng được tracker tổng hợp vào tiến độ như tin trên web.",
 					"image": "/help-center/images/tgc-t6-gui-vao-kenh.png",
 					"caption": "Đang gửi vào #test5: tin \"xin chào\" đã được đăng vào kênh"
 				},
 				{
-					"title": "Gửi file hoặc ảnh",
+					"title": "Gọi Knight trong kênh",
+					"text": "Muốn Knight trả lời trong kênh thì gọi tên trong tin, ví dụ \"@Knight tiến độ dự án thế nào?\". Câu trả lời được đăng trong kênh và gửi về Telegram. Trả lời (reply) vào câu trả lời của Knight để hỏi tiếp trong cùng luồng."
+				},
+				{
+					"title": "Nút hỏi nhanh về tiến độ kênh",
+					"text": "Khi đã chọn kênh, bàn phím đổi sang các nút của kênh:",
+					"table": {
+						"head": [
+							"Nút",
+							"Knight trả lời"
+						],
+						"rows": [
+							[
+								"📊 Tiến độ tổng quan",
+								"Việc đã xong, đang làm, trễ hạn và vướng mắc cần xử lý"
+							],
+							[
+								"⏰ Việc quá hạn",
+								"Việc quá hạn: việc gì, ai phụ trách, hạn khi nào, trễ bao lâu"
+							],
+							[
+								"👤 Việc của tôi",
+								"Việc bạn phụ trách, việc nào sắp đến hạn hoặc quá hạn"
+							]
+						]
+					},
+					"note": "Câu hỏi được đăng vào kênh như khi bạn gõ @Knight, nên mọi người trong kênh cùng thấy câu hỏi và câu trả lời."
+				},
+				{
+					"title": "Xuất báo cáo tiến độ ra file",
+					"text": "Trong kênh, bấm 📄 Xuất báo cáo rồi chọn PDF, Word hoặc Excel. Knight lập báo cáo tiến độ đầy đủ của kênh (việc đã xong, đang làm, trễ hạn, vướng mắc, theo từng người phụ trách) và gửi file về chat; có thể mất vài phút."
+				},
+				{
+					"title": "Tin trong kênh gửi về Telegram",
+					"text": "Mặc định bot chỉ gửi về câu trả lời của Knight. Quản trị viên có thể chọn gửi thêm tin nhắc tới bạn, mọi tin trong kênh, hoặc không gửi gì về. Trả lời (reply) vào một tin bot chuyển về: tin của bạn vào đúng luồng của tin đó trong kênh."
+				},
+				{
+					"title": "Gửi file hoặc ảnh vào kênh",
 					"text": "Gửi file PDF, Word, Excel hoặc ảnh: file được đăng vào kênh như tải lên trên web, chú thích đi kèm thành nội dung tin. Telegram chỉ cho bot nhận file tới 20 MB; file lớn hơn hãy tải lên trên web."
 				},
 				{
-					"title": "Xem trên web: nhãn \"Gửi từ Telegram\"",
-					"text": "Trong kênh trên web, tin gửi từ Telegram có nhãn \"Gửi từ Telegram\" cạnh tên người gửi (hoặc ngay dưới nội dung khi nhiều tin liền nhau). AI không trả lời các tin này, kể cả khi trong tin có gọi tên AI (ví dụ @Knight): muốn hỏi AI, hãy gọi trên web. Trả lời và tin mới trong kênh không được gửi về Telegram: mở kênh trên web để xem.",
+					"title": "Xem trên web",
+					"text": "Trong kênh trên web, tin gửi từ Telegram có nhãn \"Gửi từ Telegram\" cạnh tên người gửi.",
 					"image": "/help-center/images/tgc-w8-nhan-telegram.png",
 					"caption": "Tin gửi từ Telegram có nhãn \"Gửi từ Telegram\" trong kênh"
 				},
 				{
-					"title": "Nhận nhắc việc qua Telegram",
-					"text": "Bot cũng có thể nhắc các việc bạn phụ trách sắp đến hạn: bật Nhắc việc qua Telegram trong Cài đặt → Thông báo. Xem bài \"Nhận nhắc việc đến hạn qua Telegram\"."
-				},
-				{
-					"title": "Cài đặt, hủy liên kết",
-					"text": "Bấm ⚙️ Cài đặt (hoặc /caidat) để xem tài khoản đang liên kết và kênh đang gửi vào. 📁 Chọn kênh: chọn kênh khác. ❓ Hướng dẫn: cách dùng tóm tắt. 🔓 Hủy liên kết: ngắt Telegram khỏi tài khoản, bot hỏi xác nhận trước."
+					"title": "Đổi kênh, quay lại hỏi trực tiếp",
+					"text": "Bấm 🔄 Đổi kênh để chọn kênh khác, ↩️ Về hỏi trực tiếp để hỏi Knight ngoài kênh, ⚙️ Cài đặt để xem tài khoản đang liên kết, hướng dẫn tóm tắt, hoặc 🔓 Hủy liên kết."
 				}
 			],
-			"tip": "Bot chỉ làm những gì tài khoản {{name}} của bạn được phép, và chỉ nhận tin trong chat riêng, không nhận trong nhóm. Mỗi ngày bot tự xóa lịch sử chat với bạn (tin bot gửi và tin bạn gửi cho bot); tin đã đăng vào kênh trên web vẫn giữ nguyên. Mỗi người gửi tối đa 10 tin mỗi phút. Bot tạm dừng để cập nhật thì tin gửi lúc đó bị bỏ qua và bot báo lại: gửi lại nếu vẫn cần. Tin nhắn và file đi qua máy chủ Telegram, nên chỉ gửi nội dung công ty cho phép."
+			"tip": "Mỗi người gửi tối đa số tin mỗi phút quản trị viên đặt (mặc định 10). Câu trả lời của Knight chậm hơn thời gian chờ tối đa thì bot báo và gửi nút 🌐 Mở trên web để xem khi xong. Bot tạm dừng để cập nhật thì tin gửi lúc đó bị bỏ qua và bot báo lại: gửi lại nếu vẫn cần."
 		},
 		{
 			"id": "telegram_reminders",
@@ -597,8 +670,8 @@
 			"icon": "🔔",
 			"steps": [
 				{
-					"title": "Liên kết Telegram trước",
-					"text": "Nhắc việc qua Telegram gửi vào chat riêng giữa bạn và bot NCS AI, nên tài khoản phải liên kết Telegram trước: xem bài \"Liên kết Telegram với tài khoản\". Chưa liên kết cũng bật được công tắc, NCS AI sẽ hỏi có liên kết ngay không (bước 4)."
+					"title": "Cài bot riêng và liên kết Telegram trước",
+					"text": "Nhắc việc gửi vào chat giữa bạn và bot riêng của bạn, nên phải cài bot và liên kết Telegram trước: xem bài \"Cài bot riêng và liên kết Telegram\". Chưa liên kết cũng bật được công tắc, NCS AI sẽ hỏi có liên kết ngay không (bước 4)."
 				},
 				{
 					"title": "Mở Cài đặt → Thông báo",
@@ -635,7 +708,43 @@
 					"text": "Kiểm tra lần lượt: công tắc Nhắc việc qua Telegram đang bật; ô Telegram trong Cài đặt → Tài khoản ghi Đã liên kết; việc đến hạn có tên bạn ở cột phụ trách trên bảng Tiến độ (tên lạ, chưa gắn tài khoản thì không nhắc được, nhờ người quản lý kênh gán lại); chat với bot không bị chặn (Telegram → bot → Restart nếu đã chặn). Vẫn không có: báo quản trị viên kiểm tra giờ nhắc việc và trạng thái bot."
 				}
 			],
-			"tip": "Bot tự xóa lịch sử chat mỗi ngày, kể cả tin nhắc việc cũ; việc vẫn còn đầy đủ trên bảng Tiến độ. Tắt công tắc thì ngừng nhận từ lần nhắc kế tiếp. Bỏ liên kết Telegram thì cũng không nhận được nữa."
+			"tip": "Bot tự xóa lịch sử chat mỗi ngày, kể cả tin nhắc việc cũ; việc vẫn còn đầy đủ trên bảng Tiến độ. Tắt công tắc thì ngừng nhận từ lần nhắc kế tiếp. Bỏ liên kết Telegram thì cũng không nhận được nữa. Lịch Nhắc việc định kỳ do chủ kênh đặt cũng gửi qua Telegram theo cách này: xem bài \"Nhắc việc bạn nhận và cách nhận\"."
+		},
+		{
+			"id": "telegram_reports",
+			"category": "Telegram",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Nhận báo cáo định kỳ qua Telegram",
+			"desc": "Cho lịch báo cáo tiến độ gửi vào Telegram của bạn, thay cho hoặc cùng với email",
+			"minutes": 3,
+			"icon": "📨",
+			"steps": [
+				{
+					"title": "Cài bot và liên kết trước",
+					"text": "Báo cáo gửi tới Telegram của bạn qua bot riêng của bạn: làm theo bài \"Cài bot riêng và liên kết Telegram\". Chưa làm cũng được: ô liên kết hiện ngay trong form báo cáo (bước 3)."
+				},
+				{
+					"title": "Mở lịch báo cáo",
+					"text": "Thanh bên → Báo cáo định kỳ → bấm một lịch đã có, hoặc Tạo lịch báo cáo (xem bài \"Đặt lịch báo cáo tiến độ tự động\")."
+				},
+				{
+					"title": "Bật Telegram ở mục 4. Gửi qua",
+					"text": "Gạt công tắc Telegram. \"Telegram của tôi: <tên>\" được tích sẵn. Chưa liên kết: bấm Liên kết Telegram ngay dưới đó, làm xong là Telegram hiện trong danh sách.",
+					"note": "Chỉ cần một cách gửi: chỉ muốn nhận qua Telegram thì tắt Email. Không thấy Telegram: quản trị viên chưa bật Báo cáo định kỳ qua Telegram."
+				},
+				{
+					"title": "Xem trước bản Telegram",
+					"text": "Bấm Xem trước, chọn tab Telegram để xem đúng tin sẽ nhận (tab Email là bản email). Gửi thử cho tôi gửi cả hai cách đang bật."
+				},
+				{
+					"title": "Lưu lịch",
+					"text": "Bấm Lưu lịch. Đến giờ, bot gửi báo cáo vào chat với bạn: các số liệu, nhận xét của AI và từng kênh. Tắt công tắc Telegram để ngừng nhận qua Telegram, lịch vẫn chạy với email."
+				}
+			],
+			"tip": "Số liệu lấy từ bảng Tiến độ như bản email. Báo cáo không tới: kiểm tra ô Telegram trong Cài đặt → Tài khoản ghi Đã liên kết, bot chưa bị chặn trong Telegram, và bot chưa bị gỡ."
 		},
 		{
 			"id": "reports",
@@ -645,7 +754,7 @@
 				"admin"
 			],
 			"title": "Đặt lịch báo cáo tiến độ tự động",
-			"desc": "AI tổng hợp tiến độ các kênh dự án theo lịch và gửi qua email",
+			"desc": "AI tổng hợp tiến độ các kênh dự án theo lịch và gửi qua email hoặc Telegram",
 			"minutes": 7,
 			"icon": "🗓️",
 			"steps": [
@@ -687,7 +796,7 @@
 				},
 				{
 					"title": "Chọn nơi nhận",
-					"text": "Ở mục 4. Gửi qua. Email: bật công tắc, tích Gửi cho tôi; thêm người nhận khác bằng cách gõ email rồi nhấn Enter (nếu quản trị viên giới hạn, chỉ thêm được thành viên các kênh trong báo cáo). Phải bật Email thì mới Lưu lịch được.",
+					"text": "Ở mục 4. Gửi qua, bật ít nhất một cách. Email: tích Gửi cho tôi; thêm người nhận khác bằng cách gõ email rồi nhấn Enter (nếu quản trị viên giới hạn, chỉ thêm được thành viên các kênh trong báo cáo). Telegram: gửi tới Telegram của bạn qua bot riêng, xem bài \"Nhận báo cáo định kỳ qua Telegram\".",
 					"image": "/help-center/images/rp-gui-qua-email.png",
 					"caption": "Gửi báo cáo qua email cho chính mình và người nhận khác"
 				},
@@ -751,6 +860,168 @@
 				}
 			],
 			"tip": "Không có quyền tạo báo cáo mà muốn nhận báo cáo của một kênh: nhờ chủ kênh thêm bạn vào người nhận trong lịch của họ."
+		},
+		{
+			"id": "reminders",
+			"category": "Nhắc việc định kỳ",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Đặt lịch nhắc việc cho thành viên kênh",
+			"desc": "Nhắc ai, nhắc gì, khi nào và gửi qua đâu: thông báo trên web, email, Telegram",
+			"minutes": 6,
+			"icon": "⏰",
+			"lead": "Nhắc việc định kỳ gửi đúng nội dung bạn viết tới người được chọn theo lịch (ví dụ \"Nộp báo cáo tuần\" mỗi thứ Năm 15:00), có thể kèm các việc sắp đến hạn của từng người lấy từ bảng Tiến độ.",
+			"steps": [
+				{
+					"title": "Mở trang Nhắc việc định kỳ",
+					"text": "Ở thanh bên, bấm Nhắc việc định kỳ. Trang có hai phần: Lịch nhắc của tôi (lịch bạn tạo) và Nhắc việc tôi nhận.",
+					"note": "Ai được tạo lịch do quản trị viên chọn: chủ kênh và người quản lý kênh, mọi thành viên kênh, hoặc chỉ quản trị viên. Không thấy nút Tạo lịch nhắc: bạn chưa được tạo. Không thấy mục ở thanh bên: quản trị viên đang tắt tính năng."
+				},
+				{
+					"title": "Tạo lịch nhắc và đặt tên",
+					"text": "Bấm Tạo lịch nhắc. Gõ Tên lịch nhắc (ví dụ \"Nộp báo cáo tuần\"); công tắc Bật để bật hoặc tạm dừng lịch."
+				},
+				{
+					"title": "1. Nhắc ai: thêm kênh",
+					"text": "Bấm Thêm kênh rồi chọn kênh, hoặc Chọn tất cả kênh tôi tham gia. Chỉ chọn được kênh bạn đang tham gia (quản trị viên cũng vậy) và được phép nhắc; Bỏ tất cả kênh để xóa hết. Trong từng kênh chọn người nhận:",
+					"table": {
+						"head": [
+							"Cách chọn",
+							"Ai nhận"
+						],
+						"rows": [
+							[
+								"Cả kênh",
+								"Mọi thành viên của kênh"
+							],
+							[
+								"Chọn người",
+								"Những người bạn tích trong danh sách thành viên"
+							],
+							[
+								"Theo vai trò",
+								"Người giữ vai trò đã khai báo ở Thành viên & chức vụ của kênh"
+							]
+						]
+					},
+					"note": "Mặc định không nhắc quản trị viên, kể cả khi chọn Cả kênh hoặc Theo vai trò; tích Gồm cả quản trị viên trong kênh nếu cần. Người có ở nhiều kênh chỉ nhận 1 tin gộp, ghi đủ các kênh."
+				},
+				{
+					"title": "Người nhận khác (quản trị viên)",
+					"text": "Quản trị viên thêm được Người bất kỳ (tìm theo tên hoặc email) và Theo nhóm người dùng. Tích Gửi cho tôi một bản để chính bạn cũng nhận. Dòng \"Tổng cộng N người nhận\" cho biết số người sẽ nhận."
+				},
+				{
+					"title": "2. Nội dung nhắc",
+					"text": "Gõ Tiêu đề và Nội dung. Tin được gửi y nguyên cho mọi người, không do AI viết lại. Nhắc nhiều kênh: tiêu đề tự gắn tên kênh của người nhận (\"· #tên-kênh\", hoặc \"· n kênh\"), đầu tin ghi các kênh của họ.",
+					"bullets": [
+						"Tích Kèm việc đến hạn của từng người: mỗi người thấy thêm các việc mình phụ trách sắp đến hạn hoặc quá hạn trong kênh đã chọn (lấy từ bảng Tiến độ)."
+					]
+				},
+				{
+					"title": "3. Khi nào nhắc",
+					"text": "Chọn Tần suất và Giờ (giờ Việt Nam, GMT+7):",
+					"table": {
+						"head": [
+							"Tần suất",
+							"Chọn thêm"
+						],
+						"rows": [
+							[
+								"Một lần",
+								"Ngày gửi"
+							],
+							[
+								"Hằng ngày",
+								"—"
+							],
+							[
+								"Hằng tuần",
+								"Một hoặc nhiều ngày trong tuần"
+							],
+							[
+								"Hằng tháng",
+								"Ngày trong tháng, hoặc Ngày cuối tháng"
+							]
+						]
+					},
+					"bullets": [
+						"Bấm Thêm giờ để nhắc nhiều lần trong ngày (ví dụ 08:00 và 15:00).",
+						"Để tích Bỏ qua ngày nghỉ lễ để không gửi vào các ngày lễ quản trị viên khai báo.",
+						"Dòng Lần nhắc tới cho biết lần gửi kế tiếp."
+					]
+				},
+				{
+					"title": "4. Gửi qua",
+					"text": "Chọn một hoặc nhiều cách:",
+					"table": {
+						"head": [
+							"Cách gửi",
+							"Người nhận thấy ở"
+						],
+						"rows": [
+							[
+								"Thông báo NCS AI",
+								"Chuông thông báo trên web"
+							],
+							[
+								"Email",
+								"Email đăng nhập của từng người"
+							],
+							[
+								"Telegram",
+								"Bot riêng của từng người; dòng \"x/y người đã liên kết\" cho biết bao nhiêu người nhận được"
+							]
+						]
+					},
+					"note": "Người chưa cài bot riêng và liên kết Telegram chỉ nhận qua thông báo và email. Người tự tắt Email hoặc Telegram ở Cài đặt → Thông báo cũng không nhận qua cách đó. Cách gửi ghi \"Quản trị viên đã tắt\" thì chưa dùng được."
+				},
+				{
+					"title": "Xem trước, gửi thử, lưu",
+					"text": "Khung Xem trước hiện đúng tin một người sẽ nhận (chọn người để xem; người ở nhiều kênh thấy tin gộp). Bấm Gửi thử cho tôi để nhận thử qua các cách đang bật, rồi Lưu lịch nhắc."
+				},
+				{
+					"title": "Theo dõi và sửa lịch",
+					"text": "Lịch đã lưu hiện ở Lịch nhắc của bạn: số kênh, số người, lần nhắc tới, lần trước đã gửi bao nhiêu người. Bấm vào lịch để sửa; tạm dừng bằng công tắc Bật; Xóa lịch nhắc thì không ai nhận nữa. Số lịch, số người nhận mỗi lịch và số lần gửi mỗi ngày có giới hạn do quản trị viên đặt."
+				}
+			],
+			"tip": "Nhắc việc định kỳ khác nhắc hạn công việc tự động: nhắc hạn do hệ thống gửi mỗi ngày cho từng người theo bảng Tiến độ (bật / tắt ở Cài đặt → Thông báo); nhắc việc định kỳ là tin bạn tự viết, gửi theo lịch bạn đặt."
+		},
+		{
+			"id": "reminders_receiving",
+			"category": "Nhắc việc định kỳ",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Nhắc việc bạn nhận và cách nhận",
+			"desc": "Xem ai đặt lịch nhắc cho bạn, các tin đã nhận, và chọn nhận qua email hay Telegram",
+			"minutes": 2,
+			"icon": "🔔",
+			"steps": [
+				{
+					"title": "Mở Nhắc việc tôi nhận",
+					"text": "Thanh bên → Nhắc việc định kỳ → phần Nhắc việc tôi nhận. Mọi người đều xem được phần này, kể cả khi không được tạo lịch."
+				},
+				{
+					"title": "Nhắc tự động của hệ thống",
+					"text": "Nhắc hạn công việc: hằng ngày, các việc bạn phụ trách đến hạn hôm nay, ngày mai và việc quá hạn, ở mọi kênh, lấy từ bảng Tiến độ. Lịch do quản trị viên đặt; bạn bật / tắt cho riêng mình ở Cài đặt → Thông báo."
+				},
+				{
+					"title": "Lịch người khác đặt cho bạn",
+					"text": "Các lịch nhắc chủ kênh, người quản lý hoặc quản trị viên đặt có bạn trong danh sách nhận: tên lịch, người đặt, lịch gửi và lần nhắc tới. Chưa có lịch nào thì ghi \"Chưa có ai đặt lịch nhắc cho bạn\"."
+				},
+				{
+					"title": "Chọn cách nhận",
+					"text": "Ở dòng Bạn nhận nhắc việc qua: thông báo trên web luôn có; tắt Email hoặc Telegram áp dụng cho mọi lịch nhắc bạn nhận (cũng sửa được ở Cài đặt → Thông báo). Telegram cần bot riêng và Telegram đã liên kết (Cài đặt → Tài khoản → Telegram)."
+				},
+				{
+					"title": "Đã nhận gần đây",
+					"text": "Danh sách các tin nhắc đã gửi tới bạn gần đây, để xem lại nội dung khi lỡ tin trên email hoặc Telegram."
+				}
+			],
+			"tip": "Một lịch nhắc nhiều kênh mà bạn ở nhiều kênh: bạn nhận 1 tin gộp ghi đủ các kênh. Có tích Kèm việc đến hạn: tin có thêm các việc bạn phụ trách sắp đến hạn hoặc quá hạn trong các kênh đó."
 		},
 		{
 			"id": "tracker_email_reminder",
@@ -1250,60 +1521,116 @@
 			]
 		},
 		{
+			"id": "admin_reminders",
+			"category": "Quản trị hệ thống",
+			"roles": [
+				"admin"
+			],
+			"title": "Cấu hình Nhắc việc định kỳ",
+			"desc": "Bật tính năng, chọn ai được tạo lịch, cách gửi, giới hạn, ngày nghỉ lễ và quản lý mọi lịch nhắc",
+			"minutes": 3,
+			"icon": "🛠️",
+			"steps": [
+				{
+					"title": "Mở cài đặt",
+					"text": "Ảnh đại diện → Cài đặt → phần Quản trị → Nhắc việc định kỳ."
+				},
+				{
+					"title": "Bật và chọn ai được tạo lịch",
+					"text": "Bật Nhắc việc định kỳ để hiện mục này trên thanh bên. Ai được tạo lịch nhắc: Chủ kênh và người quản lý kênh, Mọi thành viên kênh, hoặc Chỉ quản trị viên. Người tạo chỉ nhắc được thành viên các kênh mình được phép (và đang tham gia); quản trị viên nhắc thêm được người bất kỳ và nhóm người dùng."
+				},
+				{
+					"title": "Kênh gửi",
+					"text": "Bật / tắt từng cách gửi cho mọi lịch:",
+					"bullets": [
+						"Email: dùng hộp thư Email nhắc việc (trang giám sát → Chỉnh sửa cấu hình).",
+						"Telegram: gửi tới người đã cài bot riêng và liên kết Telegram, qua bot riêng của họ.",
+						"Thông báo trên web luôn có."
+					]
+				},
+				{
+					"title": "Giới hạn",
+					"text": "Lịch nhắc mỗi người, Người nhận mỗi lịch, Lần gửi mỗi ngày (mỗi lịch)."
+				},
+				{
+					"title": "Ngày nghỉ lễ",
+					"text": "Lịch có \"Bỏ qua ngày nghỉ lễ\" không gửi vào các ngày trong danh sách. Ngày dạng 04-30 lặp lại hằng năm; ngày lễ âm lịch (Tết, Giỗ Tổ) đổi mỗi năm nên thêm ngày cụ thể, ví dụ 2027-02-06."
+				},
+				{
+					"title": "Mọi lịch nhắc",
+					"text": "Bảng Mọi lịch nhắc liệt kê lịch của mọi người: tên, người tạo, lịch trình, số người, lần gửi gần nhất. Tìm theo tên, người tạo hoặc kênh; bấm Tạm dừng để dừng một lịch, Bật lại để chạy tiếp. Bấm Lưu sau khi đổi cài đặt."
+				}
+			]
+		},
+		{
 			"id": "admin_telegram",
 			"category": "Quản trị hệ thống",
 			"roles": [
 				"admin"
 			],
-			"title": "Cấu hình bot Telegram",
-			"desc": "Kết nối bot, bật gửi tin nhắn vào kênh từ Telegram, cấu hình email xác nhận, cấp quyền và đặt giới hạn",
-			"minutes": 5,
-			"icon": "🤖",
+			"title": "Cấu hình Telegram",
+			"desc": "Bật chat với kênh từ Telegram, chọn tin gửi về, báo cáo qua Telegram, giới hạn và quản lý bot của người dùng",
+			"minutes": 4,
+			"icon": "🛠️",
+			"lead": "Không còn bot chung: mỗi người tự tạo bot ở @BotFather và nhập token ở Cài đặt → Tài khoản → Telegram. Bot chỉ trả lời Telegram đã liên kết với chủ bot, nên lộ một token chỉ ảnh hưởng một người.",
 			"steps": [
 				{
-					"title": "Tạo bot và lấy token",
-					"text": "Trong Telegram, chat với @BotFather, gửi /newbot, đặt tên hiển thị và username (kết thúc bằng \"bot\"). BotFather trả về token dạng 123456789:ABC…. Mỗi môi trường (server thật, máy thử, máy dev) dùng một bot riêng: hai hệ thống cùng đọc một bot sẽ giành tin của nhau."
+					"title": "Mở cài đặt",
+					"text": "Ảnh đại diện → Cài đặt → phần Quản trị → Telegram. Dòng Bot cho biết số bot đang đọc tin và lần cuối đọc được."
 				},
 				{
-					"title": "Nhập token và kiểm tra",
-					"text": "Mở Cài đặt (ảnh đại diện → Cài đặt), ở phần Quản trị chọn Telegram. Dán token vào ô Bot token, bấm Kiểm tra: hiện \"Bot: @<tên bot>\" là đúng, rồi bấm Lưu. Dòng trạng thái cho biết bot có đang đọc tin không và lần cuối đọc được. Báo có ứng dụng khác đang đọc bot (409 Conflict): một môi trường khác đang dùng chung token, hãy đổi sang bot riêng.",
-					"image": "/help-center/images/tga-1-bot.png",
-					"caption": "Bot token, nút Kiểm tra và trạng thái đọc tin"
+					"title": "Cấu hình email trước",
+					"text": "Liên kết cần email: khi người dùng bấm Start trong bot, mã 6 chữ số được gửi tới email tài khoản để nhập trên web. Cấu hình hộp thư ở trang giám sát → Chỉnh sửa cấu hình → Email nhắc việc."
 				},
 				{
-					"title": "Bật tính năng",
-					"text": "Bật Gửi tin nhắn vào kênh từ Telegram rồi bấm Lưu: người dùng đã liên kết chọn kênh và gửi tin vào kênh dưới tên mình. Tin chỉ đi một chiều: AI không trả lời các tin này và không có gì được gửi về Telegram. Công tắc này tắt thì ô Liên kết Telegram không hiện trong Cài đặt → Tài khoản của người dùng. Cũng bật được ở trang giám sát → Chỉnh sửa cấu hình → Telegram.",
-					"image": "/help-center/images/tga-5-tinh-nang.png",
-					"caption": "Công tắc Gửi tin nhắn vào kênh từ Telegram"
+					"title": "Tính năng",
+					"bullets": [
+						"Chat với kênh từ Telegram: người có quyền \"Telegram\" (Người dùng → Nhóm → Quyền; quản trị viên luôn có) chọn kênh trong bot và nhắn vào kênh dưới tên mình. Knight chỉ trả lời khi được gọi (@Knight), như trên web.",
+						"Báo cáo định kỳ qua Telegram: báo cáo gửi tới Telegram của người tạo, qua bot riêng của họ."
+					]
 				},
 				{
-					"title": "Cấu hình gửi email để xác nhận liên kết",
-					"text": "Khi người dùng bấm Start trong bot, bot gửi mã xác nhận 6 chữ số tới email tài khoản NCS AI; liên kết chỉ hoàn tất khi nhập đúng mã trên web (hiệu lực 10 phút, sai tối đa 5 lần). Mã được gửi bằng hộp thư Email nhắc việc: trang giám sát → Thành phần & tài nguyên → Chỉnh sửa cấu hình → Email nhắc việc (Microsoft 365 hoặc SMTP), điền đủ thông tin (không cần bật công tắc gửi email nhắc việc). Chưa cấu hình thì không ai liên kết được: web và bot đều báo quản trị viên chưa cấu hình gửi email."
+					"title": "Tin trong kênh gửi về Telegram",
+					"table": {
+						"head": [
+							"Lựa chọn",
+							"Người dùng nhận về"
+						],
+						"rows": [
+							[
+								"Chỉ câu trả lời của Knight (mặc định)",
+								"Câu trả lời cho câu họ hỏi"
+							],
+							[
+								"Tin nhắc đến người đó và câu trả lời của Knight",
+								"Thêm các tin @ tới họ"
+							],
+							[
+								"Mọi tin trong kênh",
+								"Mọi tin của kênh họ đang chọn"
+							],
+							[
+								"Không gửi về",
+								"Một chiều: Telegram → kênh"
+							]
+						]
+					}
 				},
 				{
-					"title": "Cấp quyền gửi tin từ Telegram",
-					"text": "Trang Quản trị → Người dùng → Nhóm, bấm Chỉnh sửa ở Quyền mặc định (mọi người dùng) hoặc ở một nhóm, bật Telegram trong phần Tính năng rồi lưu. Quyền này mặc định bật cho mọi người dùng; cũng sửa được ở trang giám sát → Chỉnh sửa cấu hình → Telegram. Quản trị viên luôn có quyền. Người không có quyền không gửi được tin vào kênh qua bot.",
-					"image": "/help-center/images/tga-4-quyen.png",
-					"caption": "Quyền Telegram trong phần Tính năng của nhóm"
-				},
-				{
-					"title": "Đặt giới hạn",
-					"text": "Số tin mỗi người mỗi phút (mặc định 10): tin vượt quá bị bỏ qua và bot nhắc người gửi đợi một chút.",
+					"title": "Giới hạn",
+					"text": "Số tin mỗi người mỗi phút (tin vượt bị bỏ qua, bot nhắc đợi), và Chờ câu trả lời của Knight tối đa (phút): quá thời gian, bot báo và gửi nút mở trên web.",
 					"image": "/help-center/images/tga-2-gioi-han.png",
 					"caption": "Số tin mỗi người mỗi phút"
 				},
 				{
-					"title": "Chặn kênh và quản lý liên kết",
-					"text": "Kênh không nhận tin nhắn từ Telegram: tìm và tích các kênh không được gửi vào từ bot. Bảng Tài khoản Telegram đã liên kết cho biết ai đã liên kết, khi nào và lần dùng cuối; bấm Bỏ liên kết để gỡ, ví dụ khi người đó nghỉ việc. Tài khoản bị khóa sẽ bị bot từ chối ngay ở tin kế tiếp.",
-					"image": "/help-center/images/tga-3-da-lien-ket.png",
-					"caption": "Danh sách tài khoản đã liên kết (dữ liệu minh họa)"
+					"title": "Kênh không cho dùng qua Telegram",
+					"text": "Tìm và tích các kênh không được chọn trong bot (không nhắn vào, không hỏi được qua Telegram)."
 				},
 				{
-					"title": "Nhắc việc qua Telegram",
-					"text": "Người dùng tự bật Nhắc việc qua Telegram trong Cài đặt → Thông báo (mặc định tắt). Bot gửi cùng lúc với email nhắc việc, theo Giờ nhắc ở Quản trị → Cài đặt → Chung → Nhắc hạn công việc; Gửi nhắc nhở ngay cũng gửi qua Telegram cho người đã bật. Chỉ cần bot đang chạy và người dùng đã liên kết; không có công tắc riêng cho quản trị viên. Máy chạy ở chế độ thử (tracker tắt) thì không nhắc việc."
+					"title": "Bot riêng và Telegram đã liên kết",
+					"text": "Bảng liệt kê từng người: bot, Telegram đã liên kết (hoặc Chưa bấm Start / Chưa liên kết), tự xóa lịch sử, dùng lần cuối. Bỏ liên kết: gỡ Telegram khỏi tài khoản (ví dụ khi người đó nghỉ việc). Dừng bot: xóa token, người đó phải nhập token mới. Bấm Lưu sau khi đổi cài đặt."
 				}
-			],
-			"tip": "Tin nhắn và file gửi qua bot đều đi qua máy chủ Telegram: cân nhắc chặn các kênh nhạy cảm. Mỗi ngày bot tự xóa lịch sử chat với người dùng (Telegram chỉ cho xóa tin trong vòng 48 giờ); tin đã đăng vào kênh vẫn giữ nguyên. Bot chỉ cấu hình ở trang này."
+			]
 		},
 		{
 			"id": "admin_knowledge",
