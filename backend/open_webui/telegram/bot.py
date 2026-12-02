@@ -41,8 +41,7 @@ POLL_SECONDS = 25
 TEXT_LIMIT = 4000
 COMMANDS = [
     ('start', 'Bắt đầu / menu chính'),
-    ('hoi', 'Hỏi trực tiếp Knight (ngoài kênh)'),
-    ('moi', 'Cuộc trò chuyện mới với Knight'),
+    ('chat', 'Cuộc trò chuyện mới với Knight (lưu trên web)'),
     ('kenh', 'Chọn kênh để gửi tin (/kenh tên để tìm)'),
     ('caidat', 'Cài đặt, hủy liên kết'),
     ('help', 'Hướng dẫn'),
@@ -51,8 +50,8 @@ ABOUT = 'Đây là bot riêng của bạn: bot chỉ trả lời Telegram đã l
 HELP = (
     '<b>Cách dùng bot NCS AI trên Telegram</b>\n'
     f'• {ABOUT}\n'
-    f'• <b>{kb.ASK_DIRECT}</b> (/hoi): hỏi Knight ngoài kênh; cuộc trò chuyện được lưu trên web. '
-    f'<b>{kb.NEW_CHAT}</b> (/moi) để bắt đầu cuộc mới.\n'
+    f'• <b>{kb.CHAT}</b> (/chat): mở một cuộc trò chuyện mới với Knight (ngoài kênh), lưu trên web. Các câu hỏi '
+    'tiếp theo vào cùng cuộc trò chuyện đó; bấm /chat lần nữa để mở cuộc khác.\n'
     f'• Bấm <b>{kb.CHOOSE_CHANNEL}</b> (hoặc gõ /kenh, /kenh tên để tìm) rồi gửi tin nhắn: tin được đăng vào kênh '
     'dưới tên bạn như tin nhắn thường, có nhãn "Gửi từ Telegram".\n'
     f'• Trong kênh: <b>{kb.OVERVIEW}</b>, <b>{kb.OVERDUE}</b>, <b>{kb.MINE}</b> hỏi Knight về tiến độ kênh; '
@@ -394,12 +393,12 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
         query = text.split(maxsplit=1)[1] if command == '/kenh' and len(text.split(maxsplit=1)) > 1 else ''
         await _pick_channel(ctx, 0, query)
         return
-    if command in ('/hoi', '/moi') or text in (kb.ASK_DIRECT, kb.BACK_DIRECT, kb.NEW_CHAT):
-        await _to_direct(ctx, new=command == '/moi' or text == kb.NEW_CHAT)
+    if command in ('/chat', '/hoi', '/moi') or text == kb.CHAT or text in kb.OLD_CHAT_BUTTONS:
+        await _new_chat(ctx)
         return
     if command:
-        await ctx.send('Không có lệnh này. Dùng /hoi để hỏi Knight, /kenh để chọn kênh, /caidat để cài đặt, /help để '
-                       'xem hướng dẫn.', _keyboard(ctx))
+        await ctx.send('Không có lệnh này. Dùng /chat để chat với Knight, /kenh để chọn kênh, /caidat để cài đặt, '
+                       '/help để xem hướng dẫn.', _keyboard(ctx))
         return
     if text in kb.PRESETS or text == kb.EXPORT:
         channel = await _current_channel(ctx)
@@ -589,18 +588,19 @@ async def _ask_channel_ai(ctx: Ctx, channel, question: str) -> None:
 _asking: set = set()  # telegram user ids with a direct question being answered
 
 
-async def _to_direct(ctx: Ctx, new: bool = False) -> None:
+async def _new_chat(ctx: Ctx) -> None:
+    """/chat: leave the channel and start a new conversation with Knight; the next question creates it on the web
+    and the questions after it go into the same conversation, until /chat is pressed again."""
     ctx.session.mode, ctx.session.channel_id = 'direct', None
     data = dict(ctx.session.data or {})
     data.pop('channel_name', None)
     ctx.session.data = data
-    if new:
-        ctx.session.chat_ref, ctx.session.last_message_id = None, None
+    ctx.session.chat_ref, ctx.session.last_message_id = None, None
     await Sessions.save(ctx.session)
-    text = ('🆕 Cuộc trò chuyện mới với Knight. ' if new else '💬 Hỏi trực tiếp Knight (ngoài kênh). ') + (
-        'Câu hỏi và trả lời được lưu thành cuộc trò chuyện trên web; trả lời (reply) vào một câu trả lời để hỏi tiếp '
-        f'cuộc trò chuyện đó. Bấm <b>{kb.CHOOSE_CHANNEL}</b> để gửi tin vào kênh.')
-    await ctx.send(text, kb.main_keyboard())
+    await ctx.send(
+        '💬 Cuộc trò chuyện mới với Knight. Gõ câu hỏi: cuộc trò chuyện được lưu trên web, các câu hỏi tiếp theo vào '
+        f'cùng cuộc này. Bấm /chat lần nữa để mở cuộc khác, <b>{kb.CHOOSE_CHANNEL}</b> để gửi tin vào kênh.',
+        kb.main_keyboard())
 
 
 async def _replied_chat(ctx: Ctx, message: dict) -> bool:
@@ -742,8 +742,8 @@ def _intro(ctx: Ctx) -> str:
     name = (ctx.session.data or {}).get('channel_name') if ctx.session and ctx.session.mode == 'channel' else ''
     if name:
         return f'Tin nhắn bạn gửi ở đây sẽ được đăng vào <b>#{html.escape(name)}</b>. Bấm <b>{kb.CHANGE_CHANNEL}</b> để đổi kênh.'
-    return (f'Gửi câu hỏi để hỏi trực tiếp Knight (ngoài kênh), hoặc bấm <b>{kb.CHOOSE_CHANNEL}</b> (/kenh) để gửi '
-            'tin nhắn vào một kênh.')
+    return ('Gửi câu hỏi để chat với Knight (ngoài kênh; /chat để mở cuộc trò chuyện mới), hoặc bấm '
+            f'<b>{kb.CHOOSE_CHANNEL}</b> (/kenh) để gửi tin nhắn vào một kênh.')
 
 
 async def _welcome(ctx: Ctx) -> None:

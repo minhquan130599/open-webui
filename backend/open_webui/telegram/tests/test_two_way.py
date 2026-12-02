@@ -66,6 +66,6 @@ def test_the_channel_buttons_call_knight_like_typing_at_knight():
     assert ask.knight_call(MODELS[1:]) == '<@M:qwen-27b|Qwen 27B>'
     assert ask.knight_call([]) == ''
     rows = [b['text'] for row in kb.channel_keyboard('du-an')['keyboard'] for b in row]
-    assert kb.EXPORT in rows and kb.BACK_DIRECT in rows and all(p in rows for p in kb.PRESETS)
+    assert kb.EXPORT in rows and kb.CHAT in rows and all(p in rows for p in kb.PRESETS)
     assert [b['callback_data'] for b in kb.export_formats()['inline_keyboard'][0]] == ['exp:pdf', 'exp:docx', 'exp:xlsx']
-    assert kb.ASK_DIRECT in [b['text'] for row in kb.main_keyboard()['keyboard'] for b in row]
+    assert kb.CHAT in [b['text'] for row in kb.main_keyboard()['keyboard'] for b in row]

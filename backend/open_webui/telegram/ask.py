@@ -229,9 +229,6 @@ def _is_knight(model: dict) -> bool:
 
 # ---------------------------------------------------------------- asking directly (outside channels)
 
-NEW_CHAT_HOURS = 12  # a question after this long without one starts a new conversation
-
-
 def default_model_id(user: UserModel, models: list[dict], chosen: Optional[str] = None) -> Optional[str]:
     """The model to ask directly: the one chosen in the bot, the user's default on the web, Knight, the first one."""
     ids = [m['id'] for m in models]
@@ -265,7 +262,8 @@ def _history(messages_map: dict, last_id: Optional[str]) -> list[dict]:
 async def ask_direct(app, request, user: UserModel, session, model_id: str, text: str,
                      files: Optional[list] = None) -> dict:
     """Ask outside any channel: a real chat of the user (saved by the chat pipeline, opened on the web like any
-    other), continued while the user keeps asking. Returns {'chat_id', 'message_id', 'task_ids', 'new'}."""
+    other), continued while the user keeps asking, until /chat starts a new one.
+    Returns {'chat_id', 'message_id', 'task_ids', 'new'}."""
     import time
     import uuid
 
@@ -274,8 +272,7 @@ async def ask_direct(app, request, user: UserModel, session, model_id: str, text
     from open_webui.utils.automations import _resolve_model_defaults
 
     chat_id, parent_id, history = None, None, []
-    fresh = session.updated_at and time.time_ns() - session.updated_at < NEW_CHAT_HOURS * 3600 * 10**9
-    if session.chat_ref and session.last_message_id and fresh:
+    if session.chat_ref and session.last_message_id:
         chat = await Chats.get_chat_by_id_and_user_id(session.chat_ref, user.id)
         if chat:
             messages_map = await Chats.get_messages_map_by_chat_id(chat.id) or {}

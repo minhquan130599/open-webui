@@ -7,11 +7,9 @@ checked again before use.
 from typing import Optional
 
 # Keyboard under the input
-ASK_DIRECT = '💬 Hỏi trực tiếp'
+CHAT = '💬 Chat với Knight'  # like /chat: a new conversation with Knight, saved on the web
 CHOOSE_CHANNEL = '📁 Chọn kênh'
-NEW_CHAT = '🆕 Cuộc trò chuyện mới'
 CHANGE_CHANNEL = '🔄 Đổi kênh'
-BACK_DIRECT = '↩️ Về hỏi trực tiếp'
 SETTINGS = '⚙️ Cài đặt'
 OVERVIEW = '📊 Tiến độ tổng quan'
 OVERDUE = '⏰ Việc quá hạn'
@@ -31,11 +29,13 @@ EXPORT_QUESTION = (
 EXPORT_FORMATS = {'pdf': 'PDF', 'docx': 'Word', 'xlsx': 'Excel'}
 # Older button texts still on some screens.
 OLD_BUTTONS = ('📁 Hỏi trong kênh',)
+# Older buttons for asking Knight outside channels: they now do what CHAT does.
+OLD_CHAT_BUTTONS = ('💬 Hỏi trực tiếp', '🆕 Cuộc trò chuyện mới', '↩️ Về hỏi trực tiếp')
 
 
 def main_keyboard() -> dict:
     return {
-        'keyboard': [[{'text': ASK_DIRECT}, {'text': CHOOSE_CHANNEL}], [{'text': NEW_CHAT}, {'text': SETTINGS}]],
+        'keyboard': [[{'text': CHAT}, {'text': CHOOSE_CHANNEL}], [{'text': SETTINGS}]],
         'resize_keyboard': True,
         'is_persistent': True,
         'input_field_placeholder': 'Hỏi Knight, hoặc chọn kênh để gửi tin',
@@ -47,7 +47,7 @@ def channel_keyboard(channel_name: str) -> dict:
         'keyboard': [
             [{'text': OVERVIEW}, {'text': OVERDUE}],
             [{'text': MINE}, {'text': EXPORT}],
-            [{'text': CHANGE_CHANNEL}, {'text': BACK_DIRECT}, {'text': SETTINGS}],
+            [{'text': CHANGE_CHANNEL}, {'text': CHAT}, {'text': SETTINGS}],
         ],
         'resize_keyboard': True,
         'is_persistent': True,

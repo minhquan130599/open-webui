@@ -536,7 +536,7 @@
 				},
 				{
 					"title": "Bot xác nhận đã liên kết",
-					"text": "NCS AI báo \"Đã liên kết Telegram\"; bot gửi lời chào kèm bàn phím: 💬 Hỏi trực tiếp, 📁 Chọn kênh, 🆕 Cuộc trò chuyện mới, ⚙️ Cài đặt. Cách dùng: xem bài \"Dùng Telegram: hỏi Knight, gửi tin vào kênh, xuất báo cáo\"."
+					"text": "NCS AI báo \"Đã liên kết Telegram\"; bot gửi lời chào kèm bàn phím: 💬 Chat với Knight, 📁 Chọn kênh, ⚙️ Cài đặt. Cách dùng: xem bài \"Dùng Telegram: hỏi Knight, gửi tin vào kênh, xuất báo cáo\"."
 				},
 				{
 					"title": "Tự xóa lịch sử chat (không bắt buộc)",
@@ -565,7 +565,7 @@
 				"admin"
 			],
 			"title": "Dùng Telegram: hỏi Knight, gửi tin vào kênh, xuất báo cáo",
-			"desc": "Hỏi Knight ngoài kênh, nhắn vào kênh, hỏi tiến độ bằng một nút và nhận file báo cáo PDF / Word / Excel ngay trong Telegram",
+			"desc": "Chat với Knight ngoài kênh (/chat), nhắn vào kênh, hỏi tiến độ bằng một nút và nhận file báo cáo PDF / Word / Excel ngay trong Telegram",
 			"minutes": 6,
 			"icon": "✈️",
 			"lead": "Cần cài bot riêng và liên kết Telegram trước (bài \"Cài bot riêng và liên kết Telegram\"). Mọi thứ trong bot chạy bằng tài khoản NCS AI của bạn, với đúng quyền như trên web.",
@@ -581,19 +581,14 @@
 						],
 						"rows": [
 							[
-								"💬 Hỏi trực tiếp",
-								"/hoi",
-								"Hỏi Knight ngoài kênh, như chat riêng trên web"
+								"💬 Chat với Knight",
+								"/chat",
+								"Mở một cuộc trò chuyện mới với Knight (ngoài kênh), lưu trên web"
 							],
 							[
 								"📁 Chọn kênh",
 								"/kenh",
 								"Chọn kênh để nhắn vào (/kenh tên để tìm)"
-							],
-							[
-								"🆕 Cuộc trò chuyện mới",
-								"/moi",
-								"Bắt đầu cuộc hỏi đáp mới với Knight"
 							],
 							[
 								"⚙️ Cài đặt",
@@ -604,13 +599,14 @@
 					}
 				},
 				{
-					"title": "Hỏi Knight trực tiếp",
-					"text": "Bấm 💬 Hỏi trực tiếp rồi gõ câu hỏi. Bot hiện \"⏳ Đang trả lời…\" rồi gửi câu trả lời; mỗi lần hỏi một câu, đợi xong rồi hỏi tiếp.",
+					"title": "Chat với Knight (/chat)",
+					"text": "Bấm 💬 Chat với Knight hoặc gõ /chat: bot báo \"Cuộc trò chuyện mới với Knight\". Gõ câu hỏi: câu đầu tiên tạo một cuộc trò chuyện mới trên web, các câu hỏi tiếp theo vào cùng cuộc trò chuyện đó. Bot hiện \"⏳ Đang trả lời…\" rồi gửi câu trả lời; mỗi lần hỏi một câu, đợi xong rồi hỏi tiếp.",
 					"bullets": [
+						"Muốn bắt đầu chuyện khác: bấm /chat (hoặc nút 💬 Chat với Knight) lần nữa, bot mở cuộc trò chuyện mới; cuộc cũ vẫn còn trên web.",
+						"Trả lời (reply) vào một câu trả lời cũ của Knight để hỏi tiếp đúng cuộc trò chuyện đó.",
 						"Gửi kèm file hoặc ảnh (tối đa 20 MB), chú thích là câu hỏi: Knight đọc file rồi trả lời.",
 						"File Knight tạo ra (PDF, Word, Excel…) được gửi về chat.",
-						"Cuộc trò chuyện được lưu trên web như chat riêng: bấm 🌐 Mở trên web để xem đầy đủ hoặc hỏi tiếp trên máy tính.",
-						"Các câu hỏi sau nối vào cùng cuộc trò chuyện; bấm 🆕 Cuộc trò chuyện mới (/moi) khi chuyển sang việc khác."
+						"Câu trả lời dài bị cắt bớt (mặc định 2500 ký tự): bấm 🌐 Mở trên web để xem đầy đủ hoặc hỏi tiếp trên máy tính."
 					]
 				},
 				{
@@ -673,8 +669,8 @@
 					"caption": "Tin gửi từ Telegram có nhãn \"Gửi từ Telegram\" trong kênh"
 				},
 				{
-					"title": "Đổi kênh, quay lại hỏi trực tiếp",
-					"text": "Bấm 🔄 Đổi kênh để chọn kênh khác, ↩️ Về hỏi trực tiếp để hỏi Knight ngoài kênh, ⚙️ Cài đặt để xem tài khoản đang liên kết, hướng dẫn tóm tắt, hoặc 🔓 Hủy liên kết."
+					"title": "Đổi kênh, quay lại chat với Knight",
+					"text": "Bấm 🔄 Đổi kênh để chọn kênh khác, 💬 Chat với Knight (/chat) để rời kênh và mở cuộc trò chuyện mới với Knight, ⚙️ Cài đặt để xem tài khoản đang liên kết, hướng dẫn tóm tắt, hoặc 🔓 Hủy liên kết."
 				}
 			],
 			"tip": "Mỗi người gửi tối đa số tin mỗi phút quản trị viên đặt (mặc định 10). Câu trả lời của Knight chậm hơn thời gian chờ tối đa thì bot báo và gửi nút 🌐 Mở trên web để xem khi xong. Bot tạm dừng để cập nhật thì tin gửi lúc đó bị bỏ qua và bot báo lại: gửi lại nếu vẫn cần."
