@@ -179,6 +179,18 @@ def main():
             missing = [d for d in missing_docs if d.get('ch') == channel['id']]
             if not labels and not missing:
                 continue  # not labeled yet
+        done = any(d.get('done') for d in load_docs(folder, 'channels') if d.get('name') == name)
+        unlabeled = [e for e in [*channel['items'], *channel['waiting']] if e['key'] not in labels]
+        if not self_test and unlabeled and not done:
+            # Partly labeled: only the labeled work is scored (how much of it the run finds, with the right fields);
+            # precision needs the whole channel labeled.
+            channel = {**channel, 'items': [e for e in channel['items'] if e['key'] in labels],
+                       'waiting': [e for e in channel['waiting'] if e['key'] in labels]}
+            result = score_channel(channel, labels, missing, run[name])
+            result.update(mot_phan=f'đã gán {len(labels)}/{len(labels) + len(unlabeled)}', precision=None, thua=None, trung=None,
+                          loi=[e for e in result['loi'] if not e['loai'].startswith(('thừa', 'trùng'))])
+            report[name] = result
+            continue
         result = score_channel(channel, labels, missing, run[name])
         report[name] = result
         for k in ('gold', 'items', 'dung_viec', 'trung', 'thua'):
