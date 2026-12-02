@@ -53,6 +53,16 @@ Mỗi bài viết:
 - `example`, `tip`, `images`: bỏ trường đi nếu không dùng.
 - Ảnh cho từng bước: thêm `image` (và `caption` nếu muốn) vào bước đó; ảnh hiện ngay dưới nội dung bước. Bước nào
   không cần ảnh thì bỏ hai trường này.
+- Bài dạng tài liệu (các mục chứ không phải các bước thao tác): thêm `"layout": "sections"` (ẩn tiêu đề "Các bước
+  thực hiện", tiêu đề mục to hơn) và `"lead": "..."` (đoạn mở đầu trong khung, ngay dưới mô tả).
+- Mỗi bước có thể có thêm các khối sau (bỏ `text` nếu không cần), hiện theo đúng thứ tự này:
+  - `"bullets": ["...", "..."]`: danh sách gạch đầu dòng.
+  - `"numbered": ["...", "..."]`: danh sách đánh số.
+  - `"table": {"head": ["Cột 1", "Cột 2"], "rows": [["a", "b"], ["c", "d"]]}`: bảng; `head` có thể bỏ, cột đầu in đậm.
+  - `"cards": [{"title": "...", "text": "..."}]`: thẻ mẹo đánh số, xếp 2 cột trên màn hình rộng.
+  - `"template": "Dòng 1\nDòng 2"`: mẫu chữ có nút sao chép.
+  - `"note": "..."`: ghi chú nổi bật.
+  Xem bài `work_item_tips` làm ví dụ.
 - Ảnh minh họa chung: đặt file vào thư mục `images/` cạnh file này rồi thêm vào `images` (hiện cuối bài). Một bài có thể có nhiều ảnh,
   hiện theo đúng thứ tự; bấm vào ảnh để xem cỡ lớn. `caption` có thể bỏ.
 

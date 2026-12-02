@@ -20,7 +20,20 @@
 	const DEFAULT_FILE = 'articles.json';
 
 	// image: screenshot shown right under the step (caption optional).
-	type Step = { title: string; text: string; image?: string; caption?: string };
+	// Optional blocks of a step, shown in this order under its text: a bulleted or numbered list, a table, cards
+	// (short titled tips), a template to copy, and a note.
+	type Step = {
+		title: string;
+		text?: string;
+		image?: string;
+		caption?: string;
+		bullets?: string[];
+		numbered?: string[];
+		table?: { head?: string[]; rows: string[][] };
+		cards?: { title: string; text: string }[];
+		template?: string;
+		note?: string;
+	};
 	type Article = {
 		id: string;
 		category: string;
@@ -30,6 +43,10 @@
 		minutes?: number;
 		icon?: string;
 		steps?: Step[];
+		// "sections": the steps are the parts of a guide (no "Steps" heading), not actions to follow.
+		layout?: 'steps' | 'sections';
+		// Shown at the top of the article, under the description.
+		lead?: string;
 		example?: string;
 		tip?: string;
 		images?: { src: string; caption?: string }[];
@@ -73,7 +90,17 @@
 						article.category,
 						article.example,
 						article.tip,
-						...(article.steps ?? []).flatMap((step) => [step.title, step.text])
+						article.lead,
+						...(article.steps ?? []).flatMap((step) => [
+							step.title,
+							step.text,
+							...(step.bullets ?? []),
+							...(step.numbered ?? []),
+							...[step.table?.head ?? [], ...(step.table?.rows ?? [])].flat(),
+							...(step.cards ?? []).flatMap((card) => [card.title, card.text]),
+							step.template,
+							step.note
+						])
 					].join(' ')
 				).includes(normalize(query.trim()))
 			)
@@ -355,27 +382,162 @@
 							{#if selected.desc}
 								<p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{brand(selected.desc)}</p>
 							{/if}
+							{#if selected.lead}
+								<p
+									class="mt-4 rounded-xl bg-gray-50 dark:bg-gray-850 border border-gray-100 dark:border-gray-800 px-4 py-3 text-sm leading-relaxed text-gray-700 dark:text-gray-300"
+								>
+									{brand(selected.lead)}
+								</p>
+							{/if}
 
 							{#if selected.steps?.length}
-								<h3 class="mt-6 mb-3 text-sm font-medium text-gray-900 dark:text-gray-100">
-									{$i18n.t('Steps')}
-								</h3>
-								<ol class="flex flex-col gap-3.5">
+								{#if selected.layout !== 'sections'}
+									<h3 class="mt-6 mb-3 text-sm font-medium text-gray-900 dark:text-gray-100">
+										{$i18n.t('Steps')}
+									</h3>
+								{/if}
+								<ol
+									class="flex flex-col {selected.layout === 'sections' ? 'mt-6 gap-6' : 'gap-3.5'}"
+								>
 									{#each selected.steps as step, index}
 										<li class="flex gap-3">
 											<span
 												class="flex size-6 shrink-0 items-center justify-center rounded-full bg-gray-900 dark:bg-white text-white dark:text-gray-900 text-xs font-medium"
 												>{index + 1}</span
 											>
-											<div class="min-w-0">
-												<div class="text-sm font-medium text-gray-900 dark:text-gray-100">
+											<div class="min-w-0 flex-1">
+												<div
+													class="text-gray-900 dark:text-gray-100 {selected.layout === 'sections'
+														? 'text-base font-semibold'
+														: 'text-sm font-medium'}"
+												>
 													{brand(step.title)}
 												</div>
-												<div
-													class="whitespace-pre-line text-sm text-gray-600 dark:text-gray-400 leading-relaxed"
-												>
-													{brand(step.text)}
-												</div>
+												{#if step.text}
+													<div
+														class="whitespace-pre-line text-sm text-gray-600 dark:text-gray-400 leading-relaxed {selected.layout ===
+														'sections'
+															? 'mt-1'
+															: ''}"
+													>
+														{brand(step.text)}
+													</div>
+												{/if}
+												{#if step.bullets?.length}
+													<ul
+														class="mt-2 flex flex-col gap-1.5 text-sm text-gray-600 dark:text-gray-400 leading-relaxed"
+													>
+														{#each step.bullets as line}
+															<li class="flex gap-2.5">
+																<span
+																	class="mt-[0.55rem] size-1.5 shrink-0 rounded-full bg-gray-400 dark:bg-gray-500"
+																	aria-hidden="true"
+																></span>
+																<span>{brand(line)}</span>
+															</li>
+														{/each}
+													</ul>
+												{/if}
+												{#if step.numbered?.length}
+													<ol
+														class="mt-2 flex flex-col gap-1.5 text-sm text-gray-600 dark:text-gray-400 leading-relaxed"
+													>
+														{#each step.numbered as line, n}
+															<li class="flex gap-2.5">
+																<span
+																	class="w-5 shrink-0 text-right font-medium tabular-nums text-gray-900 dark:text-gray-100"
+																	>{n + 1}.</span
+																>
+																<span>{brand(line)}</span>
+															</li>
+														{/each}
+													</ol>
+												{/if}
+												{#if step.table?.rows?.length}
+													<div
+														class="mt-2.5 overflow-x-auto rounded-xl border border-gray-100 dark:border-gray-800"
+													>
+														<table class="w-full text-left text-[0.8125rem] leading-relaxed">
+															{#if step.table.head?.length}
+																<thead
+																	class="bg-gray-50 dark:bg-gray-850 text-gray-900 dark:text-gray-100"
+																>
+																	<tr>
+																		{#each step.table.head as cell}
+																			<th class="px-3 py-2 font-medium whitespace-nowrap"
+																				>{brand(cell)}</th
+																			>
+																		{/each}
+																	</tr>
+																</thead>
+															{/if}
+															<tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+																{#each step.table.rows as row}
+																	<tr class="align-top">
+																		{#each row as cell, c}
+																			<td
+																				class="px-3 py-2 {c === 0
+																					? 'font-medium text-gray-900 dark:text-gray-100 whitespace-nowrap'
+																					: 'text-gray-600 dark:text-gray-400'}">{brand(cell)}</td
+																			>
+																		{/each}
+																	</tr>
+																{/each}
+															</tbody>
+														</table>
+													</div>
+												{/if}
+												{#if step.cards?.length}
+													<div class="mt-2.5 grid gap-2.5 sm:grid-cols-2">
+														{#each step.cards as card, n}
+															<div
+																class="flex gap-3 rounded-xl border border-gray-100 dark:border-gray-800 bg-gray-50/60 dark:bg-gray-850/60 p-3"
+															>
+																<span
+																	class="flex size-6 shrink-0 items-center justify-center rounded-lg bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-xs font-semibold text-gray-900 dark:text-gray-100"
+																	>{n + 1}</span
+																>
+																<div class="min-w-0">
+																	<div class="text-sm font-medium text-gray-900 dark:text-gray-100">
+																		{brand(card.title)}
+																	</div>
+																	<div
+																		class="mt-0.5 text-[0.8125rem] leading-relaxed text-gray-600 dark:text-gray-400"
+																	>
+																		{brand(card.text)}
+																	</div>
+																</div>
+															</div>
+														{/each}
+													</div>
+												{/if}
+												{#if step.template}
+													<div
+														class="mt-2.5 flex items-start gap-2 rounded-xl bg-gray-50 dark:bg-gray-850 border border-gray-100 dark:border-gray-800 px-3.5 py-3"
+													>
+														<pre
+															class="flex-1 min-w-0 whitespace-pre-wrap break-words font-mono text-[0.8125rem] leading-relaxed text-gray-800 dark:text-gray-200">{brand(
+																step.template
+															)}</pre>
+														<Tooltip content={$i18n.t('Copy')}>
+															<button
+																type="button"
+																class="p-1 rounded-lg text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-800 transition"
+																aria-label={$i18n.t('Copy')}
+																on:click={() => copyExample(brand(step.template))}
+															>
+																<CopyIcon className="size-4" />
+															</button>
+														</Tooltip>
+													</div>
+												{/if}
+												{#if step.note}
+													<div
+														class="mt-2.5 rounded-xl border-l-2 border-amber-400 dark:border-amber-500 bg-amber-50 dark:bg-amber-500/10 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-gray-700 dark:text-gray-300"
+													>
+														{brand(step.note)}
+													</div>
+												{/if}
 												{#if step.image}
 													{@const stepImage = { src: step.image, caption: step.caption }}
 													<figure

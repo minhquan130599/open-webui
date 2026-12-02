@@ -819,48 +819,197 @@
 				"admin"
 			],
 			"title": "Chuẩn hóa đầu việc và cập nhật tiến độ trên K9",
-			"desc": "Quy tắc lập kế hoạch, 9 mẹo sử dụng và các mẫu báo cáo công việc",
+			"desc": "Áp dụng cho việc lập kế hoạch, cập nhật tiến độ và báo cáo công việc",
 			"minutes": 8,
 			"icon": "💡",
+			"layout": "sections",
+			"lead": "Hướng dẫn này thống nhất cách tạo và cập nhật đầu việc trên K9 để mỗi báo cáo và thay đổi tiến độ đều xác định được công việc liên quan, người chịu trách nhiệm và thời hạn hoàn thành. Mọi việc phải được cập nhật vào kế hoạch trước khi báo cáo.",
 			"steps": [
 				{
 					"title": "Nguyên tắc chung",
-					"text": "Mỗi công việc phải tồn tại dưới dạng một đầu việc cụ thể trong kế hoạch.\n\nMỗi đầu việc phải có nội dung rõ ràng, một người chịu trách nhiệm chính và thời hạn hoàn thành.\n\nMọi báo cáo hằng ngày, hằng tuần và định kỳ phải được chọn hoặc liên kết với một đầu việc trong kế hoạch.\n\nNếu phát sinh công việc mới, phải bổ sung vào kế hoạch, gán người chịu trách nhiệm và thời hạn trước khi báo cáo."
+					"bullets": [
+						"Mỗi công việc phải tồn tại dưới dạng một đầu việc cụ thể trong kế hoạch.",
+						"Mỗi đầu việc phải có nội dung rõ ràng, một người chịu trách nhiệm chính và thời hạn hoàn thành.",
+						"Mọi báo cáo hằng ngày, hằng tuần và định kỳ phải ghi tên đầu việc trong kế hoạch ở dòng đầu của tin, đúng như tên trong bảng Tiến độ.",
+						"Nếu phát sinh công việc mới, phải bổ sung vào kế hoạch, gán người chịu trách nhiệm và thời hạn trước khi báo cáo."
+					]
 				},
 				{
 					"title": "Thông tin bắt buộc của đầu việc",
-					"text": "Mỗi đầu việc tối thiểu phải có các trường sau:\n\nK9 có thể tự sinh định danh kỹ thuật cho từng đầu việc để truy vết. Định danh này do hệ thống quản lý và không phải là trường người dùng bắt buộc nhập hoặc ghi nhớ.\n\n1. Nội dung công việc: Mô tả rõ kết quả cần đạt; tránh các cụm từ chung chung như “xử lý”, “kiểm tra” hoặc “làm tiếp”.\n\n2. Người chịu trách nhiệm chính: Một cá nhân chịu trách nhiệm cuối cùng. Người phối hợp được ghi ở trường riêng.\n\n3. Thời hạn hoàn thành: Ngày cụ thể; bổ sung giờ khi công việc có yêu cầu gấp hoặc phụ thuộc mốc bàn giao.\n\nCác trường nên bổ sung: trạng thái, tỷ lệ hoàn thành, kết quả đầu ra, khó khăn hoặc vướng mắc, người hoặc đơn vị phối hợp, mức độ ưu tiên và tài liệu liên quan."
+					"text": "Mỗi đầu việc tối thiểu phải có các trường sau. K9 có thể tự sinh định danh kỹ thuật cho từng đầu việc để truy vết; định danh này do hệ thống quản lý và không phải là trường người dùng bắt buộc nhập hoặc ghi nhớ.",
+					"table": {
+						"head": [
+							"Trường thông tin",
+							"Yêu cầu"
+						],
+						"rows": [
+							[
+								"Nội dung công việc",
+								"Mô tả rõ kết quả cần đạt; tránh các cụm từ chung chung như “xử lý”, “kiểm tra” hoặc “làm tiếp”."
+							],
+							[
+								"Người chịu trách nhiệm chính",
+								"Một cá nhân chịu trách nhiệm cuối cùng. Người phối hợp được ghi ở trường riêng."
+							],
+							[
+								"Thời hạn hoàn thành",
+								"Ngày cụ thể; bổ sung giờ khi công việc có yêu cầu gấp hoặc phụ thuộc mốc bàn giao."
+							]
+						]
+					},
+					"note": "Các trường nên bổ sung: trạng thái, tỷ lệ hoàn thành, kết quả đầu ra, khó khăn hoặc vướng mắc, người hoặc đơn vị phối hợp, mức độ ưu tiên và tài liệu liên quan."
 				},
 				{
 					"title": "Quy trình chuẩn hóa đầu việc",
-					"text": "Tạo đầu việc trong kế hoạch. K9 tự quản lý định danh nội bộ; người dùng không phải tự đặt hoặc ghi nhớ mã.\n\nGhi rõ nội dung công việc theo kết quả cần bàn giao.\n\nGán một người chịu trách nhiệm chính và các bên phối hợp nếu có.\n\nĐặt thời hạn hoàn thành cụ thể.\n\nCập nhật trạng thái, tỷ lệ hoàn thành, vướng mắc và kết quả trong quá trình thực hiện.\n\nChỉ báo cáo sau khi nội dung đã được liên kết với đầu việc."
+					"numbered": [
+						"Tạo đầu việc trong kế hoạch. K9 tự quản lý định danh nội bộ; người dùng không phải tự đặt hoặc ghi nhớ mã.",
+						"Ghi rõ nội dung công việc theo kết quả cần bàn giao.",
+						"Gán một người chịu trách nhiệm chính và các bên phối hợp nếu có.",
+						"Đặt thời hạn hoàn thành cụ thể.",
+						"Cập nhật trạng thái, tỷ lệ hoàn thành, vướng mắc và kết quả trong quá trình thực hiện.",
+						"Khi báo cáo, ghi tên đầu việc ở dòng đầu của tin, đúng như tên trong bảng Tiến độ (có thể sao chép tên từ bảng)."
+					]
 				},
 				{
 					"title": "Quy tắc cập nhật trạng thái",
-					"text": "Chưa bắt đầu — 0%: Đã lập kế hoạch nhưng chưa triển khai.\n\nĐang thực hiện — 1–99%: Cập nhật kết quả đã đạt và bước tiếp theo.\n\nBị chặn — tiến độ thực tế: Nêu nguyên nhân, ảnh hưởng và người cần xử lý.\n\nHoàn thành — 100%: Đã đạt kết quả đầu ra; bổ sung bằng chứng hoặc tệp bàn giao khi cần.\n\nTạm dừng — tiến độ thực tế: Có quyết định tạm dừng và nêu lý do.\n\nHủy — không áp dụng tiến độ: Ghi rõ quyết định hoặc căn cứ hủy; sử dụng thao tác đóng/hủy trên bảng tiến độ.\n\nLưu ý: Trạng thái và tỷ lệ hoàn thành phải nhất quán. Không để đầu việc ở trạng thái “Chưa bắt đầu” nhưng có tiến độ 100%."
+					"table": {
+						"head": [
+							"Trạng thái",
+							"Tiến độ",
+							"Cách sử dụng"
+						],
+						"rows": [
+							[
+								"Chưa bắt đầu",
+								"0%",
+								"Đầu việc đã được lập kế hoạch nhưng chưa triển khai."
+							],
+							[
+								"Đang thực hiện",
+								"1–99%",
+								"Đang triển khai; phải cập nhật kết quả đã đạt và bước tiếp theo."
+							],
+							[
+								"Bị chặn",
+								"Theo thực tế",
+								"Không thể tiếp tục; phải nêu nguyên nhân, ảnh hưởng và người cần xử lý."
+							],
+							[
+								"Hoàn thành",
+								"100%",
+								"Đã đạt kết quả đầu ra và có bằng chứng hoặc tệp bàn giao khi cần."
+							],
+							[
+								"Tạm dừng",
+								"Theo thực tế",
+								"Có quyết định tạm dừng và phải nêu lý do."
+							],
+							[
+								"Hủy",
+								"Không áp dụng",
+								"Không tiếp tục thực hiện; ghi rõ quyết định hoặc căn cứ hủy. K9 chuyển đầu việc sang mục Chờ duyệt (không còn tính vào tiến độ); chủ kênh hoặc người quản lý xác nhận hủy bằng cách xóa ở đó, hoặc thêm lại vào tiến độ."
+							]
+						]
+					},
+					"note": "Lưu ý: Trạng thái và tỷ lệ hoàn thành phải nhất quán. Không để đầu việc ở trạng thái “Chưa bắt đầu” nhưng có tiến độ 100%."
 				},
 				{
 					"title": "Quy tắc báo cáo trên K9",
-					"text": "Chọn đầu việc liên quan trước khi gửi báo cáo và nêu rõ tên đầu việc trong nội dung cập nhật.\n\nNêu tiến độ hiện tại và thay đổi so với lần cập nhật trước.\n\nNêu kết quả đã hoàn thành, không chỉ liệt kê hoạt động đã thực hiện.\n\nNêu kế hoạch tiếp theo, thời hạn và vướng mắc nếu có.\n\nNếu cần hỗ trợ, ghi rõ người hoặc đơn vị cần xử lý và thời điểm cần phản hồi.\n\nKhông gộp nhiều đầu việc không liên quan trong một đoạn báo cáo khó theo dõi."
+					"bullets": [
+						"Ghi tên đầu việc ở dòng đầu của tin, đúng như tên trong bảng Tiến độ, trước nội dung cập nhật.",
+						"Nêu tiến độ hiện tại và thay đổi so với lần cập nhật trước.",
+						"Nêu kết quả đã hoàn thành, không chỉ liệt kê hoạt động đã thực hiện.",
+						"Nêu kế hoạch tiếp theo, thời hạn và vướng mắc nếu có.",
+						"Nếu cần hỗ trợ, ghi rõ người hoặc đơn vị cần xử lý và thời điểm cần phản hồi.",
+						"Không gộp nhiều đầu việc không liên quan trong một đoạn báo cáo khó theo dõi."
+					]
 				},
 				{
 					"title": "Mẹo sử dụng K9 hiệu quả",
-					"text": "1. Chỉ cần trao đổi trong kênh. K9 tự tổng hợp các tin nhắn đã có trong kênh; người dùng không cần gọi K9 để hệ thống ghi nhận và tổng hợp nội dung. Chỉ gọi hoặc hỏi K9 khi muốn K9 trả lời, phân tích hoặc xuất kết quả theo yêu cầu.\n\n2. Sửa hoặc xóa tin nhắn sai. Nếu một tin nhắn được gửi nhầm hoặc có nội dung chưa đúng, người dùng có thể sửa hoặc xóa. K9 sẽ tổng hợp lại theo nội dung hiện đang tồn tại trong kênh.\n\n3. Đánh dấu tệp chỉ để tham khảo. Với tệp được tải lên chỉ nhằm cung cấp tài liệu tham khảo và không dùng để cập nhật đầu việc, hãy tích vào ô “Chỉ để tham khảo”. Khi được đánh dấu, AI sẽ bỏ qua nội dung tệp đó khi tổng hợp hoặc cập nhật tiến độ công việc.\n\n4. Luôn chọn đầu việc liên quan. Khi báo cáo hoặc gửi tin nhắn công việc, hãy liên kết nội dung với một đầu việc đã có để K9 nối đúng dữ liệu.\n\n5. Một cập nhật tập trung vào một đầu việc. Nếu cần báo cáo nhiều việc, chia thành các mục riêng và chọn đầu việc tương ứng cho từng nội dung.\n\n6. Ghi ngày cụ thể. Tránh dùng “sớm”, “cuối tuần” hoặc “vài ngày tới”; hãy dùng ngày và giờ cụ thể.\n\n7. Báo cáo theo kết quả. Nêu phần đã hoàn thành, thay đổi tiến độ và kết quả đầu ra thay vì chỉ kể các hoạt động.\n\n8. Mô tả vướng mắc có người xử lý. Nêu nguyên nhân, ảnh hưởng, người cần phản hồi và thời điểm cần phản hồi.\n\n9. Yêu cầu Knight có phạm vi rõ ràng. Nêu dự án hoặc kênh, khoảng thời gian, nhóm đầu việc và dạng kết quả cần nhận."
+					"cards": [
+						{
+							"title": "Chỉ cần trao đổi trong kênh",
+							"text": "K9 tự tổng hợp các tin nhắn đã có trong kênh; người dùng không cần gọi K9 để hệ thống ghi nhận và tổng hợp nội dung. Chỉ gọi hoặc hỏi K9 khi muốn K9 trả lời, phân tích hoặc xuất kết quả theo yêu cầu."
+						},
+						{
+							"title": "Sửa hoặc xóa tin nhắn sai",
+							"text": "Nếu một tin nhắn được gửi nhầm hoặc có nội dung chưa đúng, người dùng có thể sửa hoặc xóa. K9 sẽ tổng hợp lại theo nội dung hiện đang tồn tại trong kênh."
+						},
+						{
+							"title": "Đánh dấu tệp chỉ để tham khảo",
+							"text": "Với tệp được tải lên chỉ nhằm cung cấp tài liệu tham khảo và không dùng để cập nhật đầu việc, hãy tích vào ô “Chỉ để tham khảo”. Khi được đánh dấu, AI sẽ bỏ qua nội dung tệp đó khi tổng hợp hoặc cập nhật tiến độ công việc."
+						},
+						{
+							"title": "Ghi đúng tên đầu việc",
+							"text": "Khi báo cáo hoặc gửi tin nhắn công việc, ghi tên đầu việc ở dòng đầu của tin, đúng như tên trong bảng Tiến độ, để K9 nối đúng vào đầu việc đã có thay vì tạo đầu việc mới."
+						},
+						{
+							"title": "Một cập nhật tập trung vào một đầu việc",
+							"text": "Nếu cần báo cáo nhiều việc, chia thành các mục riêng (1., 2., …), mỗi mục bắt đầu bằng tên đầu việc tương ứng."
+						},
+						{
+							"title": "Ghi ngày cụ thể",
+							"text": "Tránh dùng “sớm”, “cuối tuần” hoặc “vài ngày tới”; hãy dùng ngày và giờ cụ thể (ví dụ 05/12/2026, 17:00). K9 lưu cả giờ của thời hạn khi tin có ghi giờ."
+						},
+						{
+							"title": "Báo cáo theo kết quả",
+							"text": "Nêu phần đã hoàn thành, thay đổi tiến độ và kết quả đầu ra thay vì chỉ kể các hoạt động."
+						},
+						{
+							"title": "Mô tả vướng mắc có người xử lý",
+							"text": "Nêu nguyên nhân, ảnh hưởng, người cần phản hồi và thời điểm cần phản hồi."
+						},
+						{
+							"title": "Yêu cầu Knight có phạm vi rõ ràng",
+							"text": "Nêu dự án hoặc kênh, khoảng thời gian, nhóm đầu việc và dạng kết quả cần nhận."
+						}
+					]
 				},
 				{
 					"title": "Mẫu đầu việc",
-					"text": "Nội dung công việc: [MÔ TẢ KẾT QUẢ CẦN ĐẠT]\n\nNgười chịu trách nhiệm: [HỌ TÊN]\n\nNgười hoặc đơn vị phối hợp: [NẾU CÓ]\n\nThời hạn: [NGÀY GIỜ]\n\nTrạng thái và tiến độ: [TRẠNG THÁI] - [%]\n\nKết quả đầu ra: [SẢN PHẨM HOẶC BẰNG CHỨNG]\n\nVướng mắc: [NẾU CÓ]"
+					"table": {
+						"rows": [
+							[
+								"Nội dung công việc",
+								"[MÔ TẢ KẾT QUẢ CẦN ĐẠT]"
+							],
+							[
+								"Người chịu trách nhiệm",
+								"[HỌ TÊN]"
+							],
+							[
+								"Người hoặc đơn vị phối hợp",
+								"[NẾU CÓ]"
+							],
+							[
+								"Thời hạn",
+								"[NGÀY GIỜ]"
+							],
+							[
+								"Trạng thái và tiến độ",
+								"[TRẠNG THÁI] - [%]"
+							],
+							[
+								"Kết quả đầu ra",
+								"[SẢN PHẨM HOẶC BẰNG CHỨNG]"
+							],
+							[
+								"Vướng mắc",
+								"[NẾU CÓ]"
+							]
+						]
+					}
 				},
 				{
 					"title": "Mẫu cập nhật hằng ngày",
-					"text": "[TÊN ĐẦU VIỆC ĐÃ CHỌN TRÊN K9]\n\nNgười chịu trách nhiệm:\n\nThời hạn:\n\nTrạng thái và tiến độ:\n\nKết quả hôm nay:\n\nKế hoạch tiếp theo:\n\nVướng mắc:\n\nCần phối hợp với:"
+					"template": "[TÊN ĐẦU VIỆC, ĐÚNG NHƯ TRONG BẢNG TIẾN ĐỘ]\nNgười chịu trách nhiệm:\nThời hạn:\nTrạng thái và tiến độ:\nKết quả hôm nay:\nKế hoạch tiếp theo:\nVướng mắc:\nCần phối hợp với:",
+					"note": "K9 lưu vào chi tiết của đầu việc: kết quả mới nhất (kèm ngày báo cáo), kết quả đầu ra, kế hoạch tiếp theo và người hoặc đơn vị phối hợp. Báo cáo sau thay cho báo cáo trước của cùng mục; người phối hợp không được tính là người chịu trách nhiệm. Thời hạn có giờ được lưu cả giờ."
 				},
 				{
 					"title": "Ví dụ cập nhật đúng",
-					"text": "Đầu việc: Hoàn thiện giao diện bảng tiến độ\n\nNgười chịu trách nhiệm: Nguyễn Văn B\n\nThời hạn: 05/12/2026, 17:00\n\nTrạng thái và tiến độ: Đang thực hiện - 70%\n\nKết quả hôm nay: Đã hoàn thành bộ lọc trạng thái và cách hiển thị việc quá hạn.\n\nKế hoạch tiếp theo: Hoàn thiện kiểm thử giao diện và cập nhật bản xem trước.\n\nVướng mắc: Chờ xác nhận quy tắc tính ngày quá hạn.\n\nCần phối hợp với: Quản lý dự án phản hồi trước 03/12/2026."
+					"template": "Đầu việc: Hoàn thiện giao diện bảng tiến độ\nNgười chịu trách nhiệm: Nguyễn Văn B\nThời hạn: 05/12/2026, 17:00\nTrạng thái và tiến độ: Đang thực hiện - 70%\nKết quả hôm nay: Đã hoàn thành bộ lọc trạng thái và cách hiển thị việc quá hạn.\nKế hoạch tiếp theo: Hoàn thiện kiểm thử giao diện và cập nhật bản xem trước.\nVướng mắc: Chờ xác nhận quy tắc tính ngày quá hạn.\nCần phối hợp với: Quản lý dự án phản hồi trước 03/12/2026."
 				}
-			],
-			"tip": "Mục đích. Hướng dẫn này thống nhất cách tạo và cập nhật đầu việc trên K9 để mỗi báo cáo và thay đổi tiến độ đều xác định được công việc liên quan, người chịu trách nhiệm và thời hạn hoàn thành. Mọi việc phải được cập nhật vào kế hoạch trước khi báo cáo."
+			]
 		},
 		{
 			"id": "troubleshoot",
