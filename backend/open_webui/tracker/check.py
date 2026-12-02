@@ -213,8 +213,7 @@ def _progress_written(entry, readable: dict, counts: dict) -> None:
     from open_webui.tracker.schema import normalize_key
 
     refs = [r for r in entry.nguon if r in readable] or list(readable)
-    folded = ' ' + ' '.join(normalize_key('
-'.join([readable[r].content or '', *readable[r].attachments])) for r in refs) + ' '
+    folded = ' ' + ' '.join(normalize_key('\n'.join([readable[r].content or '', *readable[r].attachments])) for r in refs) + ' '
     if f' {int(entry.tien_do)} ' not in folded:
         entry.tien_do = None
         counts['tien_do_khong_co_trong_tin'] = counts.get('tien_do_khong_co_trong_tin', 0) + 1
