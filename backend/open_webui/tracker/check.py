@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 CHECK_PARALLEL = 4
 CHECK_MAX = 30  # per update call; more than this is left as proposed (logged)
 MESSAGE_CHARS = 2500
+DETAIL_LINES = 4  # of the item a change is written on, so the model sees what the item covers, not only its name
 
 STATUS_WORDS = {
     'chua_bat_dau': 'chưa bắt đầu', 'dang_lam': 'đang làm', 'bi_chan': 'bị chặn', 'tam_dung': 'tạm dừng',
@@ -39,13 +40,23 @@ CHECK_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
 {target}Một trợ lý đã đọc tin trên và đề xuất:
 {proposal}
 Đối chiếu từng mục với đúng chữ trong tin, không suy đoán thêm. Ghi true khi tin nói đúng như vậy, false khi tin không
-nói vậy hoặc nói khác. Người phụ trách là người được giao làm (hoặc người gửi tự nhận việc của mình); người được hỏi ý
-kiến, được báo cáo, người liên hệ phía khách hàng, trợ lý AI không phải người phụ trách. Hạn là thời hạn phải xong,
-không phải ngày gửi tin hay ngày bắt đầu. Trạng thái và tiến độ chỉ đúng khi tin báo như vậy.
+nói vậy hoặc nói khác.
+- Việc: người dùng thường nhờ trợ lý AI (Knight) ghi việc vào kế hoạch ("Knight tạo task…", "bổ sung đầu việc…", "cập
+  nhật việc X đã hoàn thành"): đó vẫn là việc của người, như khi họ tự viết ra. Chỉ không phải việc khi tin nhờ trợ lý
+  AI tự làm một việc của nó (liệt kê, thống kê, đọc / xóa tệp, giải thích) hoặc sửa dữ liệu chung (đổi hạn hàng loạt,
+  đổi tên khách hàng trong các việc), không có việc nào của người.
+- Cùng việc: cùng một việc dù tin viết tên khác (viết gọn, gọi theo nội dung, theo mã, theo khách hàng hay một phần của
+  nó); so cả với chi tiết của việc đang có.
+- Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận việc của mình); người được hỏi ý kiến,
+  được báo cáo, người liên hệ phía khách hàng, trợ lý AI không phải người phụ trách. Người và hạn phải gắn với chính việc
+  này trong câu, không phải của một việc khác được nhắc trong cùng tin.
+- Hạn là lúc việc phải xong, không phải ngày gửi tin hay ngày bắt đầu. Việc diễn ra vào một lúc định sẵn (phỏng vấn,
+  họp, gặp khách, dự đào tạo) thì lúc đó là hạn. Khi phần còn lại của việc được dời sang ngày mới, ngày mới là hạn.
+- Trạng thái và tiến độ chỉ đúng khi tin báo như vậy.
 Trả về đúng một JSON chỉ với các mục có trong đề xuất: {{{keys}, "ly_do": "một câu"}}"""
 
 KEY_HELP = {
-    'la_viec': '"la_viec": true|false (tin giao việc này cho người, hoặc người gửi báo việc này của mình; câu nhờ trợ lý AI làm thì false)',
+    'la_viec': '"la_viec": true|false (tin giao hoặc ghi nhận việc này cho người, kể cả qua trợ lý AI)',
     'cung_viec': '"cung_viec": true|false (tin nói về chính việc đang có ở trên)',
     'ten': '"ten": true|false',
     'nguoi': '"nguoi": true|false',
@@ -205,44 +216,55 @@ async def check_delta(
         lines, keys = _questions(entry, item, sender)
         target = ''
         if item is not None:
+            details = ''.join(f'\n  · {d}' for d in (item.chi_tiet or [])[:DETAIL_LINES])
             target = (f'Việc đang có: {item.ten} | phụ trách: {", ".join(item.phu_trach) or "-"} | hạn: '
                       f'{_due_text(item.han, item.han_gio) or "-"} | trạng thái: {STATUS_WORDS.get(item.trang_thai, item.trang_thai)}'
-                      f' | tiến độ: {item.tien_do if item.tien_do is not None else "-"}\n')
+                      f' | tiến độ: {item.tien_do if item.tien_do is not None else "-"}'
+                      f'{" | chi tiết:" + details if details else ""}\n')
         prompt = CHECK_PROMPT.format(channel=channel, messages=_message_block(refs, readable), target=target,
                                      proposal='\n'.join(lines), keys=', '.join(KEY_HELP[k] for k in keys))
         async with semaphore:
             answer = await _ask(prompt)
         return entry, item, refs, keys, answer
 
-    results = await asyncio.gather(*(one(entry, item) for entry, item in todo))
-    pending: list[dict] = []
-    drop_new, drop_changes, become_new = set(), set(), []
-    for entry, item, refs, keys, answer in results:
+    def note(entry, item, refs, answer) -> bool:
+        """Count the check and keep it in the record; False when its answer could not be read."""
         counts['kiem_tra'] = counts.get('kiem_tra', 0) + 1
         if answer is None:
             # The check could not be read: the proposal stays as the update model gave it (counted, shown in the
             # record), so a model outage does not stop the channel.
             counts['kiem_tra_loi'] = counts.get('kiem_tra_loi', 0) + 1
             record.append({'de_xuat': entry.ten or (item.ten if item else ''), 'loi': 'không đọc được câu trả lời'})
-            continue
+            return False
         record.append({'viec': item.id if item else None, 'de_xuat': entry.ten, 'nguon': refs, 'tra_loi': answer})
-        owners = list(entry.giao_cho.ten) if entry.giao_cho else []
-        why = str(answer.get('ly_do') or '')[:200]
+        return True
+
+    pending: list[dict] = []
+    drop_new, drop_changes, become_new = set(), set(), []
+    unclear: dict[tuple, list] = {}  # source messages -> the items they might change (one waiting entry per message)
+
+    def settle_new(entry, refs, keys, answer) -> None:
+        if _denied(answer, 'la_viec'):
+            drop_new.add(id(entry))
+            owners = list(entry.giao_cho.ten) if entry.giao_cho else []
+            why = str(answer.get('ly_do') or '')[:200]
+            pending.append(_waiting(entry.ten, refs, ref_map, day, f'Kiểm tra lại: tin không giao việc này ({why})', owners))
+            counts['kiem_tra_khong_phai_viec'] = counts.get('kiem_tra_khong_phai_viec', 0) + 1
+            return
+        _drop_unconfirmed(entry, answer, keys, counts)
+
+    for entry, item, refs, keys, answer in await asyncio.gather(*(one(entry, item) for entry, item in todo)):
+        if not note(entry, item, refs, answer):
+            continue
         if item is None:
-            if _denied(answer, 'la_viec'):
-                drop_new.add(id(entry))
-                pending.append(_waiting(entry.ten, refs, ref_map, day, f'Kiểm tra lại: tin không giao việc này ({why})',
-                                        owners))
-                counts['kiem_tra_khong_phai_viec'] = counts.get('kiem_tra_khong_phai_viec', 0) + 1
-                continue
-            _drop_unconfirmed(entry, answer, keys, counts)
+            settle_new(entry, refs, keys, answer)
             continue
         if not _confirmed(answer, 'cung_viec'):
             drop_changes.add(id(entry))
             title = entry.ten if entry.ten and entry.ten.strip() != item.ten.strip() else None
             if title and _denied(answer, 'cung_viec'):
-                # Other work than the item it was written on: new work, with the values the check confirmed.
-                _drop_unconfirmed(entry, answer, [k for k in keys if k != 'ten'], counts)
+                # Other work than the item it was written on: new work. Its values were judged against the wrong
+                # item, so it is checked again below as the new work it is.
                 become_new.append(NewItem(
                     ten=title, han=entry.han, han_gio=entry.han_gio, trang_thai=entry.trang_thai, tien_do=entry.tien_do,
                     vuong_mac=entry.vuong_mac, nguon=list(entry.nguon), giao_cho=entry.giao_cho,
@@ -250,13 +272,27 @@ async def check_delta(
                 ))
                 counts['kiem_tra_tach_viec_moi'] = counts.get('kiem_tra_tach_viec_moi', 0) + 1
             else:
-                text = ' '.join((readable[refs[0]].content or '').split())[:120] if refs else ''
-                pending.append(_waiting(f'Tin có thể cập nhật "{item.ten}": {text}', refs, ref_map, day,
-                                        f'Kiểm tra lại: chưa chắc tin nói về việc này ({why})', owners))
+                owners = list(entry.giao_cho.ten) if entry.giao_cho else []
+                unclear.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners))
                 counts['kiem_tra_khong_ro_viec'] = counts.get('kiem_tra_khong_ro_viec', 0) + 1
             continue
         _drop_unconfirmed(entry, answer, keys, counts)
-    delta.hang_muc_moi = [n for n in delta.hang_muc_moi if id(n) not in drop_new] + become_new
+
+    # Work split off a wrong item, asked about as new work.
+    for entry, item, refs, keys, answer in await asyncio.gather(*(one(new, None) for new in become_new)):
+        if note(entry, item, refs, answer):
+            settle_new(entry, refs, keys, answer)
+
+    # Changes not surely about their item: one waiting entry per message, naming the items it might change.
+    for refs, guesses in unclear.items():
+        text = ' '.join((readable[refs[0]].content or '').split())[:120] if refs else ''
+        names = '; '.join(f'"{name}"' for name, _, _ in guesses)
+        reasons = ' | '.join(why for _, why, _ in guesses if why)
+        owners = list(dict.fromkeys(o for _, _, people in guesses for o in people))
+        pending.append(_waiting(f'Tin có thể cập nhật {names}: {text}', list(refs), ref_map, day,
+                                f'Kiểm tra lại: chưa chắc tin nói về việc này ({reasons})', owners))
+
+    delta.hang_muc_moi = [n for n in [*delta.hang_muc_moi, *become_new] if id(n) not in drop_new]
     delta.cap_nhat = [c for c in delta.cap_nhat if id(c) not in drop_changes]
     answers.append({'kiem_tra': record})
     return pending

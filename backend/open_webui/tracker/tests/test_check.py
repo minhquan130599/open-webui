@@ -94,6 +94,30 @@ def test_new_work_the_message_does_not_give_waits_and_unconfirmed_owner_is_left_
     assert len(pending) == 1 and pending[0]['ten'] == 'Thống kê tiến độ các deal'
 
 
+def test_work_split_off_a_wrong_item_is_checked_again_as_new_work():
+    # The values were judged against the wrong item ("not that item, so not its owner"): asked again as new work.
+    change = ItemChange(id='i14', ten='Cập nhật lại report theo mẫu mới', han='2026-12-05', nguon=['m1'],
+                        giao_cho=Assignment(ten=['Vương Bá Tuấn', 'Chu Thị Thanh Thủy'], thay_the=True))
+    delta = _changes(change)
+    pending, counts, record = _run(delta, {
+        'đổi tên thành': {'cung_viec': False, 'ten': False, 'nguoi': False, 'han': False, 'ly_do': 'việc khác'},
+        '- Việc: Cập nhật lại report': {'la_viec': True, 'nguoi': True, 'han': False},
+    }, [M14])
+    new = delta.hang_muc_moi[0]
+    assert delta.cap_nhat == [] and pending == []
+    assert new.giao_cho.ten == ['Vương Bá Tuấn', 'Chu Thị Thanh Thủy'] and new.han is None
+    assert counts['kiem_tra'] == 2 and len(record[0]['kiem_tra']) == 2
+
+
+def test_unclear_changes_from_one_message_wait_as_one_entry():
+    other = WorkItem(id='i15', ten='Rà soát danh sách khách', han='2026-12-10', trang_thai='dang_lam')
+    delta = _changes(ItemChange(id='i14', han='2026-12-05', nguon=['m2']), ItemChange(id='i15', han='2026-12-15', nguon=['m2']))
+    pending, counts, _ = _run(delta, {'cập nhật việc đang có': {'cung_viec': False, 'han': False, 'ly_do': 'việc khác'}},
+                              [M14, other])
+    assert delta.cap_nhat == [] and len(pending) == 1 and counts['kiem_tra_khong_ro_viec'] == 2
+    assert 'Note lại tiến độ' in pending[0]['ten'] and 'Rà soát danh sách khách' in pending[0]['ten']
+
+
 def test_an_unreadable_check_leaves_the_proposal_as_it_was():
     new = NewItem(ten='Việc X', han='2026-12-03', nguon=['m1'])
     delta = StateDelta(hang_muc_moi=[new])
