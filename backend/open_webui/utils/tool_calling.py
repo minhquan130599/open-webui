@@ -353,6 +353,32 @@ def prepare_tool_call(call, schema=None, *, display_labels=False, approval_revie
     return None
 
 
+LOST_OUTPUT_MIN_TOKENS = 40
+LOST_OUTPUT_CHARS_PER_TOKEN = 2  # Vietnamese runs 2.5-3.5 characters a token: counting 2 over-counts what arrived
+
+
+def output_was_lost(output, usage) -> bool:
+    """The model generated far more than came through: a tool call the server's parser took out and dropped (seen
+    on S1, 2026-12-02: "Trước khi trả lời, mình đọc lại file…" and nothing after, or 89 tokens and an empty answer).
+    Counts only, never the words: the tokens the server says were generated (less reasoning tokens) against the text
+    and reasoning that arrived, counted generously (2 characters a token) so a real answer is never taken for one."""
+    if not isinstance(usage, dict):
+        return False
+    generated = usage.get('completion_tokens') or usage.get('output_tokens') or 0
+    details = usage.get('completion_tokens_details') or usage.get('output_tokens_details') or {}
+    generated -= (details.get('reasoning_tokens') or 0) if isinstance(details, dict) else 0
+    shown = 0
+    for item in output or []:
+        if not isinstance(item, dict) or item.get('type') not in ('message', 'reasoning'):
+            continue
+        for part in [*(item.get('content') or []), *(item.get('summary') or [])]:
+            if isinstance(part, dict):
+                shown += len(str(part.get('text') or ''))
+            elif isinstance(part, str):
+                shown += len(part)
+    return generated > shown / LOST_OUTPUT_CHARS_PER_TOKEN + LOST_OUTPUT_MIN_TOKENS
+
+
 def final_answer_payload(payload):
     """Make one OpenAI-compatible continuation request with tools disabled.
 

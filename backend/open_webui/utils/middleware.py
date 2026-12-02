@@ -172,6 +172,7 @@ from open_webui.utils.tool_calling import (
     INCOMPLETE_CALL_ERROR,
     add_tool_call_metadata,
     final_answer_payload,
+    output_was_lost,
     prepare_tool_call,
     recover_tool_calls,
     set_tool_call_visibility,
@@ -6607,9 +6608,14 @@ async def streaming_chat_response_handler(response, ctx):
                                 current_usage = await stream_body_handler(res, new_form_data)
                             finally:
                                 log_model_usage(request, user, form_data['model'], current_usage)
-                            if not tool_calls and not empty_answer_retried and not get_output_text(output).strip():
+                            if (
+                                not tool_calls
+                                and not empty_answer_retried
+                                and (not get_output_text(output).strip() or output_was_lost(output, current_usage))
+                            ):
                                 # The model stopped after the tool results without writing anything (only its
-                                # thinking): ask once more for the answer, without tools.
+                                # thinking), or what it wrote was lost (a tool call the server dropped, leaving a
+                                # lead-in sentence): ask once more for the answer, without tools.
                                 empty_answer_retried = True
                                 log.warning(
                                     'Tool loop: the model ended without an answer (finish_reason %s); asking once more, without tools',
