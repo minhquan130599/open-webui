@@ -86,21 +86,47 @@ def gold_of(channel: dict, labels: dict, missing: list) -> tuple[list, dict]:
 
 
 def match(run_items: list, gold: list) -> tuple[dict, list]:
-    """run index -> gold index; the run items left over (no gold, or a duplicate of one already taken)."""
+    """run index -> gold index; the run items left over (no gold, or a duplicate of one already taken).
+    Evidence, strongest first: the same table row; the same message when few gold tasks come from it (a file sent
+    with one message gives that message to every row: it tells nothing); the name, rare words counting more
+    ("Techapro" says more than "công ty")."""
+    import math
+    docs = [words(t.get('ten')) for t in gold]
+    df = defaultdict(int)
+    for w in set().union(*docs) if docs else ():
+        df[w] = sum(1 for d in docs if w in d)
+    idf = lambda w: math.log((len(gold) + 1) / (max(df.get(w, 0), 1) + 0.5)) + 0.1
+
+    def named(a: str, b: str) -> float:
+        x, y = words(a), words(b)
+        if not x or not y:
+            return 0.0
+        shared = sum(idf(w) for w in x & y)
+        like = shared / min(sum(idf(w) for w in x), sum(idf(w) for w in y))
+        # A word only one gold task has (a customer, a code: "Techapro", "CB10064") names that task.
+        if any(df.get(w) == 1 and len(w) >= 4 for w in x & y):
+            like = max(like, 0.5)
+        return like
+
+    per_msg = defaultdict(int)
+    for t in gold:
+        for s in t['src']:
+            if s.startswith('msg:'):
+                per_msg[s] += 1
     pairs = []
     for i, item in enumerate(run_items):
         src = sources(item)
         for g, task in enumerate(gold):
-            shared = len(src & task['src'])
-            like = likeness(item.get('ten'), task.get('ten'))
-            if shared or like >= 0.5:
-                pairs.append((shared > 0, like, i, g))
+            rows = {s for s in src & task['src'] if s.startswith('table:')}
+            msgs = {s for s in src & task['src'] if s.startswith('msg:') and per_msg[s] <= 2}
+            like = named(item.get('ten'), task.get('ten'))
+            score = 2.0 * bool(rows) + 0.6 * bool(msgs) + like
+            if rows or like >= 0.35 or (msgs and like >= 0.15):
+                pairs.append((score, i, g))
     pairs.sort(reverse=True)
     taken_i, taken_g, out = set(), set(), {}
-    for has_src, like, i, g in pairs:
+    for score, i, g in pairs:
         if i in taken_i or g in taken_g:
-            continue
-        if not has_src and like < 0.5:
             continue
         out[i] = g
         taken_i.add(i)
@@ -110,13 +136,15 @@ def match(run_items: list, gold: list) -> tuple[dict, list]:
 
 
 def duplicates(rest: list, run_items: list, gold: list) -> list:
-    """Left-over items that are about a gold task already matched (same sources or same name): duplicates."""
-    dup = []
+    """Left-over items that are about a gold task already matched: duplicates (the rest are extra work)."""
+    if not gold:
+        return []
+    out = []
     for i in rest:
-        src = sources(run_items[i])
-        if any(src & t['src'] or likeness(run_items[i].get('ten'), t.get('ten')) >= 0.6 for t in gold):
-            dup.append(i)
-    return dup
+        again, _ = match([run_items[i]], gold)
+        if again:
+            out.append(i)
+    return out
 
 
 def score_channel(channel: dict, labels: dict, missing: list, run: dict) -> dict:
