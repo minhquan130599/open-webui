@@ -654,7 +654,7 @@ def _closed_as_relations(delta, closed_ids: set[str]) -> None:
             continue
         delta.hang_muc_moi.append(NewItem(
             ten=change.ten or 'việc đã đóng', viec_cu=change.id, quan_he=change.quan_he or 'cung_viec', han=change.han,
-            trang_thai=change.trang_thai or 'dang_lam', tien_do=change.tien_do, vuong_mac=change.vuong_mac,
+            han_gio=change.han_gio, trang_thai=change.trang_thai or 'dang_lam', tien_do=change.tien_do, vuong_mac=change.vuong_mac,
             nguon=change.nguon, giao_cho=change.giao_cho,
         ))
     delta.cap_nhat = kept
@@ -792,7 +792,8 @@ def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict) -> None:
         if change.ten:
             delta.hang_muc_moi.append(
                 NewItem(
-                    ten=change.ten, han=change.han, trang_thai=change.trang_thai or 'dang_lam', tien_do=change.tien_do,
+                    ten=change.ten, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai or 'dang_lam',
+                    tien_do=change.tien_do,
                     vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho,
                     phu_trach=change.phu_trach or [],
                 )

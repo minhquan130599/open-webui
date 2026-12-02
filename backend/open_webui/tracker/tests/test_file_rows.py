@@ -604,3 +604,11 @@ def test_messages_sent_far_apart_are_read_in_separate_calls():
     sent = [0, 60 * 10**9, 10 * day, 10 * day + 30 * 10**9, 13 * day]
     messages = [PromptMessage(id=f'm{i}', created_at=t, user_name='A', content='x') for i, t in enumerate(sent)]
     assert [[m.id for m in g] for g in service._prompt_groups(messages)] == [['m0', 'm1'], ['m2', 'm3'], ['m4']]
+
+
+def test_work_done_again_keeps_the_time_of_its_deadline():
+    # test-k9-meo M14: the cancelled meeting prep is done again, due 15/12/2026, 09:00.
+    delta = StateDelta.model_validate({'tasks': [{'id': 'old1', 'relation': 'repeat', 'title': 'Chuẩn bị tài liệu họp',
+                                                  'due': '2026-12-15', 'due_time': '09:00', 'source': ['m1']}]})
+    service._closed_as_relations(delta, {'old1'})
+    assert (delta.hang_muc_moi[0].han, delta.hang_muc_moi[0].han_gio) == ('2026-12-15', '09:00')

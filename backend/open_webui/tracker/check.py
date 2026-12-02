@@ -57,7 +57,8 @@ là hoàn thành). Ghi true khi tin nói như vậy, false khi tin không nói v
   họp, gặp khách, dự đào tạo) thì lúc đó là hạn. Khi phần còn lại của việc được dời sang ngày mới, ngày mới là hạn.
   Tin là danh sách việc của một ngày ("To do list 30/11", "việc hôm nay") thì hạn là ngày đó.
 - Trạng thái và tiến độ chỉ đúng khi tin báo như vậy. Bước trong kế hoạch mà ngày làm còn sau ngày gửi tin là
-  "chưa bắt đầu".
+  "chưa bắt đầu". Tin ghi trạng thái và % mâu thuẫn nhau ("Chưa bắt đầu - 100%") thì theo con số: 100% là hoàn
+  thành, 0% là chưa bắt đầu, ở giữa là đang làm.
 Trả về đúng một JSON chỉ với các mục có trong đề xuất: {{{keys}, "ly_do": "một câu"}}"""
 
 KEY_HELP = {
