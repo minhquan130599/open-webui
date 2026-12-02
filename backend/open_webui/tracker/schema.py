@@ -85,14 +85,25 @@ def due_date(value, today: str) -> Optional[str]:
     text = (_clean_text(value) or '')[:10].strip()
     if not text:
         return None
-    for fmt in _DUE_WITH_YEAR:
-        try:
-            return datetime.datetime.strptime(text, fmt).date().isoformat()
-        except ValueError:
-            pass
     try:
         base = datetime.date.fromisoformat(today)
     except ValueError:
+        base = None
+    for fmt in _DUE_WITH_YEAR:
+        try:
+            due = datetime.datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+        # A year before the message's and over half a year back: the model filled in a wrong year for a date written
+        # without one (a 2026 table in an image read as 16/11/2025); nobody gives work due a year ago.
+        if base and due.year != base.year and (base - due).days > 183:
+            try:
+                fixed = due.replace(year=base.year)
+                due = fixed if (base - fixed).days <= 183 else due.replace(year=base.year + 1)
+            except ValueError:
+                pass
+        return due.isoformat()
+    if base is None:
         return None
     for fmt in _DUE_NO_YEAR:
         separator = fmt[2]

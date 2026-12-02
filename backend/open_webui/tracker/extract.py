@@ -17,6 +17,8 @@ recorded as a conflict for review on the monitor.
 """
 
 import asyncio
+import contextvars
+import datetime
 import logging
 import re
 from typing import Optional
@@ -346,6 +348,7 @@ async def classify_document(name: str, content: str, structure: dict) -> dict:
 async def extract_document(name: str, content: str, structure: dict, today: str, concurrency: int = 4) -> dict:
     """{'items', 'quyet_dinh', 'rui_ro', 'report'} from a document's full text; every part is read.
     Reference documents (laws, regulations, guides) are recognized first and give no items."""
+    _READ_DAY.set(today)
     from open_webui.utils.file_structure import page_at, pages_between, split_segments
 
     segments = await asyncio.to_thread(split_segments, content, structure, SEGMENT_CHARS)
@@ -761,6 +764,29 @@ def _written_in(value, folded: str) -> bool:
     return bool(key) and f' {key} ' in folded
 
 
+# The day the file is read for (extract_document / extract_table set it): a date written without a year ("16/11") gets
+# the year that puts it nearest to that day, not the year the model guessed (an image of a 2026 table read as 2025).
+_READ_DAY: contextvars.ContextVar = contextvars.ContextVar('tracker_extract_day', default=None)
+
+
+def _year_near(date: Optional[str], written) -> Optional[str]:
+    day = _READ_DAY.get()
+    text = str(written or '')
+    if not date or not day or any(len(part) == 4 for part in re.findall(r'\d+', text)):
+        return date
+    try:
+        read, ref = datetime.date.fromisoformat(date), datetime.date.fromisoformat(day[:10])
+        options = []
+        for year in (ref.year - 1, ref.year, ref.year + 1):
+            try:
+                options.append(read.replace(year=year))
+            except ValueError:  # 29/02 in a year without it
+                continue
+        return min(options, key=lambda d: abs((d - ref).days)).isoformat() if options else date
+    except ValueError:
+        return date
+
+
 def _checked_date(iso, written, folded: str) -> tuple[Optional[str], bool]:
     """(date, rejected): a date the model read is kept only when the words it read it from are in the text; when
     those words are a plain date (30/11/2026, 2026-11-30) that date wins over the model's conversion, except the same
@@ -775,7 +801,7 @@ def _checked_date(iso, written, folded: str) -> tuple[Optional[str], bool]:
     read = _clean_date(iso)
     if plain and read and read != plain and read == f'{plain[:4]}-{plain[8:10]}-{plain[5:7]}':
         return read, False
-    date = plain or read
+    date = plain or _year_near(read, written)
     return date, bool(iso) and not date
 
 
@@ -841,6 +867,7 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
     part (details not in the row removed, missing information added, rows wrongly left out read again). Code checks
     the facts against the row (owners, deadlines, percents, completion dates written in it) and asks again for rows
     the model did not mention."""
+    _READ_DAY.set(today)
     report = {
         'rows': 0, 'tasks': 0, 'gaps': 0, 'not_tasks': 0, 'retried': 0, 'unread': 0, 'owners_rejected': 0,
         'due_rejected': 0, 'progress_rejected': 0, 'reviewed': 0, 'details_changed': 0, 'gaps_removed': 0,

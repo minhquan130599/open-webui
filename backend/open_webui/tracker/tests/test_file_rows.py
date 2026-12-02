@@ -618,3 +618,24 @@ def test_cancelling_work_already_closed_does_nothing():
     delta = StateDelta.model_validate({'tasks': [{'id': 'old1', 'status': 'cancelled', 'source': ['m1']}]})
     service._closed_as_relations(delta, {'old1'})
     assert delta.cap_nhat == [] and delta.hang_muc_moi == []
+
+
+def test_a_deadline_given_a_wrong_year_falls_near_the_message():
+    from open_webui.tracker.schema import due_date
+
+    # An image of a table dated "16/11" (no year) read by the model as 2025, sent in December 2026.
+    assert due_date('2025-11-16', '2026-12-01') == '2026-11-16'
+    assert due_date('2025-01-10', '2026-12-01') == '2027-01-10'
+    # A date of the same year, even long past, and a near future year are kept as written.
+    assert due_date('2026-03-15', '2026-12-01') == '2026-03-15'
+    assert due_date('2027-01-15', '2026-12-01') == '2027-01-15'
+    assert due_date('2025-12-20', '2026-01-05') == '2025-12-20'
+
+
+def test_a_file_date_without_a_year_takes_the_year_nearest_the_reading_day():
+    from open_webui.tracker import extract
+
+    extract._READ_DAY.set('2026-12-01')
+    folded = ' ' + ' '.join(['16', '11', 'in', 'ban', 'cung']) + ' '
+    assert extract._checked_date('2025-11-16', '16/11', folded) == ('2026-11-16', False)
+    assert extract._checked_date('2025-11-16', '16/11/2025', ' 16 11 2025 ') == ('2025-11-16', False)

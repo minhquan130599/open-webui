@@ -45,7 +45,7 @@ Một số dòng:
 {rows}
 </du_lieu>
 Trả về JSON: {{"type": "task_list|template|kpi|test_cases|log|reference", "reason": "một câu"}}
-Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, để tham khảo, nhờ trợ lý đọc) cho biết tệp có phải để theo dõi việc hay không; còn task_list hay template thì xét theo các dòng của tệp (một bảng tiến độ được cập nhật vẫn là template nếu phần lớn dòng là bộ bước lặp lại chưa triển khai).
+Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, để tham khảo, nhờ trợ lý đọc) cho biết tệp có phải để theo dõi việc hay không, và được theo trước hình thức các dòng: tin nói tệp là dữ liệu tra cứu, tài liệu tham khảo, quy tắc cho trợ lý, hay chỉ nhờ trợ lý đọc / phân tích thì là reference, dù các dòng trông như danh sách việc; còn task_list hay template thì xét theo các dòng của tệp (một bảng tiến độ được cập nhật vẫn là template nếu phần lớn dòng là bộ bước lặp lại chưa triển khai).
 - task_list: danh sách việc dự án cần làm / đang theo dõi (kế hoạch, tiến độ, phân công), phần lớn dòng là việc thật.
 - template: khung dựng sẵn cùng một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP, nhiều tỉnh), phần lớn dòng chưa
   triển khai (chưa bắt đầu, chưa có ngày); chỉ một phần là việc thật.
