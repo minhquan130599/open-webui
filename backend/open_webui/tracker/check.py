@@ -53,9 +53,7 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
   án là việc mới (cung_viec false), không phải đổi tên.
 - Cùng việc: cùng một việc của cùng đối tượng, dù tin viết tên khác (viết gọn, gọi theo nội dung, theo mã của chính
   việc đó hay một phần của nó); so cả với chi tiết và vướng mắc của việc đang có (tin báo điều vướng mắc đang chờ đã xảy ra là tin về việc đó). Cùng loại việc nhưng khác đối tượng (khách hàng,
-  mã, dự án, tỉnh, đợt khác: "phỏng vấn PH01" và "phỏng vấn PH02") là hai việc khác nhau. Một việc chỉ được nhắc trong
-  tên việc đang có ("cài đặt phần mềm X" với việc "kiểm tra hiệu năng sau khi cài X"), hay bước trước / tiền đề của
-  nó, là việc khác.
+  mã, dự án, tỉnh, đợt khác: "phỏng vấn PH01" và "phỏng vấn PH02") là hai việc khác nhau.
 - Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận / tự báo việc của mình); người được
   hỏi ý kiến, được báo cáo, người liên hệ phía khách hàng, khách hàng hay bên ngoài mà việc đang chờ ("chờ VTB lên
   lịch"), trợ lý AI không phải người phụ trách. Người và hạn phải gắn với chính việc
