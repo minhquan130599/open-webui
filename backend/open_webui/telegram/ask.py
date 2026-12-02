@@ -259,6 +259,36 @@ def _history(messages_map: dict, last_id: Optional[str]) -> list[dict]:
     return out[-40:]
 
 
+def web_context(user: UserModel, now=None) -> dict:
+    """What a web chat of this user sends with every question and a Telegram question did not: the prompt variables
+    ({{USER_NAME}}, {{USER_EMAIL}}, the date and time…, the web's getPromptVariables), the user's own system prompt and
+    model settings (Settings → General). Without them Knight did not know who "tôi" is ("công việc của tôi"). The
+    system message also names the user, so a question about "my" work finds their work whatever the prompts say.
+    Returns {'variables', 'system', 'params'}."""
+    import datetime as dt
+
+    ui = (user.settings.ui or {}) if getattr(user, 'settings', None) else {}
+    tz = dt.timezone(dt.timedelta(hours=7))
+    now = now or dt.datetime.now(tz)
+    name, email = (user.name or '').strip(), (user.email or '').strip()
+    variables = {
+        '{{USER_NAME}}': name,
+        '{{USER_EMAIL}}': email or 'Unknown',
+        '{{USER_LOCATION}}': 'Unknown',
+        '{{CURRENT_DATETIME}}': now.strftime('%Y-%m-%d %H:%M:%S'),
+        '{{CURRENT_DATE}}': now.strftime('%Y-%m-%d'),
+        '{{CURRENT_TIME}}': now.strftime('%H:%M:%S'),
+        '{{CURRENT_WEEKDAY}}': now.strftime('%A'),
+        '{{CURRENT_TIMEZONE}}': 'Asia/Ho_Chi_Minh',
+        '{{USER_LANGUAGE}}': ui.get('language') or 'vi-VN',
+    }
+    params = {k: v for k, v in (ui.get('params') or {}).items() if v is not None and k != 'system'}
+    own = str(ui.get('system') or (ui.get('params') or {}).get('system') or '').strip()
+    who = (f'Người dùng đang hỏi (qua Telegram) là {name}' + (f' ({email})' if email else '')
+           + ', tài khoản NCS AI đã liên kết; "tôi", "của tôi", "em", "mình" là người này.')
+    return {'variables': variables, 'system': f'{own}\n\n{who}' if own else who, 'params': params}
+
+
 async def ask_direct(app, request, user: UserModel, session, model_id: str, text: str,
                      files: Optional[list] = None) -> dict:
     """Ask outside any channel: a real chat of the user (saved by the chat pipeline, opened on the web like any
@@ -287,10 +317,15 @@ async def ask_direct(app, request, user: UserModel, session, model_id: str, text
     }
     if files:
         user_message['files'] = files
+    context = web_context(user)
     form_data = {
         **await _resolve_model_defaults(app, model_id),
         'model': model_id,
-        'messages': [*history, {'role': 'user', 'content': text}],
+        # As the web sends it: the system message first, then the conversation, the prompt variables and the user's
+        # model settings.
+        'messages': [{'role': 'system', 'content': context['system']}, *history, {'role': 'user', 'content': text}],
+        'variables': context['variables'],
+        **({'params': context['params']} if context['params'] else {}),
         'stream': True,
         'parent_id': parent_id,
         'id': assistant_id,

@@ -69,3 +69,22 @@ def test_the_channel_buttons_call_knight_like_typing_at_knight():
     assert kb.EXPORT in rows and kb.CHAT in rows and all(p in rows for p in kb.PRESETS)
     assert [b['callback_data'] for b in kb.export_formats()['inline_keyboard'][0]] == ['exp:pdf', 'exp:docx', 'exp:xlsx']
     assert kb.CHAT in [b['text'] for row in kb.main_keyboard()['keyboard'] for b in row]
+
+
+def test_asking_directly_carries_who_the_user_is_like_the_web():
+    # "công việc của tôi" asked through /chat: Knight did not know which account "tôi" is.
+    import datetime as dt
+    from types import SimpleNamespace
+
+    user = SimpleNamespace(name='Đỗ Văn A', email='a@ncs.vn',
+                           settings=SimpleNamespace(ui={'system': 'Trả lời ngắn. Tôi là {{USER_NAME}}.',
+                                                        'params': {'temperature': 0.2, 'seed': None}}))
+    now = dt.datetime(2026, 12, 2, 9, 30, tzinfo=dt.timezone(dt.timedelta(hours=7)))
+    context = ask.web_context(user, now)
+    assert context['variables']['{{USER_NAME}}'] == 'Đỗ Văn A' and context['variables']['{{USER_EMAIL}}'] == 'a@ncs.vn'
+    assert context['variables']['{{CURRENT_DATE}}'] == '2026-12-02'
+    assert context['system'].startswith('Trả lời ngắn. Tôi là {{USER_NAME}}.') and 'Đỗ Văn A (a@ncs.vn)' in context['system']
+    assert context['params'] == {'temperature': 0.2}
+    bare = ask.web_context(SimpleNamespace(name='B', email='', settings=None), now)
+    assert bare['system'].startswith('Người dùng đang hỏi') and bare['params'] == {}
+
