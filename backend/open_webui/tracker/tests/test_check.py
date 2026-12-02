@@ -143,3 +143,25 @@ def test_a_change_on_the_wrong_item_becomes_the_work_the_message_names():
     pending, _, _ = _run(delta, {'cập nhật việc đang có': {'cung_viec': False, 'ten_moi': 'Soạn hợp đồng', 'han': False}},
                          [M14])
     assert delta.hang_muc_moi == [] and len(pending) == 1
+
+
+def test_the_check_answer_is_held_to_the_keys_asked():
+    # The model once wrote "trang_thati": a cancelling it had confirmed was dropped. The schema allows only the keys asked.
+    schema = check._answer_schema(['cung_viec', 'trang_thai', 'ten_moi'])
+    assert schema['required'] == ['cung_viec', 'trang_thai', 'ten_moi', 'ly_do']
+    assert schema['additionalProperties'] is False
+    assert schema['properties']['trang_thai'] == {'type': 'boolean'}
+    assert schema['properties']['ten_moi'] == {'type': ['string', 'null']}
+    seen = {}
+
+    async def fake(messages, **kwargs):
+        seen.update(kwargs)
+        return '{"la_viec": true, "ly_do": "x"}'
+
+    real = llm.generate_text
+    llm.generate_text = fake
+    try:
+        assert asyncio.run(check._ask('p', ['la_viec'])) == {'la_viec': True, 'ly_do': 'x'}
+    finally:
+        llm.generate_text = real
+    assert seen['json_schema']['required'] == ['la_viec', 'ly_do']

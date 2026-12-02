@@ -32,6 +32,8 @@ _THINK_RE = re.compile(r'<think>.*?</think>', re.DOTALL)
 
 # Flipped off for the process lifetime once the server rejects response_format.
 _guided_json_supported = TRACKER_GUIDED_JSON
+# Same for a JSON schema in response_format (generate_text(json_schema=...)).
+_json_schema_supported = TRACKER_GUIDED_JSON
 
 
 class TrackerLLMError(Exception):
@@ -428,6 +430,7 @@ async def generate_text(
     purpose: Optional[str] = None,
     disable_thinking: Optional[bool] = None,
     continue_cut: bool = True,
+    json_schema: Optional[dict] = None,
 ) -> str:
     """Plain completion, used for file and image summaries.
 
@@ -436,6 +439,8 @@ async def generate_text(
 
     model overrides TRACKER_MODEL (comma-separated ids, first served wins); purpose labels the call for the monitor.
     max_tokens None: no output limit of ours (up to the end of the model's context).
+    json_schema: the answer must be a JSON object of this schema (the server's guided decoding), so its keys are
+    exactly the ones asked; a server that rejects it is asked again without it.
 
     An answer cut at the output limit (finish_reason "length") is continued from where it stopped instead of
     being kept cut: the same messages plus what was written, with vLLM's continue_final_message (the model goes on
@@ -449,7 +454,7 @@ async def generate_text(
         timeout = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=TRACKER_LLM_TIMEOUT)
     else:
         timeout = aiohttp.ClientTimeout(total=TRACKER_LLM_TIMEOUT, sock_connect=20)
-    global _continue_supported
+    global _continue_supported, _json_schema_supported
     written = ''
     async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
         for round_ in range(MAX_CONTINUATIONS + 1):
@@ -468,9 +473,20 @@ async def generate_text(
                 payload = _payload(conversation, max_tokens, disable_thinking) | extra
                 if purpose:
                     payload.update(stream=True, stream_options={'include_usage': True})
+                guided = bool(json_schema and _json_schema_supported and not written)
+                if guided:
+                    payload['response_format'] = {
+                        'type': 'json_schema', 'json_schema': {'name': 'answer', 'schema': json_schema, 'strict': True},
+                    }
                 status, body = await _post(
                     session, payload, model=model, purpose=purpose, meta={'continuation': round_} if round_ else None
                 )
+                if guided and status == 400:
+                    log.warning('LLM server rejected a JSON schema in response_format; asking without it: %s',
+                                str(body)[:300])
+                    _json_schema_supported = False
+                    payload.pop('response_format', None)
+                    status, body = await _post(session, payload, model=model, purpose=purpose)
                 if not (status == 400 and written):  # a 400 on a continuation: try the next way to ask
                     if index and status == 200:
                         log.info('LLM server does not take continue_final_message; continuing with a follow-up turn')

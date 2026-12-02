@@ -125,10 +125,19 @@ def _denied(answer: dict, key: str) -> bool:
     return value is False or str(value).strip().lower() == 'false'
 
 
-async def _ask(prompt: str) -> Optional[dict]:
+def _answer_schema(keys: list[str]) -> dict:
+    """The answer as a JSON schema: exactly the keys asked, then ly_do. Without it the model once wrote
+    "trang_thati" for "trang_thai", and a cancelling it had confirmed was dropped as not confirmed."""
+    fields = {k: ({'type': ['string', 'null']} if k == 'ten_moi' else {'type': 'boolean'}) for k in keys}
+    fields['ly_do'] = {'type': 'string'}
+    return {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
+
+
+async def _ask(prompt: str, keys: list[str]) -> Optional[dict]:
     messages = [{'role': 'user', 'content': prompt}]
     try:
-        reply = await llm.generate_text(messages, max_tokens=400, purpose='tracker_check')
+        reply = await llm.generate_text(messages, max_tokens=400, purpose='tracker_check',
+                                        json_schema=_answer_schema(keys))
         answer = llm.extract_json(reply)
         return answer if isinstance(answer, dict) else None
     except Exception as error:
@@ -278,7 +287,7 @@ async def check_delta(
         prompt = CHECK_PROMPT.format(channel=channel, messages=_message_block(refs, readable), target=target,
                                      proposal='\n'.join(lines), keys=', '.join(KEY_HELP[k] for k in keys))
         async with semaphore:
-            answer = await _ask(prompt)
+            answer = await _ask(prompt, keys)
         return entry, item, refs, keys, answer
 
     def note(entry, item, refs, answer) -> bool:
