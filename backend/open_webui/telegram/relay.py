@@ -95,13 +95,16 @@ async def follow_answer(message_id: str, channel_id: str, minutes: int) -> Optio
     return None
 
 
-def render(channel_name: str, author: str, content: str, is_answer: bool, files: list) -> list[str]:
-    """The message as Telegram HTML pieces: '#channel · author' on top, Markdown of answers converted."""
+def render(channel_name: str, author: str, content: str, is_answer: bool, files: list, limit: int = 0) -> list[str]:
+    """The message as Telegram HTML pieces: '#channel · author' on top, Markdown of answers converted; an answer of
+    the AI cut at `limit` characters (format.clip_answer)."""
     from open_webui.telegram import format as fmt
     from open_webui.utils.channels import replace_mentions
 
     header = f'<b>#{html.escape(channel_name or "")}</b> · {html.escape(author or "")}'
     text = replace_mentions(content or '')
+    if is_answer:
+        text = fmt.clip_answer(text, limit)
     names = [f.get('name') or (f.get('file') or {}).get('filename') or '' for f in files or []]
     names = [n for n in names if n]
     if names:
@@ -127,7 +130,8 @@ async def deliver(user_id: str, channel, message, author: str, is_answer: bool) 
         return False  # chat from Telegram switched off, or the user can no longer use the channel
     thread_id = message.parent_id or message.id
     sent_any = False
-    for piece in render(channel.name, author, message.content, is_answer, (message.data or {}).get('files') or []):
+    files = (message.data or {}).get('files') or []
+    for piece in render(channel.name, author, message.content, is_answer, files, settings['telegram.answer_max_chars']):
         try:
             result = await api.send_message(bot.token, account.telegram_user_id, piece)
         except api.TelegramError as error:

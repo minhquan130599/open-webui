@@ -59,3 +59,44 @@ def test_preview_keeps_the_end_and_closes_open_code():
     text = fmt.preview('a' * 5000 + '\n```\ncode', limit=1000)
     assert text.startswith('…') or len(text) < 1100
     assert '<pre>' in text
+
+
+def test_a_long_answer_is_cut_with_where_to_read_it_all():
+    from open_webui.telegram import format as fmt
+
+    short = 'Tiến độ ổn.'
+    assert fmt.clip_answer(short, 500) == short
+    long = ' '.join(['Việc số mười hai đang chậm hạn'] * 40)
+    cut = fmt.clip_answer(long, 500)
+    body, note = cut.split('...', 1)
+    assert len(body) <= 500 and not body.endswith(' ') and long.startswith(body)
+    assert fmt.WEB_NOTE in note
+    # A code block opened before the cut is closed.
+    code = '```' + chr(10) + 'x = 1' * 200
+    assert fmt.clip_answer(code, 300).count('```') == 2
+
+
+def test_questions_to_the_ai_stop_at_the_daily_limit(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from open_webui.telegram import bot
+
+    sent = []
+
+    async def no_save(session):
+        return None
+
+    class FakeCtx:
+        settings = {'telegram.ai_per_day': 2}
+        session = SimpleNamespace(data={}, mode='direct')
+
+        async def send(self, text, markup=None, **extra):
+            sent.append(text)
+
+    monkeypatch.setattr(bot.Sessions, 'save', no_save)
+    ctx = FakeCtx()
+    assert [asyncio.run(bot._ai_allowed(ctx)) for _ in range(3)] == [True, True, False]
+    assert 'hết 2 lượt' in sent[0]
+    ctx.session.data['ai_day'] = '2000-01-01'  # a new day: counted again from zero
+    assert asyncio.run(bot._ai_allowed(ctx)) is True

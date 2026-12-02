@@ -24,6 +24,11 @@ SETTINGS: list[tuple[str, str, Any]] = [
     ('telegram.relay', 'choice:' + '|'.join(RELAY_MODES), 'knight'),
     ('telegram.rate_per_minute', 'int:1-120', 10),
     ('telegram.answer_minutes', 'int:1-30', 10),  # how long an answer of the AI is waited for
+    # Answers of the AI sent to Telegram are cut at this many characters (the full answer stays on the web), and an
+    # account may ask the AI this many times a day from Telegram (0: no limit): Telegram must not be a way to pull
+    # the company's data out in bulk.
+    ('telegram.answer_max_chars', 'int:100-4000', 500),
+    ('telegram.ai_per_day', 'int:0-1000', 30),
     ('telegram.blocked_channels', 'list', []),  # channel ids that cannot be used from Telegram
 ]
 BY_KEY = {key: (kind, default) for key, kind, default in SETTINGS}

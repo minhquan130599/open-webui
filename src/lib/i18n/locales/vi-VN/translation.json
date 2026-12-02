@@ -5080,6 +5080,8 @@
 	"Scheduled reports by Telegram": "Báo cáo định kỳ qua Telegram",
 	"A report goes to the Telegram of its owner, through the owner’s own bot.": "Báo cáo gửi tới Telegram của người tạo, qua bot riêng của họ.",
 	"Wait for an answer of Knight at most (minutes)": "Chờ câu trả lời của Knight tối đa (phút)",
+	"Longest answer of the AI sent to Telegram (characters)": "Câu trả lời AI gửi về Telegram dài tối đa (ký tự)",
+	"Questions to the AI per account per day from Telegram (0: no limit)": "Số lần hỏi AI mỗi tài khoản mỗi ngày qua Telegram (0: không giới hạn)",
 	"Channels that cannot be used from Telegram ({{count}})": "Kênh không cho dùng qua Telegram ({{count}})",
 	"Own bots and linked Telegram ({{count}})": "Bot riêng và Telegram đã liên kết ({{count}})",
 	"Start not pressed yet": "Chưa bấm Start",

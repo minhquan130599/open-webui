@@ -441,6 +441,8 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
     request = await ctx.request()
     entities = message.get('entities') or message.get('caption_entities') or []
     content, called = ask.mention_models(text, entities, await ask.allowed_models(request, ctx.user)) if entities else (text, 0)
+    if (called or await _replies_to_ai(reply_to_id)) and not await _ai_allowed(ctx):
+        return
     try:
         posted = await ask.post_to_channel(request, ctx.user, channel, content, files, parent_id, reply_to_id)
         answers = await ask.answer_in_channel(request, channel, posted, ctx.user)
@@ -525,9 +527,42 @@ async def _send_files(ctx: Ctx, entries: list) -> None:
             await ctx.send(f'Không gửi được file {html.escape(name)}: {html.escape(str(error))}')
 
 
+async def _ai_allowed(ctx: Ctx) -> bool:
+    """One more question to the AI from Telegram today (telegram.ai_per_day, 0: no limit), counted per account in
+    the chat session and reset every day (Vietnam time). Says so and returns False when today's questions are used."""
+    import datetime as dt
+
+    limit = ctx.settings.get('telegram.ai_per_day', 0)
+    if not limit:
+        return True
+    today = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).strftime('%Y-%m-%d')
+    data = dict(ctx.session.data or {})
+    used = data.get('ai_count', 0) if data.get('ai_day') == today else 0
+    if used >= limit:
+        await ctx.send(f'⛔ Bạn đã dùng hết {limit} lượt hỏi AI hôm nay qua Telegram. Hỏi tiếp trên giao diện web, '
+                       'hoặc thử lại vào ngày mai.', _keyboard(ctx))
+        return False
+    data['ai_day'], data['ai_count'] = today, used + 1
+    ctx.session.data = data
+    await Sessions.save(ctx.session)
+    return True
+
+
+async def _replies_to_ai(message_id: Optional[str]) -> bool:
+    """The message answers an answer of the AI: a reply to it calls the AI again, as on the web."""
+    if not message_id:
+        return False
+    from open_webui.models.messages import Messages
+
+    replied = await Messages.get_message_by_id(message_id)
+    return bool(replied and (replied.meta or {}).get('model_id'))
+
+
 async def _ask_channel_ai(ctx: Ctx, channel, question: str) -> None:
     """A button that asks the AI in the channel (overview, overdue, my work, export): posted in the channel with the
     AI called, as if the user typed @Knight; the answer comes back here."""
+    if not await _ai_allowed(ctx):
+        return
     request = await ctx.request()
     call = ask.knight_call(await ask.allowed_models(request, ctx.user))
     if not call:
@@ -590,6 +625,8 @@ async def _ask_direct(ctx: Ctx, message: dict, text: str) -> None:
     if ctx.tg_id in _asking:
         await ctx.send('⏳ Knight đang trả lời câu trước, đợi xong rồi hỏi tiếp nhé.')
         return
+    if not await _ai_allowed(ctx):
+        return
     _asking.add(ctx.tg_id)
     try:
         files = []
@@ -631,7 +668,7 @@ async def _ask_direct(ctx: Ctx, message: dict, text: str) -> None:
             return
         from open_webui.telegram import format as fmt
 
-        parts = fmt.messages(answer['content'], header)
+        parts = fmt.messages(fmt.clip_answer(answer['content'], ctx.settings['telegram.answer_max_chars']), header)
         if not answer['done']:
             parts[-1] += '\n\n<i>… câu trả lời còn dài, xem tiếp trên web.</i>'
         if progress:

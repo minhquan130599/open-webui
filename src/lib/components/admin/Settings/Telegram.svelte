@@ -145,6 +145,14 @@
 					{$i18n.t('Wait for an answer of Knight at most (minutes)')}
 					<input type="number" min="1" max="30" class={inputClass} bind:value={values['telegram.answer_minutes']} />
 				</label>
+				<label class="flex flex-col gap-1 text-xs text-gray-500">
+					{$i18n.t('Longest answer of the AI sent to Telegram (characters)')}
+					<input type="number" min="100" max="4000" class={inputClass} bind:value={values['telegram.answer_max_chars']} />
+				</label>
+				<label class="flex flex-col gap-1 text-xs text-gray-500">
+					{$i18n.t('Questions to the AI per account per day from Telegram (0: no limit)')}
+					<input type="number" min="0" max="1000" class={inputClass} bind:value={values['telegram.ai_per_day']} />
+				</label>
 			</AdminSettingSection>
 
 			<AdminSettingSection title={$i18n.t('Channels that cannot be used from Telegram ({{count}})', { count: (values['telegram.blocked_channels'] ?? []).length })}>

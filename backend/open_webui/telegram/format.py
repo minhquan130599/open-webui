@@ -142,6 +142,26 @@ def chunks(markdown: str, limit: int = LIMIT) -> list[str]:
     return pieces or ['']
 
 
+WEB_NOTE = 'Để xem nội dung đầy đủ xin mời xem trực tiếp trên giao diện web.'
+NEWLINE = chr(10)
+
+
+def clip_answer(text: str, limit: int) -> str:
+    """An answer of the AI cut to `limit` characters for Telegram, at a word, with "..." and where to read it all.
+    A code block left open by the cut is closed so the rest of the message is not shown as code."""
+    text = text or ''
+    if limit <= 0 or len(text) <= limit:
+        return text
+    cut = text[:limit]
+    space = max(cut.rfind(' '), cut.rfind(NEWLINE))
+    if space > limit * 0.6:
+        cut = cut[:space]
+    cut = cut.rstrip()
+    if cut.count('```') % 2:
+        cut += NEWLINE + '```'
+    return f'{cut}...{NEWLINE}{NEWLINE}_{WEB_NOTE}_'
+
+
 def messages(markdown: str, header: str = '') -> list[str]:
     """The answer as Telegram HTML messages; `header` (HTML) starts the first one."""
     out = []
