@@ -163,7 +163,7 @@ def test_a_blocker_not_confirmed_is_not_written():
     # hcm-bd4-prj-nonbca-26 M6: a request to review a date was written as the item's blocker.
     change = ItemChange(id='i14', vuong_mac='Ngày dự kiến ký không phù hợp thực tế', nguon=['m2'])
     delta = _changes(change)
-    _, counts, record = _run(delta, {'Vướng mắc: Ngày dự kiến': {'cung_viec': True, 'vuong_mac': False,
+    _, counts, record = _run(delta, {'Note lại tiến độ': {'cung_viec': True, 'vuong_mac': False,
                                                                'ly_do': 'là đề nghị cập nhật'}}, [M14])
     assert delta.cap_nhat[0].vuong_mac is None and counts['kiem_tra_bo_vuong_mac'] == 1
     assert 'vuong_mac' in check._answer_schema(['cung_viec', 'vuong_mac'])['required']
