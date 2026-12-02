@@ -45,8 +45,10 @@ là hoàn thành). Ghi true khi tin nói như vậy, false khi tin không nói v
   nhật việc X đã hoàn thành"): đó vẫn là việc của người, như khi họ tự viết ra. Chỉ không phải việc khi tin nhờ trợ lý
   AI tự làm một việc của nó (liệt kê, thống kê, đọc / xóa tệp, giải thích) hoặc sửa dữ liệu chung (đổi hạn hàng loạt,
   đổi tên khách hàng trong các việc), không có việc nào của người.
+- Đổi tên chỉ đúng khi tin nói rõ vẫn là việc đó được gọi tên khác; bước tiếp theo hay một việc khác của cùng dự
+  án là việc mới (cung_viec false), không phải đổi tên.
 - Cùng việc: cùng một việc của cùng đối tượng, dù tin viết tên khác (viết gọn, gọi theo nội dung, theo mã của chính
-  việc đó hay một phần của nó); so cả với chi tiết của việc đang có. Cùng loại việc nhưng khác đối tượng (khách hàng,
+  việc đó hay một phần của nó); so cả với chi tiết và vướng mắc của việc đang có (tin báo điều vướng mắc đang chờ đã xảy ra là tin về việc đó). Cùng loại việc nhưng khác đối tượng (khách hàng,
   mã, dự án, tỉnh, đợt khác: "phỏng vấn PH01" và "phỏng vấn PH02") là hai việc khác nhau.
 - Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận việc của mình); người được hỏi ý kiến,
   được báo cáo, người liên hệ phía khách hàng, trợ lý AI không phải người phụ trách. Người và hạn phải gắn với chính việc
@@ -250,6 +252,7 @@ async def check_delta(
             target = (f'Việc đang có: {item.ten} | phụ trách: {", ".join(item.phu_trach) or "-"} | hạn: '
                       f'{_due_text(item.han, item.han_gio) or "-"} | trạng thái: {STATUS_WORDS.get(item.trang_thai, item.trang_thai)}'
                       f' | tiến độ: {item.tien_do if item.tien_do is not None else "-"}'
+                      f'{" | vướng mắc: " + item.vuong_mac if item.vuong_mac else ""}'
                       f'{" | chi tiết:" + details if details else ""}\n')
         prompt = CHECK_PROMPT.format(channel=channel, messages=_message_block(refs, readable), target=target,
                                      proposal='\n'.join(lines), keys=', '.join(KEY_HELP[k] for k in keys))
