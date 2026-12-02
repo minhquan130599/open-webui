@@ -6611,7 +6611,10 @@ async def streaming_chat_response_handler(response, ctx):
                                 # The model stopped after the tool results without writing anything (only its
                                 # thinking): ask once more for the answer, without tools.
                                 empty_answer_retried = True
-                                log.warning('Tool loop: the model ended without an answer; asking once more, without tools')
+                                log.warning(
+                                    'Tool loop: the model ended without an answer (finish_reason %s); asking once more, without tools',
+                                    finish_reason,
+                                )
                                 retry_form_data = normalize_messages_for_model(
                                     new_form_data if final_answer_requested else final_answer_payload(new_form_data)
                                 )
@@ -6631,7 +6634,8 @@ async def streaming_chat_response_handler(response, ctx):
                                         log_model_usage(request, user, form_data['model'], current_usage)
                                 if not tool_calls and not get_output_text(output).strip():
                                     log.warning(
-                                        'Tool loop: still no answer after asking again (items: %s, usage: %s)',
+                                        'Tool loop: still no answer after asking again (finish_reason %s, items: %s, usage: %s)',
+                                        finish_reason,
                                         [item.get('type') for item in output],
                                         current_usage,
                                     )

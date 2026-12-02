@@ -1562,6 +1562,10 @@ async def _make_channel_emitter(request_info):
             output = data.get('output')
             content = data.get('content') or get_output_text(output)
             done = data.get('done', False)
+            # An error told earlier stays the message's text: the closing event of a reply that wrote nothing would
+            # otherwise leave an empty message with only its tool calls, and the user never learns what happened.
+            if not content and state.get('error'):
+                content = state['error']
 
             if not content and not output and not done:
                 return
@@ -1613,7 +1617,8 @@ async def _make_channel_emitter(request_info):
         elif event_type == 'chat:message:error':
             error = event_data.get('data', {}).get('error', {})
             error_content = error.get('content', 'An error occurred') if isinstance(error, dict) else str(error)
-            await _emit_channel_update(f'Error: {error_content}', done=True)
+            state['error'] = f'Error: {error_content}'
+            await _emit_channel_update(state['error'], done=True)
 
     return __channel_emitter__
 
