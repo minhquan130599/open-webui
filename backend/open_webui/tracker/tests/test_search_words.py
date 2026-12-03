@@ -53,8 +53,10 @@ def test_first_position_points_into_original_text():
 
 
 def _project(name, description, overview, items):
+    from open_webui.tracker.schema import WorkItem
+
     channel = SimpleNamespace(name=name, description=description)
-    state = SimpleNamespace(tong_quan=overview, hang_muc=[SimpleNamespace(ten=t) for t in items])
+    state = SimpleNamespace(tong_quan=overview, hang_muc=[WorkItem(ten=t) for t in items])
     return channel, state
 
 
@@ -66,7 +68,7 @@ def test_project_found_by_work_item_and_overview_not_only_by_name():
         ['Bàn giao triển khai EDR cho CATP Cần Thơ (PA05)', 'Thiết kế giải pháp TTANM CAT Gia Lai'],
     )
     hit, items = project_matches(query_words('EDR Cần Thơ'), channel, state)
-    assert hit and items == ['Bàn giao triển khai EDR cho CATP Cần Thơ (PA05)']
+    assert hit and [i.ten for i in items] == ['Bàn giao triển khai EDR cho CATP Cần Thơ (PA05)']
     assert project_matches(query_words('Bộ Công an'), channel, state)[0]
     assert not project_matches(query_words('EDR Hải Phòng'), channel, state)[0]
 
@@ -92,3 +94,16 @@ def test_empty_search_says_nothing_matched():
 
     note = nothing_found('dự án', 'EDR Cần Thơ')
     assert '"EDR Cần Thơ"' in note and 'không tìm thấy' in note
+
+
+def test_an_item_is_found_by_its_details_and_blocker_too():
+    from open_webui.tracker.report import item_search_text
+    from open_webui.tracker.schema import WorkItem
+
+    item = WorkItem(ten='Theo dõi hướng xử lý vướng mắc', chi_tiet=['Dự án: PC06 Cần Thơ – EDR'],
+                    vuong_mac='Gỡ RAR-EP có thể làm mất kết nối C06 Agent')
+    assert matches_all(query_words('EDR Cần Thơ'), item_search_text(item.model_dump()))
+    assert matches_all(query_words('RAR-EP'), item_search_text(item.model_dump()))
+    # A "CATP – EDR" item names no city: it is not work of Cần Thơ.
+    other = WorkItem(ten='Nghiệm thu hợp đồng EDR CATP', chi_tiet=['Dự án: CATP – EDR'])
+    assert not matches_all(query_words('EDR Cần Thơ'), item_search_text(other.model_dump()))

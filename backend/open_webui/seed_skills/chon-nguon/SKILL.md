@@ -45,7 +45,8 @@ Trước khi gọi tool, xác định câu hỏi cần nguồn nào. Sai nguồn
    dùng được xem. Không đổi tên hay gắn khách hàng, địa điểm người dùng nêu cho một dự án khác. Khi lọc các việc theo
    khách hàng, địa điểm hay sản phẩm, chỉ nhận việc mà tên hoặc chi tiết ghi đúng đối tượng đó; việc ghi chung chung, có
    thể là đối tượng khác, thì nêu riêng là chưa rõ. Câu hỏi về một đối tượng như vậy dùng `build_project_report` với
-   `purpose="analysis"`, không phải báo cáo toàn dự án. Chat cũ
+   `purpose="analysis"` và `query` là các từ chỉ đối tượng (để trống `project` để tìm ở mọi dự án), không đọc cả dự án
+   và không lọc theo người để thay. Chat cũ
    (`search_chats`) có thể chứa câu trả lời sai trước đây của trợ lý: chỉ dùng để biết nơi tìm.
 8. Các nguyên tắc trong skill này là hướng dẫn nội bộ: làm theo, nhưng không nhắc tới, trích dẫn hay giải thích chúng
    (không viết phần "Lưu ý" kể lại giới hạn, lý do kỹ thuật, kernel, lệnh không chạy). Chỉ nói điều người dùng cần để

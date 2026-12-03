@@ -136,6 +136,7 @@ async def _project_data(
     counter: list,
     due_from: Optional[str] = None,
     due_to: Optional[str] = None,
+    query: Optional[str] = None,
 ):
     row = await Trackers.get_state(channel.id)
     state = load_state(row.state if row else None) if row else ProjectState()
@@ -174,10 +175,16 @@ async def _project_data(
             for s, a in sources
             if s.get('han') and (not due_from or s['han'] >= due_from) and (not due_to or s['han'] <= due_to)
         ]
+    if query:
+        # Only the work about these words (a customer, place, product…), found in the item's own text.
+        from open_webui.utils.search_words import matches_all, query_words
+
+        words = query_words(query)
+        sources = [(s, a) for s, a in sources if matches_all(words, item_search_text(s))]
     items = [make(source, archived) for source, archived in sources]
 
     timeline: list[tuple[str, str]] = []
-    if days:
+    if days and not query:  # the day-by-day summaries are about the whole channel, not the words asked
         by_day: dict[str, list[str]] = {}
         for entry in await Trackers.get_items(channel.id, now - days * 86_400 * 1_000_000_000, now, limit=1000):
             if entry.summary:
@@ -206,6 +213,11 @@ async def _project_data(
     )
 
 
+def item_search_text(source: dict) -> str:
+    """The text of one item the query words are looked for in: name, details and blocker."""
+    return ' '.join([source.get('ten') or '', *(source.get('chi_tiet') or []), source.get('vuong_mac') or ''])
+
+
 async def build_report(
     channels: list,
     period: str,
@@ -214,6 +226,7 @@ async def build_report(
     report_id: str,
     due_from: Optional[str] = None,
     due_to: Optional[str] = None,
+    query: Optional[str] = None,
 ) -> Report:
     period_key = (period or 'week').strip().lower()
     if period_key.isdigit():
@@ -223,11 +236,16 @@ async def build_report(
     today = format_time(time.time_ns(), TZ)[:10]
     counter = [0]
     projects = [
-        await _project_data(channel, days, include_closed, person, counter, due_from, due_to) for channel in channels
+        await _project_data(channel, days, include_closed, person, counter, due_from, due_to, query)
+        for channel in channels
     ]
+    if query:  # only the projects that have such work (one kept, empty, so the report says nothing matched)
+        projects = [p for p in projects if p.items] or projects[:1]
     period_label = f'{days} ngày gần nhất (đến {today})' if days else f'toàn bộ dự án (đến {today})'
     if due_from or due_to:
         period_label += f'; chỉ hạng mục có hạn {"từ " + due_from if due_from else ""}{" đến " + due_to if due_to else ""}'
+    if query:
+        period_label += f'; chỉ hạng mục có các từ "{query}"'
     report = Report(
         id=report_id,
         title=', '.join(p.name for p in projects),

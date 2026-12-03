@@ -29,15 +29,16 @@ def _described(channel) -> str:
 
 
 def project_matches(words: list[str], channel, state) -> tuple[bool, list[str]]:
-    """Whether one of the project's texts (name, description, overview, a work item name) has every query word, and
-    the names of the work items that have every word (at most 10). Words must be in the same text, so "Cần Thơ"
-    does not match a project with "cần" in one item and "thơ" in another."""
+    """Whether one of the project's texts (name, description, overview, a work item) has every query word, and the
+    work items that have every word in their name, details or blocker (at most 30). Words must be in the same text,
+    so "Cần Thơ" does not match a project with "cần" in one item and "thơ" in another."""
     if not words:
         return False, []
-    names = [item.ten for item in state.hang_muc if item.ten]
-    items = [name for name in names if matches_all(words, name)]
+    from open_webui.tracker.report import item_search_text
+
+    items = [item for item in state.hang_muc if item.ten and matches_all(words, item_search_text(item.model_dump()))]
     texts = [channel.name or '', getattr(channel, 'description', None) or '', state.tong_quan or '']
-    return bool(items) or any(matches_all(words, text) for text in texts), items[:10]
+    return bool(items) or any(matches_all(words, text) for text in texts), items[:30]
 
 
 async def _accessible_channels(user_id: str, chat_id: Optional[str] = None) -> list:
@@ -74,6 +75,7 @@ async def get_project_status(
     project: str,
     due_from: Optional[str] = None,
     due_to: Optional[str] = None,
+    query: Optional[str] = None,
     __request__: Request = None,
     __user__: dict = None,
     __chat_id__: str = None,
@@ -87,6 +89,8 @@ async def get_project_status(
     :param project: Channel ID or channel name of the project
     :param due_from: Optional first due date to include: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY (start of that month)
     :param due_to: Optional last due date to include: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY (end of that month)
+    :param query: Optional words to list only the work items about them (customer, place, product, code): an item is
+        kept when its name, details or blocker has every word
     :return: The project status as text
     """
     if not __user__:
@@ -96,7 +100,7 @@ async def get_project_status(
         match, error = await _resolve_project(project, __user__.get('id'), __chat_id__)
         if error:
             return error
-        if (due_from or '').strip() or (due_to or '').strip():
+        if (due_from or '').strip() or (due_to or '').strip() or (query or '').strip():
             import uuid
 
             from open_webui.tracker import report as reports
@@ -109,6 +113,7 @@ async def get_project_status(
                 uuid.uuid4().hex[:10],
                 reports.due_bound(due_from),
                 reports.due_bound(due_to, end=True),
+                (query or '').strip() or None,
             )
             text = '\n\n'.join(part for part, _ in reports.render_parts(data))
             return (
@@ -272,9 +277,9 @@ async def list_my_projects(
     blocked items, overdue items and risks. Use it for questions spanning several projects.
 
     :param query: Optional words to find (customer, place, product, project code…). A project matches when its
-        name, description, overview or one work item name contains every word, in any order (words typed
-        without accents match any accents).
-        Matching work items are listed in "matching_items".
+        name, description, overview or one work item contains every word, in any order (words typed without
+        accents match any accents). With a query, each project lists only its matching work items with their
+        owners, status, progress, due date and blocker, not the status of the whole project.
     :param only_with_issues: If true, only return projects with blocked/overdue items or high risks
     :return: JSON list of projects with their short status
     """
@@ -298,6 +303,33 @@ async def list_my_projects(
 
         today = format_time(time.time_ns(), TZ)[:10]
 
+        if query:
+            # The work about the words asked, each item with its status; the rest of each project (its overview,
+            # overdue and blocked work, risks) is not about the question and is left out.
+            from open_webui.tracker.report import STATUS_LABELS
+
+            found_projects = []
+            for channel, state in loaded:
+                entry = {'id': channel.id, 'name': channel.name}
+                if getattr(channel, 'description', None):
+                    entry['description'] = channel.description
+                items = matching.get(channel.id) or []
+                if items:
+                    entry['matching_items'] = [
+                        {
+                            'name': item.ten, 'owners': list(item.phu_trach),
+                            'status': STATUS_LABELS.get(item.trang_thai, item.trang_thai), 'progress': item.tien_do,
+                            'due': item.han, 'blocker': item.vuong_mac, 'details': list(item.chi_tiet)[:4],
+                        }
+                        for item in items
+                    ]
+                else:
+                    entry['matched_in'] = 'tên, mô tả hoặc tổng quan của dự án (không có việc nào chứa các từ này)'
+                found_projects.append(entry)
+            if not found_projects:
+                return JSONCodec.dumps({'projects': [], 'message': nothing_found('dự án', query)}, ensure_ascii=False)
+            return JSONCodec.dumps(found_projects[:100], ensure_ascii=False)
+
         projects = []
         for channel, state in loaded:
             row = states.get(channel.id)
@@ -319,11 +351,8 @@ async def list_my_projects(
                     'high_risks': high_risks,
                     'updated_at': format_time(row.processed_at, TZ) if row and row.processed_at else None,
                     'pending_messages': row.pending_count if row else 0,
-                    **({'matching_items': matching[channel.id]} if matching.get(channel.id) else {}),
                 }
             )
-        if query and not projects:
-            return JSONCodec.dumps({'projects': [], 'message': nothing_found('dự án', query)}, ensure_ascii=False)
         return JSONCodec.dumps(projects[:100], ensure_ascii=False)
     except Exception as e:
         log.exception(f'list_my_projects error: {e}')
@@ -395,6 +424,7 @@ async def build_project_report(
     due_to: str = '',
     include_closed: bool = False,
     purpose: str = 'report',
+    query: str = '',
     part: int = 1,
     report_id: str = '',
     __request__: Request = None,
@@ -412,15 +442,19 @@ async def build_project_report(
 
     :param project: Channel ID or name of the project; empty for every project the user can access
     :param period: day, week, month, quarter, all, or a number of days, for the activity timeline
-    :param person: Optional owner name to limit the report to that person's work
+    :param person: Optional owner name, only when the user asks about one person's work (never to narrow a question
+        about a customer, place or product: that work may have other owners)
     :param due_from: Optional first due date to include (YYYY-MM-DD, DD/MM/YYYY or MM/YYYY); only items due in range
     :param due_to: Optional last due date to include (YYYY-MM-DD, DD/MM/YYYY or MM/YYYY = end of that month)
     :param include_closed: Also include closed/cancelled items (use for performance evaluation and history)
     :param purpose: "report" only when the user asks for a report of the whole project or period (every work item is
         then mentioned); "analysis" for a question about one customer, place, product, person or a few items (only
         the items it is about are mentioned), and for evaluations or statistics
-    :param part: Part number when a large report is delivered in several parts (answer "tiếp" with the next part)
-    :param report_id: The report_id of an earlier call, to get its next part
+    :param query: Optional words for a question about one customer, place, product or code: only the work items
+        whose name, details or blocker have every word, in every project the user can access when project is
+        empty. Use it with purpose="analysis" instead of reading whole projects.
+    :param part: Part number of a report delivered in several parts, always with the report_id of that report
+    :param report_id: The report_id of an earlier call, to get its next part (a part without it starts a new report)
     :return: The report data as text, with a writing guide
     """
     if not __user__:
@@ -451,6 +485,7 @@ async def build_project_report(
                 uuid.uuid4().hex[:10],
                 reports.due_bound(due_from),
                 reports.due_bound(due_to, end=True),
+                (query or '').strip() or None,
             )
 
         parts = reports.render_parts(data)
