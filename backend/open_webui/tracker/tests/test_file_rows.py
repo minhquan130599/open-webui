@@ -247,8 +247,9 @@ def test_rows_without_an_owner_go_to_who_the_message_says():
 def test_a_newer_row_moves_the_task_to_its_new_owner():
     rows = _rows(1)
     row = {**rows[0], 'phu_trach': ['Vũ Việt Tiến'], 'chi_tiet': ['chuyển cho Tiến']}
+    # An item read from an earlier version of the file: the newer version moves it.
     item = WorkItem(id='e1', ten='Bước 1', phu_trach=['Vũ Tuấn Long'], phu_trach_links={'Vũ Tuấn Long': 'u4'},
-                    chi_tiet=['chi tiết 1'], nguon=['msg:old'])
+                    chi_tiet=['chi tiết 1'], nguon=['msg:old', 'file:f-1', 'table:Theo doi:5#1'])
     state = ProjectState(hang_muc=[item])
     filerows.apply_choices(state, [{'refs': {'f1': row}, 'answer': {'existing': {'f1': 'e1'}}}], 'msg2', '2026-11-20', _ctx(), 'u3')
     assert item.phu_trach == ['Vũ Việt Tiến'] and item.phu_trach_links == {'Vũ Việt Tiến': 'u2'}
@@ -281,7 +282,7 @@ def test_unclear_rows_are_asked_again_and_two_rows_never_share_an_item(monkeypat
         if len(asked) == 1:  # f1 and f2 both on e1, f3 left out (skipped)
             return {'reason': 'f3 không phải việc', 'existing': {'f1': 'e1', 'f2': 'e1'}}
         # Asked in a small question with only that item and the two rows that went to it (r1 = f1, r2 = f2).
-        assert 'e1 | Bước 1' in prompt and '[r1]' in prompt and '[r2]' in prompt and '[r3]' not in prompt
+        assert 'Bước 1 | phụ trách: -' in prompt and 'ghi từ tin nhắn' in prompt and '[r1]' in prompt and '[r2]' in prompt and '[r3]' not in prompt
         return {'chinh_la': 'r1', 'ly_do': 'r2 là bước khác'}
 
     async def no_neighbours(items, part):
@@ -402,7 +403,8 @@ def test_withdrawn_work_waits_for_a_manager_instead_of_being_removed():
 def test_planned_and_unclear_rows_wait_for_a_manager():
     rows = _rows(3)
     state = ProjectState()
-    choices = [{'refs': {'f1': rows[0], 'f2': rows[1], 'f3': rows[2]},
+    # A planned step without a deadline waits (with a deadline and an owner it is work: see below).
+    choices = [{'refs': {'f1': rows[0], 'f2': {**rows[1], 'han': None}, 'f3': rows[2]},
                 'answer': {'new': {'OPP_A': ['f1']}, 'planned': {'OPP_B': ['f2']}},
                 'decided': {'f1': ('new', 'OPP_A'), 'f2': ('planned', 'OPP_B')}, 'unresolved': {'f3': 'xếp vào hai mục'}}]
     review: list = []
@@ -661,3 +663,41 @@ def test_a_file_date_without_a_year_takes_the_year_nearest_the_reading_day():
     folded = ' ' + ' '.join(['16', '11', 'in', 'ban', 'cung']) + ' '
     assert extract._checked_date('2025-11-16', '16/11', folded) == ('2026-11-16', False)
     assert extract._checked_date('2025-11-16', '16/11/2025', ' 16 11 2025 ') == ('2025-11-16', False)
+
+
+def test_a_row_of_other_people_never_takes_over_work_written_from_messages():
+    # hcm-bd4-prj-bca-26: a row of the presale file (owner Quốc Trung) matched to the work Cao Thị Tuyết reported in her
+    # to-do list, and the item changed owner and deadline. Work from messages keeps its owners; the row waits.
+    rows = _rows(1)
+    row = {**rows[0], 'phu_trach': ['Vũ Việt Tiến'], 'han': '2026-12-20'}
+    item = WorkItem(id='e1', ten='Bước 1', phu_trach=['Vũ Tuấn Long'], phu_trach_links={'Vũ Tuấn Long': 'u4'},
+                    han='2026-12-06', nguon=['msg:todo'])
+    state, review = ProjectState(hang_muc=[item]), []
+    counts = filerows.apply_choices(state, [{'refs': {'f1': row}, 'answer': {'existing': {'f1': 'e1'}}}], 'msg2',
+                                    '2026-11-30', _ctx(), 'u3', review=review, file_name='Presale.xlsx')
+    assert item.phu_trach == ['Vũ Tuấn Long'] and item.han == '2026-12-06' and item.nguon == ['msg:todo']
+    assert counts['existing'] == 0 and counts['unresolved'] == 1
+    assert review[0]['ten'] == 'Bước 1' and 'Presale.xlsx' in review[0]['ly_do'] and 'Vũ Tuấn Long' in review[0]['ly_do']
+    # A row naming the same person among others still updates it; the owners stay those of the messages.
+    same = {**rows[0], 'phu_trach': ['Vũ Tuấn Long', 'Vũ Việt Tiến'], 'han': '2026-12-08'}
+    filerows.apply_choices(state, [{'refs': {'f1': same}, 'answer': {'existing': {'f1': 'e1'}}}], 'msg3', '2026-12-01',
+                           _ctx(), 'u3')
+    assert item.han == '2026-12-08' and item.phu_trach == ['Vũ Tuấn Long']
+
+
+def test_a_planned_step_with_a_deadline_and_an_owner_is_work():
+    rows = _rows(2)
+    state, review = ProjectState(), []
+    choices = [{'refs': {'f1': rows[0], 'f2': {**rows[1], 'han': None}}, 'answer': {},
+                'decided': {'f1': ('planned', 'OPP_B'), 'f2': ('planned', 'OPP_B')}, 'unresolved': {}}]
+    counts = filerows.apply_choices(state, choices, 'msg1', '2026-11-16', _ctx(), 'u4', review=review, file_name='T.xlsx')
+    assert [i.ten for i in state.hang_muc] == ['Bước 1 – OPP_B'] and state.hang_muc[0].phu_trach == ['Vũ Tuấn Long']
+    assert counts['new'] == 1 and counts['planned'] == 1 and [r['ten'] for r in review] == ['Bước 2 – OPP_B']
+
+
+def test_the_second_look_at_a_matched_row_shows_where_the_item_came_from():
+    item = WorkItem(id='e1', ten='CAT X - TTANM: tư vấn lập HSYC', phu_trach=['Vũ Tuấn Long'], tao_luc='2026-11-30',
+                    chi_tiet=['Phối hợp: PA05'], nguon=['msg:todo'])
+    line = filerows._item_detail_line(item)
+    assert 'ghi từ tin nhắn ngày 2026-11-30' in line and 'Phối hợp: PA05' in line
+    assert 'ghi từ tệp' in filerows._item_detail_line(item.model_copy(update={'nguon': ['table:S:5#1']}))

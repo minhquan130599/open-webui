@@ -76,8 +76,8 @@ Dòng nào là việc cần theo dõi? {note}
   phân biệt các việc cùng tên; "" khi tệp chỉ có một đối tượng hoặc dòng không ghi đối tượng (không dùng tên kênh
   hay giá trị trống như "N/A"). Dòng không khớp việc đang có thì là "new", không bỏ.
 - "planned": dòng là bước của một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP / tỉnh) mà chưa bắt đầu và chưa có
-  ngày -> nhóm theo đối tượng như "new"; dòng này vào danh sách chờ duyệt (chưa tính vào tiến độ) để người quản lý
-  xem, không bỏ.
+  ngày -> nhóm theo đối tượng như "new"; dòng đã có hạn và người phụ trách vào tiến độ như việc mới, dòng còn thiếu
+  vào danh sách chờ duyệt (chưa tính vào tiến độ) để người quản lý xem, không bỏ.
 - Dòng không ghi vào mục nào là bỏ qua. Chỉ bỏ dòng đã hủy hoặc không phải việc, và dòng tiêu đề nhóm của các bước
   con bên dưới khi các bước con đó đã được chọn.
 - Mỗi mã dòng nằm trong nhiều nhất một mục.
@@ -99,13 +99,15 @@ Chỉ ghi mã dòng và id, không chép lại nội dung. Trả về JSON đún
 # a hundred items. The model decides; code only notices the clash and applies the answer.
 VERIFY_PROMPT = """Tệp "{name}" gửi vào kênh "{channel}" ({sender}: {message}).
 <du_lieu>
-Việc đang có trong kênh (id | tên | phụ trách | hạn | trạng thái):
+Việc đang có trong kênh:
 {item}
 Các dòng của tệp vừa được ghép vào việc này:
 {rows}
 </du_lieu>
 Dòng nào CHÍNH LÀ việc đang có này (cùng một việc, chỉ khác cách viết hoặc đã cập nhật thêm)? Nhiều nhất một dòng;
-các dòng còn lại là việc khác (bước khác, việc của đối tượng hay người khác).
+các dòng còn lại là việc khác (bước khác, việc của đối tượng hay người khác). Người làm một dòng là người ở cột phụ
+trách của dòng; người phối hợp, hỗ trợ hay đầu mối được nhắc trong dòng không phải người làm. Việc ghi từ tin nhắn mà
+dòng giao cho người khác là việc khác, trừ khi tệp cho thấy chính việc đó được chuyển sang người này.
 Trả về đúng một JSON: {{"chinh_la": "r1" hoặc null, "ly_do": "một câu"}}"""
 VERIFY_PARALLEL = 4
 
@@ -430,7 +432,7 @@ async def choose_rows(
             labels = {f'r{n + 1}': place for n, place in enumerate(places)}
             prompt = VERIFY_PROMPT.format(
                 name=name, channel=channel, sender=sender, message=_clip(message, 300) or '(không có chữ)',
-                item=_item_line(by_id[item_id]),
+                item=_item_detail_line(by_id[item_id]),
                 rows='\n'.join(row_line(label, results[i]['refs'][ref]) for label, (i, ref) in labels.items()),
             )
             async with verify_semaphore:
@@ -470,8 +472,15 @@ SAME_MAX = 12
 
 def _item_detail_line(item: WorkItem) -> str:
     details = '; '.join(_clip(d, 120) for d in item.chi_tiet[:3])
+    origin = 'ghi từ tin nhắn' if _from_messages(item) else 'ghi từ tệp'
     return ' | '.join([_clip(item.ten, 160), 'phụ trách: ' + (', '.join(item.phu_trach) or '-'), 'hạn: ' + (item.han or '-'),
-                       item.trang_thai, *(['chi tiết: ' + details] if details else [])])
+                       item.trang_thai, origin + (f' ngày {item.tao_luc}' if item.tao_luc else ''),
+                       *(['chi tiết: ' + details] if details else [])])
+
+
+def _from_messages(item: WorkItem) -> bool:
+    """The item was written from messages only (no row of a file behind it: rows are the "table:" sources)."""
+    return not any(s.startswith('table:') for s in item.nguon)
 
 
 async def _same_as_message_items(results: list[dict], items: list[WorkItem], name: str, channel: str, sender: str,
@@ -579,6 +588,7 @@ def _with_message_values(refs: dict, answers: list[dict], said: str, counts: dic
             names = [' '.join(str(n).split()) for n in value.get('phu_trach') or [] if str(n).strip()]
             if names and all(_written_in(n, folded) for n in names):
                 row['phu_trach'] = names
+                row['phu_trach_tu_tin'] = True  # the owners are the sender's words, not the file's
                 counts['message_values'] = counts.get('message_values', 0) + 1
             elif names:
                 counts['message_values_rejected'] = counts.get('message_values_rejected', 0) + 1
@@ -600,8 +610,10 @@ def apply_choices(
     """Make the items the model chose from the file reading, and add the rows that are existing items to them. A row
     that is closed work unchanged stays closed; one that shows closed work done again or unfinished becomes a new
     item noted with the closed one (only for a file sent after the closing: sent_ns). Steps not deployed yet
-    ("planned") and rows the model left unclear are never guessed at nor dropped: they go to `review`, the waiting
-    list a manager checks (schema.PendingItem). Returns the counts."""
+    ("planned") are work to follow once they have a deadline and an owner; without either, and rows the model left
+    unclear, they are never guessed at nor dropped: they go to `review`, the waiting list a manager checks
+    (schema.PendingItem). A row matched to work written from messages but given to other people goes there too.
+    Returns the counts."""
     from open_webui.tracker.schema import to_review
 
     by_id = {item.id: item for item in state.hang_muc}
@@ -633,7 +645,7 @@ def apply_choices(
                 if owners and not item.phu_trach:
                     _give(item, owners)
                 _drop_owner_label(item, value)
-                if kind == 'planned':
+                if kind == 'planned' and not (item.han and item.phu_trach):
                     review.append(to_review(item, f'Bước dự kiến trong tệp {file_name}, chưa triển khai'))
                     counts['planned'] += 1
                     continue
@@ -645,6 +657,14 @@ def apply_choices(
                     counts['unresolved'] += 1
                     other = _item_from_row(row, '', message_id, day, ctx, sender_id)
                     review.append(to_review(other, f'Dòng trong tệp {file_name} trùng việc với một dòng khác'))
+                    continue
+                if _other_peoples_row(item, row, ctx, sender_id):
+                    # Work someone was given or reported in a message, matched to a row the file gives to other people:
+                    # either another task of the same object or a handover; a file row never decides that by itself.
+                    counts['unresolved'] += 1
+                    other = _item_from_row(row, '', message_id, day, ctx, sender_id)
+                    review.append(to_review(other, f'Dòng trong tệp {file_name} giống việc "{_clip(item.ten, 80)}" '
+                                                   f'(phụ trách {", ".join(item.phu_trach)}) nhưng tệp ghi người khác'))
                     continue
                 updated.add(item.id)
                 _update_from_row(item, row, message_id, day, ctx, sender_id)
@@ -658,6 +678,16 @@ def apply_choices(
                 _reopen(state, row, closed_by_id[value], message_id, day, ctx, sender_id, owners)
                 counts['reopen'] += 1
     return counts
+
+
+def _other_peoples_row(item: WorkItem, row: dict, ctx, sender_id: Optional[str]) -> bool:
+    """A row naming owners none of whom is in charge of the item, for an item written from messages (owners the
+    message sent with the file gives are the sender's words: they may move the work)."""
+    if not row.get('phu_trach') or row.get('phu_trach_tu_tin') or ctx is None or not item.phu_trach or not _from_messages(item):
+        return False
+    owners = _row_owners(row, ctx, sender_id)
+    named = set(owners.names) | set(owners.external)
+    return bool(named) and not named & (set(item.phu_trach) | set(item.ben_ngoai))
 
 
 def _reopen(state, row: dict, entry: dict, message_id: str, day: str, ctx, sender_id, owners) -> None:
@@ -716,12 +746,15 @@ DETAILS_KEPT = 8
 
 
 def _update_from_row(item: WorkItem, row: dict, message_id: str, day: str, ctx=None, sender_id: Optional[str] = None) -> None:
-    """A newer reading of the same task: what the row now says wins where it says something, the owners too (the
-    file moved the task from A to B). Files are read in the order they were sent, so the newer version comes last.
-    Details the row adds are kept after the ones the item has."""
+    """A newer reading of the same task: what the row now says wins where it says something, the owners too when the
+    item was read from a file (a newer version of the file moved the task from A to B), has none yet, or the message
+    sent with the file names them. The owners of work written from messages otherwise stay as the messages say. Files are read in the order they were sent, so the newer version comes
+    last. Details the row adds are kept after the ones the item has."""
     from open_webui.tracker.schema import _add_sources, _set_status
 
-    if row.get('phu_trach') and ctx is not None:
+    if row.get('phu_trach') and ctx is not None and (
+        not _from_messages(item) or not item.phu_trach or row.get('phu_trach_tu_tin')
+    ):
         owners = _row_owners(row, ctx, sender_id)
         if (owners.names or owners.external or owners.teams) and (
             set(owners.names) != set(item.phu_trach) or set(owners.external) != set(item.ben_ngoai)
