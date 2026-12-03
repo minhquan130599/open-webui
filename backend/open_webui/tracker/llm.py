@@ -1,5 +1,7 @@
 import asyncio
+import json
 import logging
+import os
 import re
 import time
 from collections import deque
@@ -256,12 +258,39 @@ async def _post(
     queued = time.monotonic()
     await _limiter.acquire(background.get())
     started = time.monotonic()
+    result = None
     try:
-        return await _post_now(session, payload, model, purpose, meta)
+        result = await _post_now(session, payload, model, purpose, meta)
+        return result
     finally:
         _limiter.release()
         note_time('cho_luot_model', started - queued, 0)
         note_time(f'model:{purpose or "tracker_update"}', time.monotonic() - started)
+        if CALL_LOG:
+            _log_call(purpose, payload, result, time.monotonic() - started)
+
+
+# Dry runs only (night/run1.sh sets it): every call's messages and answer, one JSON object per line, so a run can be
+# traced step by step (what each model was shown and what it answered). Unset in production: nothing is written.
+CALL_LOG = os.environ.get('TRACKER_CALL_LOG') or ''
+
+
+def _log_call(purpose: Optional[str], payload: dict, result, seconds: float) -> None:
+    try:
+        status, body = result if result else (0, None)
+        usage = body.get('usage') or {} if isinstance(body, dict) else {}
+        try:
+            reply = _raw_content(status, body)
+        except Exception:
+            reply = f'(không đọc được: {status} {str(body)[:300]})'
+        line = {'ts': time.time(), 'purpose': purpose or 'tracker_update', 'seconds': round(seconds, 2),
+                'in_tokens': usage.get('prompt_tokens'), 'out_tokens': usage.get('completion_tokens'),
+                'messages': payload.get('messages'), 'json_schema': bool(payload.get('response_format')),
+                'reply': reply}
+        with open(CALL_LOG, 'a', encoding='utf-8') as out:
+            out.write(json.dumps(line, ensure_ascii=False, default=str) + chr(10))
+    except Exception:
+        log.debug('Tracker call log failed', exc_info=True)
 
 
 async def _post_now(
