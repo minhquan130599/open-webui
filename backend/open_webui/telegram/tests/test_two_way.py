@@ -83,7 +83,7 @@ def test_asking_directly_carries_who_the_user_is_like_the_web():
     context = ask.web_context(user, now)
     assert context['variables']['{{USER_NAME}}'] == 'Đỗ Văn A' and context['variables']['{{USER_EMAIL}}'] == 'a@ncs.vn'
     assert context['variables']['{{CURRENT_DATE}}'] == '2026-12-02'
-    assert context['system'].startswith('Trả lời ngắn. Tôi là {{USER_NAME}}.') and 'Đỗ Văn A (a@ncs.vn)' in context['system']
+    assert context['system'].startswith('Trả lời ngắn. Tôi là {{USER_NAME}}.') and '"Đỗ Văn A", email a@ncs.vn' in context['system']
     assert context['params'] == {'temperature': 0.2}
     bare = ask.web_context(SimpleNamespace(name='B', email='', settings=None), now)
     assert bare['system'].startswith('Người dùng đang hỏi') and bare['params'] == {}

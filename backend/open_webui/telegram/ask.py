@@ -293,8 +293,9 @@ def web_context(user: UserModel, now=None) -> dict:
     }
     params = {k: v for k, v in (ui.get('params') or {}).items() if v is not None and k != 'system'}
     own = str(ui.get('system') or (ui.get('params') or {}).get('system') or '').strip()
-    who = (f'Người dùng đang hỏi (qua Telegram) là {name}' + (f' ({email})' if email else '')
-           + ', tài khoản NCS AI đã liên kết; "tôi", "của tôi", "em", "mình" là người này.')
+    who = (f'Người dùng đang hỏi (qua Telegram) là chủ tài khoản NCS AI tên "{name}"' + (f', email {email}' if email else '')
+           + ' (tài khoản đã liên kết với Telegram này). Bạn là trợ lý; người hỏi là chủ tài khoản đó, kể cả khi tên tài'
+           ' khoản trùng tên trợ lý. "Tôi", "của tôi", "em", "mình" là người này.')
     return {'variables': variables, 'system': f'{own}\n\n{who}' if own else who, 'params': params}
 
 
