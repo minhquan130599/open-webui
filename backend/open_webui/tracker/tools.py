@@ -84,7 +84,9 @@ async def get_project_status(
     Get the current status of a project (one channel = one project): summary, work items with owner,
     progress, due date and blockers, decisions, risks, next steps, plus messages not yet summarized.
     With due_from / due_to, only the work items due in that range are listed (e.g. "việc hạn tháng 12":
-    due_from="12/2026", due_to="12/2026").
+    due_from="12/2026", due_to="12/2026"). For a question about one customer, place or product pass query; when
+    list_my_projects(query=...) already returned the matching work items with their status, answer from them
+    instead of reading whole projects again.
 
     :param project: Channel ID or channel name of the project
     :param due_from: Optional first due date to include: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY (start of that month)

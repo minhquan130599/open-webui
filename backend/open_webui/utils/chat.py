@@ -205,6 +205,25 @@ async def generate_direct_chat_completion(
         return res
 
 
+# Test servers only: every model call of a chat (the messages and tools sent), one JSON object per line, to trace what
+# the model was given at each step of an answer. Unset in production: nothing is written.
+CHAT_CALL_LOG = __import__('os').environ.get('CHAT_CALL_LOG') or ''
+
+
+def _log_chat_call(form_data: dict) -> None:
+    try:
+        metadata = form_data.get('metadata') or {}
+        line = {
+            'ts': time.time(), 'chat_id': metadata.get('chat_id'), 'message_id': metadata.get('message_id'),
+            'task': metadata.get('task'), 'model': form_data.get('model'), 'messages': form_data.get('messages'),
+            'tools': form_data.get('tools'),
+        }
+        with open(CHAT_CALL_LOG, 'a', encoding='utf-8') as out:
+            out.write(json.dumps(line, ensure_ascii=False, default=str) + chr(10))
+    except Exception:
+        log.debug('Chat call log failed', exc_info=True)
+
+
 async def generate_chat_completion(
     request: Request,
     form_data: dict,
@@ -213,6 +232,8 @@ async def generate_chat_completion(
     bypass_system_prompt: bool = False,
 ):
     log.debug('generate_chat_completion: %s', form_data)
+    if CHAT_CALL_LOG:
+        _log_chat_call(form_data)
     if BYPASS_MODEL_ACCESS_CONTROL:
         bypass_filter = True
 
