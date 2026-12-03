@@ -934,6 +934,7 @@ async def get_builtin_tools(
             get_project_status,
             get_project_timeline,
             list_my_projects,
+            list_my_work,
             search_project_evidence,
         )
 
@@ -943,6 +944,7 @@ async def get_builtin_tools(
                 export_project_report,
                 get_project_status,
                 list_my_projects,
+                list_my_work,
                 get_project_timeline,
                 search_project_evidence,
             ]

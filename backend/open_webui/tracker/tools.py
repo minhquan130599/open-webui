@@ -286,6 +286,47 @@ async def list_my_projects(
         return JSONCodec.dumps({'error': str(e)})
 
 
+async def list_my_work(
+    __request__: Request = None,
+    __user__: dict = None,
+) -> str:
+    """
+    List the open work items assigned to the user who is asking, in every project they are in, the same as the
+    "My work" page: name, project, deadline, status, progress, blocker and whether it is overdue or due soon. Use it
+    for "my tasks", "việc của tôi", "tôi có việc nào quá hạn" and similar questions about the asker's own work.
+
+    :return: JSON with today's date and the user's open work items
+    """
+    if not __user__:
+        return JSONCodec.dumps({'error': 'User context not available'})
+    try:
+        from open_webui.models.users import Users
+        from open_webui.tracker import mywork
+
+        user = await Users.get_user_by_id(__user__.get('id'))
+        if not user:
+            return JSONCodec.dumps({'error': 'User not found'})
+        entries = await mywork.work_of(user, user.id) or []
+        items = [
+            {
+                'project': e.channel_name,
+                'name': e.ten,
+                'owners': e.phu_trach,
+                'due': e.han,
+                'status': e.trang_thai,
+                'progress': e.tien_do,
+                'blocker': e.vuong_mac,
+                'bucket': e.bucket,
+                'days_left': e.days_left,
+            }
+            for e in entries
+        ]
+        return JSONCodec.dumps({'user': user.name, 'today': mywork.today(), 'items': items[:200]}, ensure_ascii=False)
+    except Exception as e:
+        log.exception(f'list_my_work error: {e}')
+        return JSONCodec.dumps({'error': str(e)})
+
+
 REPORT_GUIDE = """HƯỚNG DẪN VIẾT (không hiển thị phần này cho người dùng):
 - Viết theo đúng yêu cầu của người dùng, tự chọn bố cục, giọng văn và mức chi tiết. Mặc định ngắn gọn: nêu điều cần chú ý trước (quá hạn, bị chặn, sắp đến hạn, rủi ro), việc bình thường thì gộp gọn.
 - Bắt buộc nhắc tới MỌI hạng mục trong dữ liệu ít nhất một lần, dùng đúng tên hạng mục. Được gộp nhiều việc vào một dòng, ví dụ "Đúng tiến độ (5 việc): A, B, C, D, E". Không cần ghi mã R1, R2.
