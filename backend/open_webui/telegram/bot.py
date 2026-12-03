@@ -41,7 +41,7 @@ POLL_SECONDS = 25
 TEXT_LIMIT = 4000
 COMMANDS = [
     ('start', 'Bắt đầu / menu chính'),
-    ('knight', 'Gọi Knight: /knight câu hỏi (trong kênh: hỏi Knight trong kênh)'),
+    ('k9', 'Gọi Knight: bấm /k9 rồi gõ câu hỏi (trong kênh: hỏi Knight trong kênh)'),
     ('chat', 'Cuộc trò chuyện mới với Knight (lưu trên web)'),
     ('kenh', 'Chọn kênh để gửi tin (/kenh tên để tìm)'),
     ('caidat', 'Cài đặt, hủy liên kết'),
@@ -57,9 +57,9 @@ HELP = (
     'dưới tên bạn như tin nhắn thường, có nhãn "Gửi từ Telegram".\n'
     f'• Trong kênh: <b>{kb.OVERVIEW}</b>, <b>{kb.OVERDUE}</b>, <b>{kb.MINE}</b> hỏi Knight về tiến độ kênh; '
     f'<b>{kb.EXPORT}</b> gửi về đây file báo cáo tiến độ (PDF / Word / Excel).\n'
-    '• Gọi Knight trong kênh: gõ <code>/</code> rồi chọn <b>/knight</b> trong danh sách lệnh, ví dụ '
-    '<code>/knight tiến độ dự án thế nào?</code>; hoặc gõ đủ <code>@Knight</code> trong tin (Telegram không tự gợi '
-    'ý @Knight vì Knight không phải tài khoản Telegram). Câu trả lời được gửi về đây. Trả lời (reply) vào câu trả lời '
+    '• Gọi Knight trong kênh: bấm <b>/k9</b> (gõ <code>/</code> là Telegram gợi ý) rồi gõ câu hỏi vào ô trả lời bot '
+    'mở ra; hoặc gõ <code>@k9 câu hỏi</code> / <code>@Knight câu hỏi</code> trong tin. Câu trả lời được gửi về đây. '
+    'Trả lời (reply) vào câu trả lời '
     'của Knight để hỏi tiếp trong cùng luồng.\n'
     '• Trả lời (reply) vào một tin bot chuyển từ kênh về: tin của bạn vào đúng luồng của tin đó.\n'
     '• Có thể gửi file hoặc ảnh (tối đa 20 MB), chú thích đi kèm thành nội dung tin.\n'
@@ -399,12 +399,27 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
     if command in ('/chat', '/hoi', '/moi') or text == kb.CHAT or text in kb.OLD_CHAT_BUTTONS:
         await _new_chat(ctx)
         return
-    if command == '/knight':
-        question = knight_question(text)
+    question = ask.k9_question(text)
+    replied = message.get('reply_to_message') or {}
+    prompt_id = (ctx.session.data or {}).get('k9_prompt')
+    if question is None and prompt_id and replied.get('message_id') == prompt_id and text and not command:
+        question = text  # the answer to the bot's "Câu hỏi cho Knight?" (sent after a bare /k9)
+    if question is not None:
         channel = await _current_channel(ctx)
+        data = dict(ctx.session.data or {})
+        data.pop('k9_prompt', None)
         if not question:
-            await ctx.send('Gõ câu hỏi sau lệnh, ví dụ <code>/knight tiến độ dự án thế nào?</code>', _keyboard(ctx))
-        elif channel:
+            # Telegram sends a command picked from the menu at once: ask for the question in a reply box.
+            sent = await ctx.send('💬 Câu hỏi cho Knight?' + (f' (trong <b>#{html.escape(channel.name)}</b>)' if channel else ''),
+                                  {'force_reply': True, 'input_field_placeholder': 'Gõ câu hỏi cho Knight…'})
+            if sent and sent.get('message_id'):
+                data['k9_prompt'] = sent['message_id']
+            ctx.session.data = data
+            await Sessions.save(ctx.session)
+            return
+        ctx.session.data = data
+        await Sessions.save(ctx.session)
+        if channel:
             await _ask_channel_ai(ctx, channel, question)
         else:
             await _ask_direct(ctx, message, question)
@@ -452,7 +467,10 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
         return
     request = await ctx.request()
     entities = message.get('entities') or message.get('caption_entities') or []
-    content, called = ask.mention_models(text, entities, await ask.allowed_models(request, ctx.user)) if entities else (text, 0)
+    models = await ask.allowed_models(request, ctx.user)
+    content, called = ask.mention_models(text, entities, models) if entities else (text, 0)
+    content, called_k9 = ask.call_k9(content, ask.knight_call(models))
+    called += called_k9
     if (called or await _replies_to_ai(reply_to_id)) and not await _ai_allowed(ctx):
         return
     try:
@@ -480,13 +498,6 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
         await ctx.send(f'✅ Đã gửi vào {where}, nhưng AI không trả lời được trong kênh này (model không còn quyền dùng?).', _keyboard(ctx))
         return
     await ctx.send(f'✅ Đã gửi vào {where}.', _keyboard(ctx))
-
-
-def knight_question(text: str) -> str:
-    """The question after /knight (also "/knight@ten_bot câu hỏi", as Telegram writes it when picked from the menu
-    in some clients)."""
-    parts = (text or '').split(maxsplit=1)
-    return parts[1].strip() if len(parts) > 1 else ''
 
 
 async def _target(ctx: Ctx, message: dict):
@@ -909,8 +920,8 @@ async def _choose_channel(ctx: Ctx, channel_id: str) -> None:
     await ctx.send(
         f'📁 Đang gửi vào <b>#{html.escape(channel.name)}</b>.\n'
         'Tin nhắn, file và ảnh bạn gửi ở đây được đăng vào kênh dưới tên bạn như tin nhắn thường (có nhãn "Gửi từ '
-        'Telegram"). Gọi Knight: gõ <code>/</code> rồi chọn <b>/knight</b> (ví dụ <code>/knight tiến độ thế nào?</code>), '
-        'hoặc gõ đủ <code>@Knight</code> trong tin; câu trả lời được gửi về đây.',
+        'Telegram"). Gọi Knight: bấm <b>/k9</b> rồi gõ câu hỏi, hoặc gõ <code>@k9 câu hỏi</code> trong tin; '
+        'câu trả lời được gửi về đây.',
         kb.channel_keyboard(channel.name),
     )
 

@@ -222,6 +222,44 @@ async def answer_in_channel(request, channel, message, user: UserModel) -> list[
     return collected
 
 
+K9_NAMES = ('@k9', '/k9', '/knight')  # typed or picked from the menu ("/k9@ten_bot")
+
+
+def k9_question(text: str) -> Optional[str]:
+    """The question when the message starts with /k9, /knight (also "/k9@ten_bot") or @k9; '' when nothing follows;
+    None when the message does not start with them."""
+    parts = (text or '').strip().split(maxsplit=1)
+    if not parts:
+        return None
+    head = parts[0].lower()
+    if not (head in K9_NAMES or (head.startswith(('/k9@', '/knight@')))):
+        return None
+    return parts[1].strip() if len(parts) > 1 else ''
+
+
+def call_k9(text: str, call: str) -> tuple[str, int]:
+    """Each word "@k9" in a channel message becomes the mention that calls the AI (Telegram has no account @k9, so
+    it is not a mention entity). Returns (text, times called)."""
+    if not call:
+        return text, 0
+    out, count, i, lower = [], 0, 0, text.lower()
+    while True:
+        j = lower.find('@k9', i)
+        if j < 0:
+            out.append(text[i:])
+            break
+        end = j + 3
+        before_ok = j == 0 or text[j - 1].isspace()
+        after_ok = end == len(text) or not (text[end].isalnum() or text[end] == '_')
+        if before_ok and after_ok:
+            out.append(text[i:j] + call)
+            count += 1
+        else:
+            out.append(text[i:end])
+        i = end
+    return ''.join(out), count
+
+
 def knight_call(models: list[dict]) -> str:
     """The mention that calls the AI in a channel message, for the buttons that ask it (overview, export): Knight
     when the user may use it, else the first model the user may use; '' when none."""

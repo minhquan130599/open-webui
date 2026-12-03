@@ -89,14 +89,19 @@ def test_asking_directly_carries_who_the_user_is_like_the_web():
     assert bare['system'].startswith('Người dùng đang hỏi') and bare['params'] == {}
 
 
-def test_knight_is_called_with_the_command_from_the_menu():
-    # Telegram cannot suggest "@Knight" (not a Telegram account); typing "/" lists /knight.
+def test_k9_command_and_at_k9_call_knight():
+    # Telegram cannot suggest "@Knight" (not a Telegram account); "/" lists /k9. A bare /k9 opens a reply box.
     from open_webui.telegram import bot
 
-    assert bot.knight_question('/knight tiến độ dự án thế nào?') == 'tiến độ dự án thế nào?'
-    assert bot.knight_question('/knight@ncs_bot  việc quá hạn ') == 'việc quá hạn'
-    assert bot.knight_question('/knight') == ''
-    assert 'knight' in [c for c, _ in bot.COMMANDS]
+    assert ask.k9_question('/k9 tiến độ dự án thế nào?') == 'tiến độ dự án thế nào?'
+    assert ask.k9_question('/k9@ncs_bot  việc quá hạn ') == 'việc quá hạn'
+    assert ask.k9_question('/knight việc quá hạn') == 'việc quá hạn'
+    assert ask.k9_question('@K9 có gì mới') == 'có gì mới'
+    assert ask.k9_question('/k9') == '' and ask.k9_question('cập nhật việc') is None
+    assert 'k9' in [c for c, _ in bot.COMMANDS]
+    call = '<@M:Knight|Knight>'
+    assert ask.call_k9('nhờ @k9 tóm tắt, cả @K9.', call) == (f'nhờ {call} tóm tắt, cả {call}.', 2)
+    assert ask.call_k9('email a@k9x.vn và @k99', call) == ('email a@k9x.vn và @k99', 0)
 
 
 def test_a_file_read_but_not_indexed_is_reported_as_a_server_problem():
