@@ -171,8 +171,9 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
             keys.append('ten')
     owners = _owner_text(entry.giao_cho, sender)
     if owners:
-        replace = item is not None and entry.giao_cho is not None and entry.giao_cho.thay_the
-        lines.append(f'- Người phụ trách{" (thay người cũ)" if replace else ""}: {owners}  → nguoi')
+        # Asked as "who does it, by the message": "(thay người cũ)" was read as "does the message say the owner
+        # changes?" and a request naming the people (bd2-sibca M10) was rejected. Replacing stays the update's call.
+        lines.append(f'- Người làm việc này theo tin: {owners}  → nguoi')
         keys.append('nguoi')
     due = _due_text(entry.han, entry.han_gio)
     if due:
