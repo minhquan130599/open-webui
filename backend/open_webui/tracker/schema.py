@@ -695,7 +695,7 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
   "output": "kết quả đầu ra / sản phẩm bàn giao, only when stated",
   "next": "kế hoạch / bước tiếp theo, only when stated",
   "helpers": ["người / đơn vị phối hợp (not owners), only when stated"],
-  "owner": {"type": "none|named|role|everyone|self", "names": ["tên như trong tin"], "role": "AM", "outside": ["bên ngoài công ty phải làm"], "replace": true},
+  "owner": {"type": "none|named|role|everyone|self", "names": ["tên như trong tin"], "role": "AM", "replace": true},
   "source": ["m1"]}],
  "merge": [{"keep": "id", "drop": ["id"]}],
  "withdraw": [{"id": "id of a task marked 'từ mX'", "source": "mX, an edited message that no longer states this task"}],

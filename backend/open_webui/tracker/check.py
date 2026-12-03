@@ -101,7 +101,9 @@ def _owner_text(assignment, sender: str) -> Optional[str]:
         return 'cả nhóm trong kênh'
     if kind == 'chuc_vu' and assignment.chuc_vu:
         return f'nhóm / chức vụ {assignment.chuc_vu}'
-    if kind == 'ten' and (assignment.ten or assignment.ben_ngoai):
+    if assignment.ten or assignment.ben_ngoai:
+        # Named people, outside the company included, and any kind the model wrote that is not listed: asked about
+        # like names (an "outside" owner once skipped the question and a customer became the owner, cahn26124 M7).
         return ', '.join([*assignment.ten, *assignment.ben_ngoai])
     return None
 
