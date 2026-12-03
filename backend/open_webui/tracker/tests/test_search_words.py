@@ -32,9 +32,18 @@ def test_message_matches_every_word_in_any_order_without_accents():
     assert not matches_all(query_words(''), message)
 
 
-def test_words_match_word_starts_not_word_middles():
+def test_whole_words_and_codes():
     assert matches_all(query_words('cahn'), 'Kênh cahn26124 triển khai EDR')
     assert not matches_all(query_words('ahn'), 'Kênh cahn26124 triển khai EDR')
+    assert matches_all(query_words('trien khai'), 'Kênh cahn26124 triển khai EDR')  # no accents typed: any accents
+
+
+def test_accented_words_keep_their_accents():
+    # Seen on W: prefix + accent-free matching found HDBank messages for "EDR Cần Thơ" (cần ~ cảnh, thơ ~ thời).
+    hdbank = 'Nâng cấp phiên bản EDR cho máy chủ HDBank. Cần cập nhật. Thời hạn: 10/12/2026'
+    assert not matches_all(query_words('EDR Cần Thơ'), hdbank)
+    assert not matches_all(query_words('Cần Thơ'), 'Lắp đặt Cụm 6 - Can Lộc – Đức Thọ')
+    assert matches_all(query_words('can tho'), 'Lắp đặt Cụm 6 - Can Lộc – Đức Thọ')  # no accents typed: any accents
 
 
 def test_first_position_points_into_original_text():
@@ -60,6 +69,11 @@ def test_project_found_by_work_item_and_overview_not_only_by_name():
     assert hit and items == ['Bàn giao triển khai EDR cho CATP Cần Thơ (PA05)']
     assert project_matches(query_words('Bộ Công an'), channel, state)[0]
     assert not project_matches(query_words('EDR Hải Phòng'), channel, state)[0]
+
+
+def test_project_words_must_be_in_one_text():
+    channel, state = _project('org-cx', '', 'Cần chuẩn hóa cảnh báo.', ['Viết thơ chúc mừng', 'Cài EDR'])
+    assert not project_matches(query_words('Cần Thơ'), channel, state)[0]
 
 
 def test_project_found_by_channel_description():

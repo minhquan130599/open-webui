@@ -2118,8 +2118,8 @@ async def search_channel_messages(
     """
     Search messages in channels the user is a member of, including thread replies.
     Helpful for finding prior team/channel discussion. A message matches when it contains every word of the query,
-    in any order, ignoring case and Vietnamese accents ("EDR Cần Thơ" finds "EDR cho CATP Cần Thơ"); use a few
-    distinctive words, not a whole sentence.
+    in any order ("EDR Cần Thơ" finds "EDR cho CATP Cần Thơ"). Words typed with accents must match those accents;
+    words typed without accents match any accents. Use a few distinctive words, not a whole sentence.
     When called from inside a channel, only messages of that channel are searched.
 
     :param query: The search query to find matching messages

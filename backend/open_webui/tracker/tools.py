@@ -17,7 +17,7 @@ from open_webui.tracker.schema import load_state, normalize_key
 from open_webui.tracker.service import TZ, build_channel_context
 from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX
 from open_webui.utils.json_codec import JSONCodec
-from open_webui.utils.search_words import matches_all, query_words, text_words
+from open_webui.utils.search_words import matches_all, query_words
 
 log = logging.getLogger(__name__)
 
@@ -29,15 +29,15 @@ def _described(channel) -> str:
 
 
 def project_matches(words: list[str], channel, state) -> tuple[bool, list[str]]:
-    """Whether a project has every query word in its name, description, overview or work item names (accents and
-    order ignored), and the names of the work items that have every word themselves (at most 10)."""
+    """Whether one of the project's texts (name, description, overview, a work item name) has every query word, and
+    the names of the work items that have every word (at most 10). Words must be in the same text, so "Cần Thơ"
+    does not match a project with "cần" in one item and "thơ" in another."""
     if not words:
         return False, []
     names = [item.ten for item in state.hang_muc if item.ten]
-    items = [name for name in names if matches_all(words, name)][:10]
-    text = ' '.join([channel.name or '', getattr(channel, 'description', None) or '', state.tong_quan or '', *names])
-    have = text_words(text)
-    return all(any(h.startswith(w) for h in have) for w in words), items
+    items = [name for name in names if matches_all(words, name)]
+    texts = [channel.name or '', getattr(channel, 'description', None) or '', state.tong_quan or '']
+    return bool(items) or any(matches_all(words, text) for text in texts), items[:10]
 
 
 async def _accessible_channels(user_id: str, chat_id: Optional[str] = None) -> list:
@@ -261,7 +261,8 @@ async def list_my_projects(
     blocked items, overdue items and risks. Use it for questions spanning several projects.
 
     :param query: Optional words to find (customer, place, product, project code…). A project matches when its
-        name, description, overview or work item names contain every word, in any order, ignoring accents.
+        name, description, overview or one work item name contains every word, in any order (words typed
+        without accents match any accents).
         Matching work items are listed in "matching_items".
     :param only_with_issues: If true, only return projects with blocked/overdue items or high risks
     :return: JSON list of projects with their short status

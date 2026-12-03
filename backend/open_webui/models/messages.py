@@ -838,9 +838,9 @@ class MessageTable:
     ) -> list[MessageModel]:
         """Search messages in specified channels, newest first.
 
-        A message matches when it has every word of the query, in any order, ignoring case and Vietnamese accents
-        ("EDR Cần Thơ" finds "EDR cho CATP Cần Thơ"). Accents cannot be ignored in SQL without extensions, so
-        messages are read newest first in batches and matched here, up to MESSAGE_SEARCH_SCAN messages.
+        A message matches when it has every word of the query, in any order ("EDR Cần Thơ" finds "EDR cho CATP
+        Cần Thơ"); words typed without accents match any accents (utils/search_words.py). SQL cannot do this without
+        extensions, so messages are read newest first in batches and matched here, up to MESSAGE_SEARCH_SCAN.
         """
         from open_webui.utils.search_words import matches_all, query_words
 
