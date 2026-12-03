@@ -498,6 +498,76 @@ async def _cover_messages(
     return still
 
 
+REREAD_NOTE = """
+
+Bước kiểm tra cho thấy cách đọc sau của bạn chưa đúng (tin không nói về việc đó):
+{wrong}
+Đọc lại riêng các tin này, biết rằng chúng không cập nhật việc đã nêu: mỗi tin có thể nói về việc khác (việc mới, hoặc
+một việc đang có khác), không có việc nào ("no_task"), hoặc thay đổi một việc đang có mà không rõ là việc nào
+("unclear"). Việc mới đã ghi từ các tin khác trong lô này, không ghi lại: {kept}. Chỉ trả về phần cho các tin này,
+cùng mẫu JSON."""
+
+
+async def _reread_rejected(
+    chat_messages: list[dict], delta, rejected: dict, readable: dict, ref_map: dict, refs: list[str],
+    item_ids: list[str], state, archive_by_id: dict, channel_name: str, day: str, counts: dict, answers: list[dict],
+    screen=None,
+) -> list[dict]:
+    """Messages whose only outcome was a change the check judged not about its item are read once more by the update
+    model, told which reading was wrong: the message may give other work (a new task, another listed item), no work,
+    or a change it does not say the item of. The second answer goes through the same check; what it confirms is added
+    to the first answer. A message still without a confirmed outcome waits for a manager with the items it might change
+    (as before this second reading). The model decides what a message means; code only routes the answers.
+    rejected: {message refs: [(item name, why, owners, item id)]} (check.check_delta reread). Returns waiting entries."""
+    wanted = {ref for message_refs in rejected for ref in message_refs}
+    wrong = chr(10).join(f'- {", ".join(message_refs)}: cập nhật cho việc #{item_id} "{name}" ({why})'
+                       for message_refs, guesses in rejected.items() for name, why, _, item_id in guesses)
+    kept = '; '.join(f'"{new.ten}"' for new in delta.hang_muc_moi) or '(không có)'
+    note = REREAD_NOTE.format(wrong=wrong, kept=kept)
+    asked = [*chat_messages[:-1], {**chat_messages[-1], 'content': chat_messages[-1]['content'] + note}]
+    counts['doc_lai_tin_bi_bac'] = counts.get('doc_lai_tin_bi_bac', 0) + len(wanted)
+    recorded: set = set()
+    pending: list[dict] = []
+    covered: set = set()
+    try:
+        again = await llm.generate_state_update(asked, refs=refs, item_ids=item_ids)
+    except llm.TrackerOutputError as error:
+        log.warning('Tracker: rejected messages %s read again could not be read: %s', sorted(wanted), error)
+        again = None
+    if again is not None:
+        if screen is not None:
+            screen(again)
+        refused = {(ref, item_id) for message_refs, guesses in rejected.items() for ref in message_refs
+                   for *_, item_id in guesses}
+
+        def about_wanted(entry) -> bool:
+            sources = set(getattr(entry, 'nguon', None) or [])
+            if not sources and len(wanted) == 1:
+                entry.nguon = list(wanted)
+                return True
+            return bool(sources) and sources <= wanted
+
+        # Only what the second answer says about these messages, and never the same change on the same item again.
+        again.hang_muc_moi = [n for n in again.hang_muc_moi if about_wanted(n)]
+        again.cap_nhat = [c for c in again.cap_nhat if about_wanted(c)
+                          and not any((ref, c.id) in refused for ref in c.nguon)]
+        again.chua_ro = {ref: info for ref, info in (again.chua_ro or {}).items() if ref in wanted}
+        answers.append({'doc_lai_tin_bi_bac': sorted(wanted), 'thay_doi': _answer_record(again)})
+        _closed_as_relations(again, archive_by_id, state.hang_muc)
+        _unknown_ids_as_new(again, {i.id for i in state.hang_muc}, counts)
+        pending += await check.check_delta(
+            channel_name, again, {r: readable[r] for r in wanted if r in readable}, ref_map,
+            {i.id: i for i in state.hang_muc}, day, counts, answers, recorded_out=recorded,
+        )
+        covered = recorded | set(again.chua_ro)  # a message the second answer calls unclear has its waiting entry
+        delta.hang_muc_moi += again.hang_muc_moi
+        delta.cap_nhat += again.cap_nhat
+    still = {message_refs: guesses for message_refs, guesses in rejected.items() if not set(message_refs) <= covered}
+    pending += check.unclear_entries(still, readable, ref_map, day, set(), counts)
+    counts['doc_lai_tin_bi_bac_ghi_nhan'] = counts.get('doc_lai_tin_bi_bac_ghi_nhan', 0) + len(wanted & recorded)
+    return pending
+
+
 # A message the update put in "no_task" is asked about once more, alone (no item list): a short question is read more
 # closely than one message among many. Only messages that tag a person (<@U:…> markup the interface writes) are
 # asked, a markup check, not a reading of the words; what the message means stays the model's call. Work found
@@ -1361,9 +1431,16 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             # Every proposed item and change is looked at once more, alone, before anything is applied: only the
             # owner, deadline, status, progress and target item the model confirms are kept (check.py).
             checking = time.monotonic()
+            rejected: dict = {}
             pending += await check.check_delta(
-                channel.name, delta, readable, ref_map, {i.id: i for i in state.hang_muc}, day, counts, answers
+                channel.name, delta, readable, ref_map, {i.id: i for i in state.hang_muc}, day, counts, answers,
+                reread=rejected,
             )
+            if rejected:
+                pending += await _reread_rejected(
+                    chat_messages, delta, rejected, readable, ref_map, refs, shown_ids, state, archive_by_id,
+                    channel.name, day, counts, answers, screen,
+                )
             llm.note_time('kiem_tra', time.monotonic() - checking)
             roles_now = assign.learned_roles(delta.vai_tro_moi, ref_sources, ref_map, ctx)
             if roles_now:

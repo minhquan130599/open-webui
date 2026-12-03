@@ -301,3 +301,122 @@ def test_an_update_of_unclear_work_waits_with_the_possible_items():
     pending, counts, record = _run(delta, {}, items=[M14])
     assert len(pending) == 1 and 'Note lại tiến độ các deal đang follow' in pending[0]['ten']
     assert counts['tin_khong_ro_viec'] == 1
+
+
+def test_the_possible_items_are_read_with_or_without_the_hash():
+    # pentest M9: the model wrote "#0db8c593"; the ids were not found and the entry said "một việc đang có".
+    delta = StateDelta.model_validate({'unclear': {'m1': {'why': 'không nêu task nào', 'tasks': ['#i14']}}})
+    pending, _, _ = _run(delta, {}, items=[M14])
+    assert pending[0]['ten'] == 'Có thể cập nhật "Note lại tiến độ các deal đang follow"'
+
+
+def test_without_possible_items_the_senders_open_work_is_shown():
+    mine = WorkItem(id='t1', ten='Gia hạn gói dịch vụ', phu_trach=['Vũ Tuấn Long'], trang_thai='bi_chan')
+    done = WorkItem(id='t2', ten='Họp kỹ thuật', phu_trach=['Vũ Tuấn Long'], trang_thai='hoan_thanh')
+    delta = StateDelta.model_validate({'unclear': {'m1': {'why': 'không nêu task nào', 'tasks': []}}})
+    pending, _, _ = _run(delta, {}, items=[M14, mine, done])
+    assert pending[0]['ten'] == 'Có thể cập nhật "Gia hạn gói dịch vụ"'
+
+
+def _fake_check(answers_by_word, seen=None):
+    async def fake(messages, **kwargs):
+        prompt = messages[-1]['content']
+        if seen is not None:
+            seen.append(prompt)
+        return json.dumps(next((a for w, a in answers_by_word.items() if w in prompt), {}), ensure_ascii=False)
+    return fake
+
+
+def test_a_rejected_change_is_returned_to_be_read_again():
+    readable = _one_message('k/h hẹn chiều tối 18/11 sang trao đổi nhé')
+    item = WorkItem(id='p1', ten='Gia hạn gói dịch vụ', phu_trach=['Đỗ Dũng Việt Hà'])
+    delta = StateDelta()
+    delta.cap_nhat = [ItemChange(id='p1', go_vuong_mac=True, nguon=['m1'])]
+    real = llm.generate_text
+    llm.generate_text = _fake_check({'cập nhật việc đang có': {'ly_do': 'không liên quan', 'cung_viec': False}})
+    try:
+        counts, reread = {}, {}
+        pending = asyncio.run(check.check_delta('vn', delta, readable, {'m1': 'msg:a'}, {'p1': item}, '2026-11-18',
+                                                counts, [], reread=reread))
+    finally:
+        llm.generate_text = real
+    assert pending == [] and delta.cap_nhat == []
+    assert reread == {('m1',): [('Gia hạn gói dịch vụ', 'không liên quan', [], 'p1')]}
+
+
+def test_work_the_check_does_not_confirm_waits_with_its_deadline():
+    readable = _one_message('Dự kiến 20/12 mở thầu')
+    delta = StateDelta(hang_muc_moi=[NewItem(ten='Mở thầu', han='2026-12-20', nguon=['m1'])])
+    pending, _, _ = _run_on(readable, delta, {'- Việc: Mở thầu': {'ly_do': 'không phải việc', 'la_viec': False}})
+    assert pending[0]['ten'] == 'Mở thầu' and pending[0]['han'] == '2026-12-20'
+
+
+def test_the_item_is_shown_with_the_day_it_was_recorded():
+    item = WorkItem(id='p1', ten='Update báo cáo tuần', tao_luc='2026-11-26')
+    readable = _one_message('cập nhật lại report theo mẫu mới nhé')
+    delta = StateDelta()
+    delta.cap_nhat = [ItemChange(id='p1', ten='Update report theo mẫu mới', nguon=['m1'])]
+    seen = []
+    real = llm.generate_text
+    llm.generate_text = _fake_check({'': {'ly_do': 'yêu cầu mới', 'cung_viec': False, 'ten': False}}, seen)
+    try:
+        asyncio.run(check.check_delta('vn', delta, readable, {'m1': 'msg:a'}, {'p1': item}, '2026-12-01', {}, []))
+    finally:
+        llm.generate_text = real
+    assert 'ghi nhận từ ngày 26/11/2026' in seen[0]
+
+
+def test_a_message_read_again_after_a_rejected_change_can_give_new_work():
+    # pentest M2: "@Tiến k/h hẹn chiều tối 18/11 sang trao đổi… note task này" was written as a change of the only
+    # open item, rejected, and the work for Tiến was lost to the waiting list. Read again, it is new work.
+    from open_webui.tracker import service
+    from open_webui.tracker.schema import ProjectState
+
+    readable = _one_message('k/h hẹn chiều tối 18/11 sang trao đổi nhé, note task này')
+    item = WorkItem(id='p1', ten='Gia hạn gói dịch vụ', phu_trach=['Đỗ Dũng Việt Hà'])
+    delta = StateDelta()
+    rejected = {('m1',): [('Gia hạn gói dịch vụ', 'không liên quan', [], 'p1')]}
+    chat = [{'role': 'system', 'content': 's'}, {'role': 'user', 'content': 'u'}]
+    asked = []
+
+    async def update(messages, **kwargs):
+        asked.append(messages[-1]['content'])
+        again = StateDelta(hang_muc_moi=[NewItem(ten='Trao đổi với khách hàng', han='2026-11-18', nguon=['m1'])])
+        again.cap_nhat = [ItemChange(id='p1', go_vuong_mac=True, nguon=['m1'])]  # the same rejected change: dropped
+        return again
+
+    real_update, real_text = llm.generate_state_update, llm.generate_text
+    llm.generate_state_update = update
+    llm.generate_text = _fake_check({'- Việc: Trao đổi': {'ly_do': 'giao việc', 'la_viec': True, 'han': True}})
+    try:
+        counts, answers = {}, []
+        pending = asyncio.run(service._reread_rejected(
+            chat, delta, rejected, readable, {'m1': 'msg:a'}, ['m1'], ['p1'], ProjectState(hang_muc=[item]), {}, 'vn',
+            '2026-11-18', counts, answers))
+    finally:
+        llm.generate_state_update, llm.generate_text = real_update, real_text
+    assert 'không nói về việc đó' in asked[0] and '#p1 "Gia hạn gói dịch vụ"' in asked[0]
+    assert pending == [] and [n.ten for n in delta.hang_muc_moi] == ['Trao đổi với khách hàng'] and delta.cap_nhat == []
+    assert counts['doc_lai_tin_bi_bac'] == 1 and counts['doc_lai_tin_bi_bac_ghi_nhan'] == 1
+
+
+def test_a_message_still_unclear_after_reading_again_waits_with_the_item():
+    from open_webui.tracker import service
+    from open_webui.tracker.schema import ProjectState
+
+    readable = _one_message('task đang làm 50%')
+    item = WorkItem(id='p1', ten='Gia hạn gói dịch vụ')
+    rejected = {('m1',): [('Gia hạn gói dịch vụ', 'không rõ', [], 'p1')]}
+
+    async def update(messages, **kwargs):
+        return StateDelta(khong_viec={'m1': 'không rõ việc'})
+
+    real_update = llm.generate_state_update
+    llm.generate_state_update = update
+    try:
+        pending = asyncio.run(service._reread_rejected(
+            [{'role': 'user', 'content': 'u'}], StateDelta(), rejected, readable, {'m1': 'msg:a'}, ['m1'], ['p1'],
+            ProjectState(hang_muc=[item]), {}, 'vn', '2026-11-18', {}, []))
+    finally:
+        llm.generate_state_update = real_update
+    assert [p['ten'] for p in pending] == ['Có thể cập nhật "Gia hạn gói dịch vụ"']

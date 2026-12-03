@@ -9,7 +9,8 @@ value whether the message states exactly that. Code applies only what is confirm
 - a change the model cannot confirm is about that item is not applied to it, so an item is never overwritten by a
   message about something else. The check only verifies: it never makes new work out of a rejected change by copying
   words of the message (that work was nearly always recorded elsewhere by the same answer and came back as a
-  duplicate). Only a source message left with no confirmed outcome at all waits for a manager (one entry per message,
+  duplicate). A source message left with no confirmed outcome at all is read again by the update model, told that
+  reading was wrong (service._reread_rejected); still without one, it waits for a manager (one entry per message,
   named after the items). A change the update model gave a name of its own (other work written on a listed item) is
   checked as new work;
 - new work the model says the messages do not give waits for a manager instead of entering the progress.
@@ -47,13 +48,17 @@ CHECK_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
 khi tin nói như vậy hoặc người đọc bình thường hiểu ngay ra như vậy; chỉ ghi false khi tin không nhắc gì tới điều đó
 hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
 - Việc: đúng khi tin giao, báo cáo hay nêu việc này cho người (việc phải làm, đang làm, đã làm, hay việc người gửi
-  phải theo dõi), dù người viết thẳng hay nhờ trợ lý AI (Knight) ghi giúp. Sai khi tin chỉ nhờ trợ lý AI tự làm một
-  việc của nó (liệt kê, thống kê, nhắc, đọc / xóa tệp, giải thích) hoặc sửa dữ liệu chung, không có việc nào của người.
+  phải theo dõi), dù người viết thẳng hay nhờ trợ lý AI (Knight) ghi giúp. Một bước hay mốc trong kế hoạch, lịch của
+  người hoặc nhóm (có ngày dự kiến) cũng là việc cần theo dõi, kể cả khi tin nhờ trợ lý ghi kế hoạch đó. Sai khi tin
+  chỉ nhờ trợ lý AI tự làm một việc của nó (liệt kê, thống kê, nhắc, đọc / xóa tệp, giải thích) hoặc sửa dữ liệu
+  chung, không có việc nào của người.
 - Đổi tên chỉ đúng khi tin nói rõ vẫn là việc đó được gọi tên khác; bước tiếp theo hay một việc khác của cùng dự
   án là việc mới (cung_viec false), không phải đổi tên.
 - Cùng việc: cùng một việc của cùng đối tượng, dù tin viết tên khác (viết gọn, gọi theo nội dung, theo mã của chính
   việc đó hay một phần của nó); so cả với chi tiết và vướng mắc của việc đang có (tin báo điều vướng mắc đang chờ đã xảy ra là tin về việc đó). Cùng loại việc nhưng khác đối tượng (khách hàng,
-  mã, dự án, tỉnh, đợt khác: "phỏng vấn PH01" và "phỏng vấn PH02") là hai việc khác nhau.
+  mã, dự án, tỉnh, đợt khác: "phỏng vấn PH01" và "phỏng vấn PH02") là hai việc khác nhau. Một yêu cầu mới giao cùng
+  loại việc cho một lần khác (việc đang có đã qua hạn hay đã xong, hoặc tin giao lại từ đầu với người, yêu cầu riêng)
+  là việc mới; chỉ khi tin nói thêm, sửa hay dời hạn cho chính lần đó mới là cùng việc.
 - Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận / tự báo việc của mình); người được
   hỏi ý kiến, được báo cáo, người liên hệ phía khách hàng, khách hàng hay bên ngoài mà việc đang chờ ("chờ VTB lên
   lịch"), trợ lý AI không phải người phụ trách. Người và hạn phải gắn với chính việc
@@ -109,6 +114,13 @@ def _due_text(han: Optional[str], han_gio: Optional[str]) -> Optional[str]:
     except ValueError:
         day = han
     return day + (f' {han_gio}' if han_gio else '')
+
+
+def _day_text(day: Optional[str]) -> str:
+    try:
+        return datetime.date.fromisoformat(day).strftime('%d/%m/%Y')
+    except (TypeError, ValueError):
+        return str(day or '')
 
 
 def _message_block(refs: list[str], readable: dict) -> str:
@@ -249,6 +261,16 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> Non
         counts[f'kiem_tra_bo_{key}'] = counts.get(f'kiem_tra_bo_{key}', 0) + 1
 
 
+def _senders_open_items(sender: str, items_by_id: dict) -> list:
+    """The open items the sender is in charge of: the possible items a manager is shown for a message that changes
+    some listed work without saying which (the sender reports on their own work)."""
+    from open_webui.tracker.schema import normalize_key
+
+    key = normalize_key(sender)
+    return [item for item in items_by_id.values() if key and item.trang_thai != 'hoan_thanh'
+            and any(normalize_key(owner) == key for owner in item.phu_trach)]
+
+
 def _waiting(title: str, refs: list[str], ref_map: dict, day: str, reason: str, owners: list[str],
              due: Optional[str] = None, details: Optional[list[str]] = None) -> dict:
     return PendingItem(
@@ -259,9 +281,15 @@ def _waiting(title: str, refs: list[str], ref_map: dict, day: str, reason: str, 
 
 async def check_delta(
     channel: str, delta, readable: dict, ref_map: dict, items_by_id: dict, day: str, counts: dict, answers: list,
+    reread: Optional[dict] = None, recorded_out: Optional[set] = None,
 ) -> list[dict]:
     """Ask about each proposed new item and change (see the module doc) and keep only what is confirmed.
-    readable: ref -> PromptMessage of the messages read in this call. Returns waiting-list entries."""
+    readable: ref -> PromptMessage of the messages read in this call. Returns waiting-list entries.
+
+    reread: when given, a message whose only outcome was a change judged not about its item is not put on the waiting
+    list here but returned in it ({refs: [(item name, why, owners, item id)]}), for the update model to read it again
+    knowing that reading was wrong (service._reread_rejected). recorded_out receives the messages with a confirmed
+    outcome."""
     for entry in [*delta.hang_muc_moi, *delta.cap_nhat]:
         _progress_written(entry, readable, counts)
     todo = []
@@ -325,6 +353,7 @@ async def check_delta(
         target = (f'Việc đang có: {item.ten} | phụ trách: {", ".join(item.phu_trach) or "-"} | hạn: '
                   f'{_due_text(item.han, item.han_gio) or "-"} | trạng thái: {STATUS_WORDS.get(item.trang_thai, item.trang_thai)}'
                   f' | tiến độ: {item.tien_do if item.tien_do is not None else "-"}'
+                  f'{" | ghi nhận từ ngày " + _day_text(item.tao_luc) if item.tao_luc else ""}'
                   f'{" | vướng mắc: " + item.vuong_mac if item.vuong_mac else ""}'
                   f'{" | chi tiết:" + details if details else ""}\n')
         answer = await ask(target, [l for l, k in zip(lines, keys) if k in IDENTITY_KEYS], identity)
@@ -355,13 +384,15 @@ async def check_delta(
     drop_new, drop_changes, become_new = set(), set(), []
     recorded: set = set()  # messages with a confirmed outcome (a confirmed change or a kept new item)
     unclear: dict[tuple, list] = {}  # source messages -> the items they might change
+    rejected: dict[tuple, list] = {}  # source messages -> the changes judged not about their item
 
     def settle_new(entry, refs, keys, answer) -> None:
         if _denied(answer, 'la_viec'):
             drop_new.add(id(entry))
             owners = list(entry.giao_cho.ten) if entry.giao_cho else []
             why = str(answer.get('ly_do') or '')[:200]
-            pending.append(_waiting(entry.ten, refs, ref_map, day, f'Kiểm tra lại: tin không giao việc này ({why})', owners))
+            pending.append(_waiting(entry.ten, refs, ref_map, day, f'Kiểm tra lại: tin không giao việc này ({why})', owners,
+                                    due=entry.han))
             counts['kiem_tra_khong_phai_viec'] = counts.get('kiem_tra_khong_phai_viec', 0) + 1
             return
         _drop_unconfirmed(entry, answer, keys, counts)
@@ -385,7 +416,7 @@ async def check_delta(
                 counts['kiem_tra_tach_viec_moi'] = counts.get('kiem_tra_tach_viec_moi', 0) + 1
             else:
                 owners = list(entry.giao_cho.ten) if entry.giao_cho else []
-                unclear.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners))
+                rejected.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners, item.id))
                 counts['kiem_tra_khong_ro_viec'] = counts.get('kiem_tra_khong_ro_viec', 0) + 1
             continue
         _drop_unconfirmed(entry, answer, keys, counts)
@@ -404,25 +435,44 @@ async def check_delta(
     for ref, info in (getattr(delta, 'chua_ro', None) or {}).items():
         if ref not in readable:
             continue
-        items = [items_by_id[i] for i in info.get('ids') or [] if i in items_by_id]
+        ids = [str(i).strip().lstrip('#') for i in info.get('ids') or []]
+        items = [items_by_id[i] for i in dict.fromkeys(ids) if i in items_by_id]
+        if not items:
+            items = _senders_open_items(readable[ref].user_name, items_by_id)
         why = str(info.get('ly_do') or '')[:160]
         guesses = unclear.setdefault((ref,), [])
         for item in items or [None]:
-            guesses.append((item.ten if item else 'một việc đang có', why, list(item.phu_trach) if item else []))
+            guesses.append((item.ten if item else 'một việc đang có', why, list(item.phu_trach) if item else [], None))
         counts['tin_khong_ro_viec'] = counts.get('tin_khong_ro_viec', 0) + 1
-    for refs, guesses in unclear.items():
+    for refs, guesses in rejected.items():
         if refs and set(refs) <= recorded:
             counts['kiem_tra_bo_thay_doi'] = counts.get('kiem_tra_bo_thay_doi', 0) + 1
-            continue
-        text = ' '.join((readable[refs[0]].content or '').split())[:300] if refs else ''
-        names = '; '.join(f'"{name}"' for name, _, _ in guesses)
-        reasons = ' | '.join(why for _, why, _ in guesses if why)
-        owners = list(dict.fromkeys(o for _, _, people in guesses for o in people))
-        pending.append(_waiting(f'Có thể cập nhật {names}', list(refs), ref_map, day,
-                                f'Kiểm tra lại: chưa chắc tin nói về việc này ({reasons})', owners,
-                                details=[f'Tin: {text}'] if text else None))
+        elif reread is not None:
+            reread.setdefault(refs, []).extend(guesses)
+        else:
+            unclear.setdefault(refs, []).extend(guesses)
+    if recorded_out is not None:
+        recorded_out.update(recorded)
+    pending += unclear_entries(unclear, readable, ref_map, day, recorded, counts)
 
     delta.hang_muc_moi = [n for n in [*delta.hang_muc_moi, *become_new] if id(n) not in drop_new]
     delta.cap_nhat = [c for c in delta.cap_nhat if id(c) not in drop_changes]
     answers.append({'kiem_tra': record})
+    return pending
+
+
+def unclear_entries(unclear: dict, readable: dict, ref_map: dict, day: str, recorded: set, counts: dict) -> list[dict]:
+    """One waiting entry per message left with no confirmed outcome, named after the items it might change."""
+    pending = []
+    for refs, guesses in unclear.items():
+        if refs and set(refs) <= recorded:
+            counts['kiem_tra_bo_thay_doi'] = counts.get('kiem_tra_bo_thay_doi', 0) + 1
+            continue
+        text = ' '.join((readable[refs[0]].content or '').split())[:300] if refs and refs[0] in readable else ''
+        names = '; '.join(f'"{name}"' for name in dict.fromkeys(g[0] for g in guesses))
+        reasons = ' | '.join(dict.fromkeys(why for _, why, *_ in guesses if why))
+        owners = list(dict.fromkeys(o for _, _, people, *_ in guesses for o in people))
+        pending.append(_waiting(f'Có thể cập nhật {names}', list(refs), ref_map, day,
+                                f'Kiểm tra lại: chưa chắc tin nói về việc này ({reasons})', owners,
+                                details=[f'Tin: {text}'] if text else None))
     return pending
