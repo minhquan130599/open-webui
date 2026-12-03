@@ -379,6 +379,14 @@ REPORT_GUIDE = """HƯỚNG DẪN VIẾT (không hiển thị phần này cho ng�
 - Người dùng muốn file (PDF, Word, Excel) hoặc báo cáo chi tiết dài: viết phần nhận xét rồi gọi export_project_report với report_id này; bảng đầy đủ mọi hạng mục được tự thêm vào file, nên câu trả lời trong chat chỉ cần tóm tắt và báo đã gửi file."""
 
 
+ANALYSIS_GUIDE = """HƯỚNG DẪN VIẾT (không hiển thị phần này cho người dùng):
+- Trả lời đúng câu hỏi: chỉ nêu các hạng mục liên quan tới điều người dùng hỏi, không liệt kê các việc khác của dự án.
+- Một hạng mục chỉ liên quan khi tên hoặc chi tiết của nó cho thấy đúng đối tượng được hỏi (khách hàng, địa điểm, sản phẩm,
+  người); hạng mục ghi chung chung, có thể là đối tượng khác, thì nêu riêng là chưa rõ, không gộp vào.
+- Chỉ dùng số liệu có trong dữ liệu. Có thể gọi search_project_evidence hoặc view_channel_message để xem chi tiết hoặc trích nguồn.
+- Đánh giá, nhận xét, so sánh, xếp hạng là phần bạn tự phân tích từ dữ liệu; nêu rõ căn cứ."""
+
+
 async def build_project_report(
     project: str = '',
     period: str = 'week',
@@ -408,7 +416,9 @@ async def build_project_report(
     :param due_from: Optional first due date to include (YYYY-MM-DD, DD/MM/YYYY or MM/YYYY); only items due in range
     :param due_to: Optional last due date to include (YYYY-MM-DD, DD/MM/YYYY or MM/YYYY = end of that month)
     :param include_closed: Also include closed/cancelled items (use for performance evaluation and history)
-    :param purpose: "report" when writing a report that must mention every work item; "analysis" for evaluations, statistics or questions that do not list items
+    :param purpose: "report" only when the user asks for a report of the whole project or period (every work item is
+        then mentioned); "analysis" for a question about one customer, place, product, person or a few items (only
+        the items it is about are mentioned), and for evaluations or statistics
     :param part: Part number when a large report is delivered in several parts (answer "tiếp" with the next part)
     :param report_id: The report_id of an earlier call, to get its next part
     :return: The report data as text, with a writing guide
@@ -452,8 +462,12 @@ async def build_project_report(
         header = f'report_id: {data.id} | phần {index}/{len(parts)} | phạm vi: {data.period_label}'
         if data.person:
             header += f' | người: {data.person}'
-        guide = REPORT_GUIDE
-        if len(parts) > 1:
+        guide = REPORT_GUIDE if purpose != 'analysis' else ANALYSIS_GUIDE
+        if len(parts) > 1 and purpose == 'analysis':
+            guide += (f'\n- Dữ liệu được chia làm {len(parts)} phần; đây là phần {index}. Cần tìm thêm việc liên quan tới câu '
+                      f'hỏi thì gọi lại build_project_report với report_id="{data.id}" và part tiếp theo trước khi trả lời; '
+                      'không bắt người dùng gõ "tiếp".')
+        elif len(parts) > 1:
             guide += f'\n- Dữ liệu lớn nên được chia làm {len(parts)} phần; đây là phần {index}. Chỉ viết phần này'
             if index < len(parts):
                 guide += (

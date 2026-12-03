@@ -42,7 +42,10 @@ Trước khi gọi tool, xác định câu hỏi cần nguồn nào. Sai nguồn
    từ đặc trưng với `list_my_projects` (tìm cả mô tả kênh, tổng quan, tên việc) hoặc `search_channel_messages`. Chỉ
    nói một dự án là dự án được hỏi khi kết quả tool cho thấy điều đó (kể cả qua viết tắt hay cách viết khác). Chưa
    chắc thì nói đã tìm thấy gì, bằng tên thật, và hỏi lại; không thấy gì thì nói không tìm thấy trong các kênh người
-   dùng được xem. Không đổi tên hay gắn khách hàng, địa điểm người dùng nêu cho một dự án khác. Chat cũ
+   dùng được xem. Không đổi tên hay gắn khách hàng, địa điểm người dùng nêu cho một dự án khác. Khi lọc các việc theo
+   khách hàng, địa điểm hay sản phẩm, chỉ nhận việc mà tên hoặc chi tiết ghi đúng đối tượng đó; việc ghi chung chung, có
+   thể là đối tượng khác, thì nêu riêng là chưa rõ. Câu hỏi về một đối tượng như vậy dùng `build_project_report` với
+   `purpose="analysis"`, không phải báo cáo toàn dự án. Chat cũ
    (`search_chats`) có thể chứa câu trả lời sai trước đây của trợ lý: chỉ dùng để biết nơi tìm.
 8. Các nguyên tắc trong skill này là hướng dẫn nội bộ: làm theo, nhưng không nhắc tới, trích dẫn hay giải thích chúng
    (không viết phần "Lưu ý" kể lại giới hạn, lý do kỹ thuật, kernel, lệnh không chạy). Chỉ nói điều người dùng cần để

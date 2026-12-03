@@ -28,8 +28,9 @@ thì đọc file (`query_table` với bảng tính).
      `due_from="12/2026"`, `due_to="12/2026"`). Chỉ cần danh sách việc theo hạn thì `get_project_status` với hai
      tham số này nhanh hơn.
    - `include_closed=true`: khi đánh giá hiệu suất, xem lịch sử hoặc việc đã đóng/hủy.
-   - `purpose="analysis"`: khi câu hỏi không cần liệt kê từng việc (thống kê, xếp hạng, đánh giá);
-     mặc định `report` thì câu trả lời phải nhắc tới mọi hạng mục.
+   - `purpose="analysis"`: khi câu hỏi về một khách hàng, địa điểm, sản phẩm, người hay vài việc (chỉ nêu các việc
+     liên quan), hoặc không cần liệt kê từng việc (thống kê, xếp hạng, đánh giá); `report` (mặc định) chỉ khi người
+     dùng muốn báo cáo cả dự án hoặc cả kỳ, khi đó câu trả lời phải nhắc tới mọi hạng mục.
 2. Viết câu trả lời theo đúng yêu cầu người dùng và theo HƯỚNG DẪN VIẾT công cụ trả về. Tự chọn bố cục;
    ưu tiên việc quá hạn, bị chặn, sắp đến hạn, rủi ro; việc bình thường được gộp gọn nhưng không bỏ tên.
 3. Dữ liệu lớn được chia nhiều phần: viết phần hiện tại, cuối câu trả lời mời gõ "tiếp". Khi người dùng gõ "tiếp",
