@@ -128,6 +128,16 @@ async def get_channel_for(user: UserModel, channel_id: str, settings: dict):
 # ---------------------------------------------------------------- files from Telegram
 
 
+def failed_file_message(data: dict) -> str:
+    """Why a file could not be taken: its text was read (so the processing after it failed, e.g. the embedding
+    server) or not (the file itself)."""
+    if (data.get('content') or '').strip():
+        return ('Đã đọc được nội dung file nhưng máy chủ xử lý tài liệu (embedding) đang lỗi nên chưa nhận được file. '
+                'Hãy báo quản trị viên kiểm tra cấu hình Embedding, rồi gửi lại file.')
+    return ('Không đọc được nội dung file (file hỏng, bị khóa mật khẩu hoặc định dạng chưa hỗ trợ). '
+            'Hãy kiểm tra file rồi gửi lại.')
+
+
 async def save_upload(request, user: UserModel, name: str, data: bytes, content_type: str, channel_id: Optional[str] = None) -> dict:
     """A file sent to the bot, stored and processed like an upload on the web; returns the message file entry."""
     from fastapi import UploadFile
@@ -155,9 +165,8 @@ async def save_upload(request, user: UserModel, name: str, data: bytes, content_
 
     stored = await Files.get_file_by_id(file_id)
     if stored and (stored.data or {}).get('status') == 'failed':
-        log.warning('Telegram: file %s could not be read: %s', file_id, (stored.data or {}).get('error'))
-        raise ValueError('Không đọc được nội dung file (file hỏng, bị khóa mật khẩu hoặc định dạng chưa hỗ trợ). '
-                         'Hãy kiểm tra file rồi gửi lại.')
+        log.warning('Telegram: file %s could not be processed: %s', file_id, (stored.data or {}).get('error'))
+        raise ValueError(failed_file_message(stored.data or {}))
     meta = file.get('meta') or {}
     # The same entry as an upload on the web (MessageInput): the chat pipeline reads the processed file from it.
     return {

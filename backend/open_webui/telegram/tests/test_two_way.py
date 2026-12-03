@@ -97,3 +97,9 @@ def test_knight_is_called_with_the_command_from_the_menu():
     assert bot.knight_question('/knight@ncs_bot  việc quá hạn ') == 'việc quá hạn'
     assert bot.knight_question('/knight') == ''
     assert 'knight' in [c for c, _ in bot.COMMANDS]
+
+
+def test_a_file_read_but_not_indexed_is_reported_as_a_server_problem():
+    # W 03/12: the embedding server answered 404, every file "could not be read" although its text was extracted.
+    assert 'embedding' in ask.failed_file_message({'status': 'failed', 'content': 'Báo cáo tháng 11'})
+    assert 'file hỏng' in ask.failed_file_message({'status': 'failed', 'content': ''})
