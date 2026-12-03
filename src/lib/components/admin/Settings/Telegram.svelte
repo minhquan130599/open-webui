@@ -153,6 +153,10 @@
 					{$i18n.t('Questions to the AI per account per day from Telegram (0: no limit)')}
 					<input type="number" min="0" max="1000" class={inputClass} bind:value={values['telegram.ai_per_day']} />
 				</label>
+				<label class="flex flex-col gap-1 text-xs text-gray-500">
+					{$i18n.t('Delete the chat history with the bots after (hours, 0: never, at most 47)')}
+					<input type="number" min="0" max="47" class={inputClass} bind:value={values['telegram.delete_after_hours']} />
+				</label>
 			</AdminSettingSection>
 
 			<AdminSettingSection title={$i18n.t('Channels that cannot be used from Telegram ({{count}})', { count: (values['telegram.blocked_channels'] ?? []).length })}>
@@ -190,11 +194,6 @@
 											@{account.bot.username || account.bot.bot_id}
 											{#if !account.bot.started}<span class="block text-amber-600">{$i18n.t('Start not pressed yet')}</span>{/if}
 											{#if account.bot.error}<span class="block text-red-600">{account.bot.error}</span>{/if}
-											<span class="block text-gray-500">
-												{account.bot.delete_after_hours
-													? $i18n.t('Auto-delete after {{hours}} hours', { hours: account.bot.delete_after_hours })
-													: $i18n.t('No auto-delete')}
-											</span>
 										{:else}
 											<span class="text-gray-500">—</span>
 										{/if}

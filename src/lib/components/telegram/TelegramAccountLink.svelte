@@ -8,7 +8,6 @@
 		newTelegramAccountLink,
 		removeTelegramBot,
 		setTelegramBot,
-		setTelegramBotDelete,
 		unlinkTelegramAccount,
 		verifyTelegramAccountLink,
 		type TelegramLinkStatus,
@@ -39,20 +38,20 @@
 	let botToken = '';
 	let editingBot = false;
 	let savingBot = false;
-	let deleteHours: number | '' = 24;
 
-	const deleteLabel = (hours: number) =>
-		hours >= 47
-			? $i18n.t('After 2 days (the most Telegram allows)')
-			: hours >= 24
-				? $i18n.t('After 1 day')
-				: $i18n.t('After {{count}} hours', { count: hours });
+	// Auto-delete of the chat history is set by the administrator for everybody (0 = never).
+	const deleteNote = (hours: number) =>
+		!hours
+			? $i18n.t('The chat history with the bot is not deleted automatically.')
+			: hours % 24 === 0
+				? $i18n.t('The chat history with the bot is deleted automatically after {{n}} day(s) (set by the administrator).', { n: hours / 24 })
+				: $i18n.t('The chat history with the bot is deleted automatically after {{n}} hour(s) (set by the administrator).', { n: hours });
 
 	const saveBot = async () => {
 		if (!botToken.trim()) return;
 		savingBot = true;
 		try {
-			await setTelegramBot(localStorage.token, botToken.trim(), deleteHours === '' ? null : Number(deleteHours));
+			await setTelegramBot(localStorage.token, botToken.trim());
 			botToken = '';
 			editingBot = false;
 			await load();
@@ -64,16 +63,6 @@
 		}
 	};
 
-	const changeDelete = async () => {
-		if (!me?.bot) return;
-		try {
-			await setTelegramBotDelete(localStorage.token, deleteHours === '' ? null : Number(deleteHours));
-			await load();
-		} catch (e: any) {
-			toast.error(e?.detail ?? String(e));
-		}
-	};
-
 	const removeBot = async () => {
 		if (!confirm($i18n.t('Remove your bot? Its token is deleted from NCS AI; reminders and reports stop going to Telegram until you enter a bot again.'))) return;
 		await removeTelegramBot(localStorage.token).catch((e) => toast.error(e?.detail ?? String(e)));
@@ -82,7 +71,6 @@
 
 	const load = async () => {
 		me = await getTelegramMe(localStorage.token).catch(() => null);
-		if (me?.bot) deleteHours = me.bot.delete_after_hours ?? '';
 	};
 
 	const stopWaiting = () => {
@@ -231,16 +219,7 @@
 							<button type="button" class="rounded-lg px-2.5 py-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30" on:click={removeBot}>{$i18n.t('Remove')}</button>
 						</div>
 					</div>
-					<label class="flex flex-wrap items-center gap-2">
-						{$i18n.t('Delete the chat history')}
-						<select class="rounded-lg border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900" bind:value={deleteHours} on:change={changeDelete}>
-							<option value="">{$i18n.t('Never')}</option>
-							{#each me.delete_choices as hours}
-								<option value={hours}>{deleteLabel(hours)}</option>
-							{/each}
-						</select>
-					</label>
-					<span class="text-gray-500">{$i18n.t('Telegram lets a bot delete messages only while they are younger than 48 hours.')}</span>
+					<span class="text-gray-500">{deleteNote(me.delete_after_hours)}</span>
 				{:else}
 					<ol class="list-decimal space-y-0.5 pl-4 text-gray-600 dark:text-gray-400">
 						<li>{$i18n.t('Open @BotFather in Telegram and send /newbot; choose a name and a username ending in "bot".')}</li>
@@ -255,15 +234,6 @@
 							aria-label={$i18n.t('Bot token')}
 							bind:value={botToken}
 						/>
-						<label class="flex flex-wrap items-center gap-2">
-							{$i18n.t('Delete the chat history')}
-							<select class="rounded-lg border border-gray-200 bg-white px-2 py-1 dark:border-gray-700 dark:bg-gray-900" bind:value={deleteHours}>
-								<option value="">{$i18n.t('Never')}</option>
-								{#each me.delete_choices as hours}
-									<option value={hours}>{deleteLabel(hours)}</option>
-								{/each}
-							</select>
-						</label>
 						<div class="flex gap-2">
 							<button type="submit" class="flex items-center gap-1.5 rounded-lg bg-gray-900 px-3 py-1.5 font-medium text-white disabled:opacity-50 dark:bg-gray-100 dark:text-gray-900" disabled={savingBot || !botToken.trim()}>
 								{#if savingBot}<Spinner className="size-3" />{/if}

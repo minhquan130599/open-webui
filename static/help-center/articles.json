@@ -539,8 +539,8 @@
 					"text": "NCS AI báo \"Đã liên kết Telegram\"; bot gửi lời chào kèm bàn phím: 💬 Chat với Knight, 📁 Chọn kênh, ⚙️ Cài đặt. Cách dùng: xem bài \"Dùng Telegram: hỏi Knight, gửi tin vào kênh, xuất báo cáo\"."
 				},
 				{
-					"title": "Tự xóa lịch sử chat (không bắt buộc)",
-					"text": "Trong ô Telegram, mục Tự xóa lịch sử chat: chọn bot tự xóa tin trong chat sau bao lâu (tối đa 2 ngày, vì Telegram chỉ cho bot xóa tin trong 48 giờ). Tin đã đăng vào kênh và cuộc trò chuyện lưu trên web không bị xóa."
+					"title": "Lịch sử chat tự xóa",
+					"text": "Bot tự xóa tin trong chat với bạn sau thời gian quản trị viên cài đặt cho mọi người (mặc định 1 ngày); ô Telegram ghi thời gian này. Tin đã đăng vào kênh và cuộc trò chuyện lưu trên web không bị xóa."
 				},
 				{
 					"title": "Xem, đổi hoặc bỏ liên kết",
@@ -726,7 +726,7 @@
 					"text": "Kiểm tra lần lượt: công tắc Nhắc việc qua Telegram đang bật; ô Telegram trong Cài đặt → Tài khoản ghi Đã liên kết; việc đến hạn có tên bạn ở cột phụ trách trên bảng Tiến độ (tên lạ, chưa gắn tài khoản thì không nhắc được, nhờ người quản lý kênh gán lại); chat với bot không bị chặn (Telegram → bot → Restart nếu đã chặn). Vẫn không có: báo quản trị viên kiểm tra giờ nhắc việc và trạng thái bot."
 				}
 			],
-			"tip": "Bot tự xóa lịch sử chat mỗi ngày, kể cả tin nhắc việc cũ; việc vẫn còn đầy đủ trên bảng Tiến độ. Tắt công tắc thì ngừng nhận từ lần nhắc kế tiếp. Bỏ liên kết Telegram thì cũng không nhận được nữa. Lịch Nhắc việc định kỳ do chủ kênh đặt cũng gửi qua Telegram theo cách này: xem bài \"Nhắc việc bạn nhận và cách nhận\"."
+			"tip": "Bot tự xóa lịch sử chat sau thời gian quản trị viên cài đặt (mặc định 1 ngày), kể cả tin nhắc việc cũ; việc vẫn còn đầy đủ trên bảng Tiến độ. Tắt công tắc thì ngừng nhận từ lần nhắc kế tiếp. Bỏ liên kết Telegram thì cũng không nhận được nữa. Lịch Nhắc việc định kỳ do chủ kênh đặt cũng gửi qua Telegram theo cách này: xem bài \"Nhắc việc bạn nhận và cách nhận\"."
 		},
 		{
 			"id": "telegram_reports",
@@ -1654,7 +1654,7 @@
 				},
 				{
 					"title": "Giới hạn",
-					"text": "Số tin mỗi người mỗi phút (tin vượt bị bỏ qua, bot nhắc đợi); Chờ câu trả lời của Knight tối đa (phút): quá thời gian, bot báo và gửi nút mở trên web; Câu trả lời AI gửi về Telegram dài tối đa (ký tự, mặc định 2500): dài hơn thì bot cắt và thêm dòng xem đầy đủ trên web; Số lần hỏi AI mỗi tài khoản mỗi ngày qua Telegram (mặc định 30, 0 là không giới hạn).",
+					"text": "Số tin mỗi người mỗi phút (tin vượt bị bỏ qua, bot nhắc đợi); Chờ câu trả lời của Knight tối đa (phút): quá thời gian, bot báo và gửi nút mở trên web; Câu trả lời AI gửi về Telegram dài tối đa (ký tự, mặc định 2500): dài hơn thì bot cắt và thêm dòng xem đầy đủ trên web; Số lần hỏi AI mỗi tài khoản mỗi ngày qua Telegram (mặc định 30, 0 là không giới hạn); Tự xóa lịch sử chat với bot sau (giờ, mặc định 24 tức 1 ngày, 0 là không xóa, tối đa 47): áp dụng cho bot của mọi người, người dùng không tự đổi.",
 					"image": "/help-center/images/tga-2-gioi-han.png",
 					"caption": "Các giới hạn của Telegram"
 				},
@@ -1664,7 +1664,7 @@
 				},
 				{
 					"title": "Bot riêng và Telegram đã liên kết",
-					"text": "Bảng liệt kê từng người: bot, Telegram đã liên kết (hoặc Chưa bấm Start / Chưa liên kết), tự xóa lịch sử, dùng lần cuối. Bỏ liên kết: gỡ Telegram khỏi tài khoản (ví dụ khi người đó nghỉ việc). Dừng bot: xóa token, người đó phải nhập token mới. Bấm Lưu sau khi đổi cài đặt."
+					"text": "Bảng liệt kê từng người: bot, Telegram đã liên kết (hoặc Chưa bấm Start / Chưa liên kết), dùng lần cuối. Bỏ liên kết: gỡ Telegram khỏi tài khoản (ví dụ khi người đó nghỉ việc). Dừng bot: xóa token, người đó phải nhập token mới. Bấm Lưu sau khi đổi cài đặt."
 				}
 			]
 		},

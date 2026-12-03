@@ -90,7 +90,7 @@ def test_groups_are_never_answered(calls):
     assert calls['message'] == []
 
 
-def test_auto_delete_takes_what_is_older_than_the_owner_chose():
+def test_auto_delete_takes_what_is_older_than_the_setting():
     now = time.time_ns()
     hour = 3600 * 10**9
     rows = [(1, now - 2 * hour), (2, now - 30 * hour), (3, now - 50 * hour), (4, now - 10 * 60 * 10**9)]
@@ -108,12 +108,14 @@ def test_without_auto_delete_nothing_is_deleted():
     assert to_delete == [] and to_forget == [3]  # only records Telegram would no longer delete anyway
 
 
-def test_delete_hours_stay_within_what_telegram_allows():
-    assert bots.clean_delete_hours(None) is None and bots.clean_delete_hours('') is None
-    assert bots.clean_delete_hours(24) == 24
-    for wrong in (48, 72, -1, 'abc'):
+def test_auto_delete_is_set_by_the_administrator():
+    from open_webui.telegram.settings import BY_KEY, _coerce
+
+    assert BY_KEY['telegram.delete_after_hours'] == ('int:0-47', 24)  # default: one day; 0 = never
+    assert _coerce('telegram.delete_after_hours', 0) == 0
+    for wrong in (48, 72, -1, 'abc'):  # Telegram lets a bot delete messages younger than 48 hours only
         with pytest.raises(ValueError):
-            bots.clean_delete_hours(wrong)
+            _coerce('telegram.delete_after_hours', wrong)
 
 
 def test_tokens_are_checked_and_stored_encrypted():

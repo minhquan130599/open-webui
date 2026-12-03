@@ -62,7 +62,7 @@ HELP = (
     'của Knight để hỏi tiếp trong cùng luồng.\n'
     '• Trả lời (reply) vào một tin bot chuyển từ kênh về: tin của bạn vào đúng luồng của tin đó.\n'
     '• Có thể gửi file hoặc ảnh (tối đa 20 MB), chú thích đi kèm thành nội dung tin.\n'
-    '• Tự xóa lịch sử chat: chọn ở web, <b>Cài đặt → Tài khoản → Telegram</b>.\n'
+    '• Lịch sử chat với bot tự xóa sau thời gian quản trị viên cài đặt (mặc định 1 ngày).\n'
     f'• <b>{kb.SETTINGS}</b> (/caidat) để xem tài khoản hoặc hủy liên kết.\n'
     'Bot chỉ làm được những gì tài khoản NCS AI của bạn được phép.'
 )
@@ -925,14 +925,17 @@ async def _choose_channel(ctx: Ctx, channel_id: str) -> None:
     )
 
 
+def _duration(hours: int) -> str:
+    return f'{hours // 24} ngày' if hours % 24 == 0 else f'{hours} giờ'
+
+
 async def _settings(ctx: Ctx) -> None:
     can_post = await access.can_ask(ctx.user, ctx.settings)
     lines = ['<b>⚙️ Cài đặt</b>', f'Tài khoản: {html.escape(ctx.user.name or "")} ({html.escape(ctx.user.email or "")})']
     if can_post and ctx.session.mode == 'channel' and (ctx.session.data or {}).get('channel_name'):
         lines.append(f'Đang gửi vào: #{html.escape(ctx.session.data["channel_name"])}')
-    hours = ctx.bot.delete_after_hours
-    lines.append(f'Tự xóa lịch sử chat sau {hours} giờ.' if hours else 'Không tự xóa lịch sử chat.')
-    lines.append('Đổi ở web: Cài đặt → Tài khoản → Telegram.')
+    hours = ctx.settings.get('telegram.delete_after_hours') or 0
+    lines.append(f'Lịch sử chat tự xóa sau {_duration(hours)} (quản trị viên cài đặt).' if hours else 'Không tự xóa lịch sử chat.')
     await ctx.send('\n'.join(lines), kb.settings_menu(can_post))
 
 

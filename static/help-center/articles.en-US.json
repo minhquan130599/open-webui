@@ -449,6 +449,324 @@
 			]
 		},
 		{
+			"id": "telegram_link",
+			"category": "Telegram",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Set up your own bot and link Telegram",
+			"desc": "Create your own bot with @BotFather, enter its token, then link Telegram with a 6-digit code sent by email",
+			"minutes": 6,
+			"icon": "🔗",
+			"lead": "Everyone uses an own Telegram bot: the bot only answers the Telegram linked to you, so a leaked token affects only you. Set it up once to ask Knight, send messages into channels, and receive task reminders and scheduled reports.",
+			"steps": [
+				{
+					"title": "Open Settings → Account",
+					"text": "Click your avatar at the bottom left → Settings (or Ctrl + .) → Account, and scroll to the Telegram box. Without a bot, the box shows 1. Your own bot with a Bot token field. No Telegram box: the administrator has not turned Telegram on, or your account does not have the Telegram permission.",
+					"image": "/help-center/images/tgc-w1-bot-rieng.png",
+					"caption": "Settings → Account: the Telegram box, 1. Your own bot"
+				},
+				{
+					"title": "Open @BotFather in Telegram",
+					"text": "In Telegram, search for @BotFather and pick the account with the blue check mark. Press Message or Start to open the chat.",
+					"image": "/help-center/images/tgc-b1-botfather.png",
+					"caption": "The official @BotFather has a blue check mark"
+				},
+				{
+					"title": "Send /newbot, choose a name and a username",
+					"text": "Send /newbot. BotFather asks in turn for:",
+					"numbered": [
+						"The display name of the bot, for example \"NCS AI of Huong\".",
+						"A username ending in \"bot\", for example ncs_huong_bot. \"This username is already taken\": somebody uses it, type another one."
+					],
+					"image": "/help-center/images/tgc-b2-newbot.png",
+					"caption": "/newbot → bot name → username (taken: choose another)"
+				},
+				{
+					"title": "Copy the token",
+					"text": "After the username, BotFather answers \"Done! Congratulations on your new bot\" with a token like 123456789:AA… under \"Use this token to access the HTTP API\". Tap the token to copy it.",
+					"image": "/help-center/images/tgc-b3-token.png",
+					"caption": "The token is under \"Use this token to access the HTTP API\" (hidden in the picture)",
+					"note": "The token is the key that controls the bot: never send it to anybody, never paste it into a channel or group chat."
+				},
+				{
+					"title": "Paste the token and Save bot",
+					"text": "Back in the Telegram box, under Your own bot: paste the token into Bot token and press Save bot. NCS AI says \"Bot saved\" and shows the bot name (@…).",
+					"note": "Do not send the token to anybody, administrators included. Token leaked: create a new one in @BotFather (/revoke), then press Change token here. Press Remove to remove the bot: reminders and reports stop going to Telegram until you enter a bot again.",
+					"image": "/help-center/images/tgc-w2-dan-token.png",
+					"caption": "Paste the token into Bot token and press Save bot"
+				},
+				{
+					"title": "Press Link Telegram",
+					"text": "With the bot saved, the Telegram box shows the bot name and 2. Link your Telegram: press Link Telegram.",
+					"image": "/help-center/images/tgc-w3-lien-ket.png",
+					"caption": "Bot saved: press Link Telegram"
+				},
+				{
+					"title": "Press Open Telegram",
+					"text": "The box shows Open Telegram and \"Waiting for Start in Telegram…\". The link works once, for 10 minutes; keep this NCS AI window open until you finish, the confirmation code is entered here.",
+					"image": "/help-center/images/tgc-w3-mo-telegram.png",
+					"caption": "Press Open Telegram; NCS AI waits for Start"
+				},
+				{
+					"title": "Let the browser open Telegram",
+					"text": "Press Open Telegram. The browser asks whether to open Telegram Desktop: press Open. Without Telegram Desktop, press START BOT on the page to open Telegram on the web or on your phone.",
+					"image": "/help-center/images/tg-b2b-mo-ung-dung.png",
+					"caption": "Press Open; without Telegram Desktop press START BOT"
+				},
+				{
+					"title": "Press Start in the chat with your bot",
+					"text": "Telegram opens the chat with the bot you created. Press START at the bottom of the chat. Before you press Start, the bot cannot write to you.",
+					"image": "/help-center/images/tgc-t1-start.png",
+					"caption": "Press START at the bottom of the chat with the bot"
+				},
+				{
+					"title": "Get the code from the email",
+					"text": "The bot says a 6-digit code was sent to the email of your NCS AI account (partly hidden). Open your mailbox (spam too): the email \"Mã xác nhận liên kết Telegram - NCS AI\" has the code and the name of the Telegram asking to link. If it names a Telegram that did not press Start with you, do not enter the code.",
+					"image": "/help-center/images/tgc-e1-email-ma.png",
+					"caption": "The email with the code and the Telegram asking to link"
+				},
+				{
+					"title": "Enter the code on the web",
+					"text": "Back in the NCS AI window, the Telegram box now has a Confirmation code field. Type the 6 digits and press Confirm. Enter the code on the web; do not send it to the bot.",
+					"image": "/help-center/images/tgc-w5-nhap-ma.png",
+					"caption": "Enter the 6-digit code from the email and press Confirm",
+					"note": "The code works for 10 minutes and allows 5 wrong tries. Expired or too many wrong tries: press Link Telegram and start again from \"Press Link Telegram\"."
+				},
+				{
+					"title": "The bot confirms the link",
+					"text": "NCS AI says \"Telegram linked\"; the bot greets you with a keyboard: 💬 Chat với Knight (chat with Knight), 📁 Chọn kênh (choose a channel), ⚙️ Cài đặt (settings). How to use it: see \"Using Telegram: ask Knight, write into channels, export reports\"."
+				},
+				{
+					"title": "Chat history is deleted automatically",
+					"text": "The bot deletes the messages of your chat with it after the time the administrator set for everybody (one day by default); the Telegram box shows this time. Messages posted into channels and chats saved on the web are not deleted."
+				},
+				{
+					"title": "See, change or remove the link",
+					"text": "The Telegram box shows Linked, your Telegram and the bot. Open Telegram opens the chat with the bot again. Unlink when you no longer use that Telegram: you cannot send messages into channels or receive reminders and reports by Telegram until you link again.",
+					"image": "/help-center/images/tgc-w4-da-lien-ket.png",
+					"caption": "Linked: Telegram, bot, Change token, Unlink"
+				},
+				{
+					"title": "Cannot link: email not set up",
+					"text": "The box says \"Linking Telegram needs a confirmation code sent by email, but the administrator has not set up sending email\": ask the administrator to set up the Reminder email mailbox. \"The confirmation email could not be sent\": try again in a few minutes.",
+					"image": "/help-center/images/tgc-w7-chua-co-email.png",
+					"caption": "The message when sending email is not set up"
+				}
+			],
+			"tip": "The bot only does what your NCS AI account is allowed to do, and only reads its private chat with you. Messages and files go through Telegram's servers, so only send content the company allows."
+		},
+		{
+			"id": "telegram_chat",
+			"category": "Telegram",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Using Telegram: ask Knight, write into channels, export reports",
+			"desc": "Chat with Knight outside channels (/chat), write into channels, ask about progress with one button and get PDF / Word / Excel reports in Telegram",
+			"minutes": 6,
+			"icon": "✈️",
+			"lead": "Set up your own bot and link Telegram first (\"Set up your own bot and link Telegram\"). Everything in the bot runs as your NCS AI account, with the same permissions as on the web. The bot speaks Vietnamese; button names are given with their meaning.",
+			"steps": [
+				{
+					"title": "The bot keyboard",
+					"text": "Below the message field there is a fixed keyboard:",
+					"table": {
+						"head": [
+							"Button",
+							"Command",
+							"Used to"
+						],
+						"rows": [
+							[
+								"💬 Chat với Knight",
+								"/chat",
+								"Start a new chat with Knight (outside channels), saved on the web"
+							],
+							[
+								"📁 Chọn kênh",
+								"/kenh",
+								"Choose a channel to write into (/kenh name to search)"
+							],
+							[
+								"⚙️ Cài đặt",
+								"/caidat",
+								"See the account, short help, unlink"
+							]
+						]
+					}
+				},
+				{
+					"title": "Chat with Knight (/chat)",
+					"text": "Press 💬 Chat với Knight or type /chat: the bot says a new chat with Knight has started. Type your question: the first one creates a new chat on the web, the next ones go into the same chat. The bot shows \"⏳ Đang trả lời…\" (answering) and then the answer; ask one question at a time and wait for the answer.",
+					"bullets": [
+						"For another topic, press /chat (or 💬 Chat với Knight) again: a new chat starts; the old one stays on the web.",
+						"Reply to an earlier answer of Knight to continue that chat.",
+						"Send a file or picture (up to 20 MB) with the question as caption: Knight reads the file and answers.",
+						"Files Knight creates (PDF, Word, Excel…) are sent to the chat.",
+						"Long answers are shortened (2500 characters by default): press 🌐 Mở trên web (open on the web) to read all of it or continue on a computer."
+					]
+				},
+				{
+					"title": "Choose a channel",
+					"text": "Press 📁 Chọn kênh (or /kenh). The bot lists the channels you can write in: recently used ones have ⭐, 6 per page; type /kenh <name> to search, for example /kenh bd2. A channel is missing: you cannot write in it, or the administrator does not allow it from Telegram.",
+					"image": "/help-center/images/tgc-t5-chon-kenh.png",
+					"caption": "The list of channels, 6 per page"
+				},
+				{
+					"title": "Write into the channel",
+					"text": "The bot says \"📁 Đang gửi vào #<channel>\" (sending into). Each message you type is posted into the channel under your name, like a message written on the web, with the label \"Sent from Telegram\", and the bot says \"✅ Đã gửi vào #<channel>\" (sent). The tracker also reads these messages into the progress board.",
+					"image": "/help-center/images/tgc-t6-gui-vao-kenh.png",
+					"caption": "Sending into #test5: the message was posted into the channel"
+				},
+				{
+					"title": "Call Knight in a channel",
+					"text": "For an answer of Knight, type \"@k9 question\" or \"@Knight question\" in the message. In a channel, the question is posted into the channel and Knight answers there; outside channels Knight answers directly, as with /chat. Typing only \"@k9\" opens a \"Câu hỏi cho Knight?\" (question for Knight) field. Telegram does not suggest @Knight or @k9 when you type @ (it only suggests Telegram accounts; Knight is the NCS AI assistant). The answer is sent to Telegram; reply to it to continue in the same thread."
+				},
+				{
+					"title": "Quick questions about the channel progress",
+					"text": "With a channel chosen, the keyboard shows the buttons of the channel:",
+					"table": {
+						"head": [
+							"Button",
+							"Knight answers"
+						],
+						"rows": [
+							[
+								"📊 Tiến độ tổng quan",
+								"Overall progress: done, in progress, late, and blockers to handle"
+							],
+							[
+								"⏰ Việc quá hạn",
+								"Overdue work: what, who is in charge, the deadline, how late"
+							],
+							[
+								"👤 Việc của tôi",
+								"My work: what you are in charge of, what is due soon or overdue"
+							]
+						]
+					},
+					"note": "The question is posted into the channel as when you type @Knight, so everybody in the channel sees the question and the answer."
+				},
+				{
+					"title": "Export a progress report to a file",
+					"text": "In a channel, press 📄 Xuất báo cáo (export report) and choose PDF, Word or Excel. Knight writes the full progress report of the channel (done, in progress, late, blockers, per person in charge) and sends the file to the chat; this can take a few minutes."
+				},
+				{
+					"title": "Channel messages sent back to Telegram",
+					"text": "By default the bot only sends back the answers of Knight. The administrator can also send messages that mention you, every message of the channel, or nothing. Reply to a message the bot forwarded: your message goes into the same thread in the channel."
+				},
+				{
+					"title": "Send files or pictures into the channel",
+					"text": "Send a PDF, Word, Excel file or a picture: it is posted into the channel like an upload on the web, with the caption as the message. Telegram lets bots receive files up to 20 MB; upload bigger files on the web."
+				},
+				{
+					"title": "On the web",
+					"text": "In the channel on the web, messages sent from Telegram have the label \"Sent from Telegram\" next to the sender.",
+					"image": "/help-center/images/tgc-w8-nhan-telegram.png",
+					"caption": "Messages sent from Telegram are labelled in the channel"
+				},
+				{
+					"title": "Change channel, back to chatting with Knight",
+					"text": "Press 🔄 Đổi kênh (change channel) for another channel, 💬 Chat với Knight (/chat) to leave the channel and start a new chat with Knight, ⚙️ Cài đặt to see the linked account, short help, or 🔓 Hủy liên kết (unlink)."
+				}
+			],
+			"tip": "Each person can send at most the messages per minute the administrator set (10 by default). When an answer of Knight takes longer than the longest wait, the bot says so and sends a 🌐 Mở trên web button to read it when it is ready. Messages sent while the bot pauses for an update are skipped and the bot says so: send them again if needed."
+		},
+		{
+			"id": "telegram_reminders",
+			"category": "Telegram",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Get due-work reminders on Telegram",
+			"desc": "Turn on to get in Telegram the work you are in charge of that is due today, tomorrow or overdue",
+			"minutes": 2,
+			"icon": "🔔",
+			"steps": [
+				{
+					"title": "Set up your own bot and link Telegram first",
+					"text": "Reminders go to the chat between you and your own bot, so set up the bot and link Telegram first: see \"Set up your own bot and link Telegram\". You can also turn the switch on before linking; NCS AI then offers to link right away (step 4)."
+				},
+				{
+					"title": "Open Settings → Notifications",
+					"text": "Click your avatar at the bottom left → Settings (or Ctrl + .) → Notifications. Task reminders by Telegram is right under the due-work email reminder. Not there: the administrator has not turned on work tracking or Telegram, or your account does not have the Telegram permission."
+				},
+				{
+					"title": "Turn on Task reminders by Telegram",
+					"text": "Switch it on. It is off by default and saved as soon as you switch it, no Save needed. The email reminder is a separate switch: with both on you get email and Telegram; for Telegram only, turn the email reminder off.",
+					"image": "/help-center/images/tgn-w1-cong-tac.png",
+					"caption": "Settings → Notifications: email reminder and Task reminders by Telegram"
+				},
+				{
+					"title": "Not linked yet: link now",
+					"text": "Turning it on before linking Telegram shows \"Telegram not linked yet\". Press Link Telegram to link now (next step). Choose later: the switch stays on and reminders start once you have linked, no need to switch again.",
+					"image": "/help-center/images/tgn-w2-chua-lien-ket.png",
+					"caption": "Turned on before linking: press Link Telegram"
+				},
+				{
+					"title": "Link in the Account tab",
+					"text": "Settings opens Account at the Telegram box, with linking started: press Open Telegram, press Start in the chat with the bot, then enter the 6-digit code from the email in this box (see \"Set up your own bot and link Telegram\"). Once linked, you get reminders from the next one.",
+					"image": "/help-center/images/tgn-w3-lien-ket.png",
+					"caption": "The Telegram box waiting for Start"
+				},
+				{
+					"title": "The reminder in Telegram",
+					"text": "Every day, at the reminder time the administrator set, the bot sends a \"🔔 Nhắc việc\" (reminder) message grouped as overdue, due today and due tomorrow. Each line is a work item you are in charge of, with its channel and deadline. It has the same content as the reminder email; open NCS AI for details and to update progress (write in the channel, or send from Telegram into the channel)."
+				},
+				{
+					"title": "When it comes, when not",
+					"text": "A message comes only when you are in charge of work due today or tomorrow (overdue work is included in it); on days with nothing due there is no message. Normally one message a day, at the reminder time; an administrator pressing Send reminders now can add one more that day. Finished or closed work is not reminded."
+				},
+				{
+					"title": "No reminder arrives",
+					"text": "Check in turn: Task reminders by Telegram is on; the Telegram box in Settings → Account says Linked; the due work has your name as person in charge on the progress board (an unknown name not tied to an account cannot be reminded: ask the channel manager to reassign it); the chat with the bot is not blocked (Telegram → the bot → Restart if blocked). Still nothing: ask the administrator to check the reminder time and the bot status."
+				}
+			],
+			"tip": "The bot deletes the chat history after the time the administrator set (one day by default), old reminders included; the work stays on the progress board. Turn the switch off to stop from the next reminder. Unlinking Telegram also stops them. Recurring reminders set by channel owners are sent by Telegram the same way."
+		},
+		{
+			"id": "telegram_reports",
+			"category": "Telegram",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Receive scheduled reports on Telegram",
+			"desc": "Have a progress report schedule sent to your Telegram, instead of or together with email",
+			"minutes": 3,
+			"icon": "📨",
+			"steps": [
+				{
+					"title": "Set up the bot and link first",
+					"text": "Reports go to your Telegram through your own bot: follow \"Set up your own bot and link Telegram\". You can also do it later: the link box appears in the report form (step 3)."
+				},
+				{
+					"title": "Open a report schedule",
+					"text": "Sidebar → Scheduled reports → click a schedule, or create one (see \"Schedule automatic progress reports\")."
+				},
+				{
+					"title": "Turn on Telegram under 4. Send by",
+					"text": "Turn on Send by Telegram. \"My Telegram: <name>\" is ticked. Not linked yet: press Link Telegram right below; once done, your Telegram appears in the list.",
+					"note": "One way of sending is enough: for Telegram only, turn email off. No Telegram option: the administrator has not turned on Scheduled reports by Telegram.",
+					"image": "/help-center/images/rep-1-gui-qua.png",
+					"caption": "4. Send by: turn on Telegram, tick My Telegram"
+				},
+				{
+					"title": "Preview the Telegram version",
+					"text": "Press Preview and choose the Telegram tab to see the message you will get (the Email tab is the email). Send a test sends it both ways that are on."
+				},
+				{
+					"title": "Save the schedule",
+					"text": "Press Save schedule. At the set time the bot sends the report to your chat: the figures, the AI comments and each channel. Turn Telegram off to stop receiving by Telegram; the schedule keeps running by email."
+				}
+			],
+			"tip": "Figures come from the progress board, as in the email. No report arrives: check that the Telegram box in Settings → Account says Linked, the bot is not blocked in Telegram, and the bot has not been removed."
+		},
+		{
 			"id": "reports",
 			"category": "Scheduled reports",
 			"roles": [
@@ -509,37 +827,6 @@
 					"caption": "Report content, your request to the AI, recipients, and Preview / Send a test / Save"
 				}
 			]
-		},
-		{
-			"id": "reports_telegram",
-			"category": "Scheduled reports",
-			"roles": [
-				"user",
-				"admin"
-			],
-			"title": "Receive reports on Telegram",
-			"desc": "Link a private chat or a Telegram group to a report schedule",
-			"minutes": 3,
-			"icon": "✈️",
-			"steps": [
-				{
-					"title": "Turn on Telegram",
-					"text": "In the schedule, under Send by, turn on Send by Telegram and click Link a Telegram chat. Not there: the administrator has not enabled Telegram."
-				},
-				{
-					"title": "Link a private chat",
-					"text": "Choose Private chat with the bot, click Open Telegram and press Start. The page shows that the chat is linked."
-				},
-				{
-					"title": "Or link a group",
-					"text": "Choose A Telegram group, add the bot to the group, then send the message shown (/link with a code) in the group. A code works once and expires after a day."
-				},
-				{
-					"title": "Pick the chats and save",
-					"text": "Tick the linked chats that should receive the report and save. Unlink a chat you no longer use. Messages have a Mở bảng tiến độ (open progress board) button."
-				}
-			],
-			"tip": "Sending to groups needs the administrator's permission. If the bot is removed from a group or blocked, the link is dropped and the schedule reports an error: link again."
 		},
 		{
 			"id": "reports_receiving",
@@ -835,6 +1122,78 @@
 				{
 					"src": "/help-center/images/bc-cai-dat-2.png",
 					"caption": "Limits, default report, writing ahead and every schedule"
+				}
+			]
+		},
+		{
+			"id": "admin_telegram",
+			"category": "Administration",
+			"roles": [
+				"admin"
+			],
+			"title": "Setting up Telegram",
+			"desc": "Turn on chatting with channels from Telegram, choose what is sent back, reports by Telegram, limits and the users' bots",
+			"minutes": 4,
+			"icon": "🛠️",
+			"lead": "There is no shared bot: each user creates an own bot with @BotFather and enters its token in Settings → Account → Telegram. A bot only answers the Telegram linked to its owner, so a leaked token exposes one person only.",
+			"steps": [
+				{
+					"title": "Open the settings",
+					"text": "Avatar → Settings → Admin → Telegram. The Bots line shows how many bots are reading messages and when they last did.",
+					"image": "/help-center/images/tga-1-bot-tinh-nang.png",
+					"caption": "Admin → Telegram: bot status and features"
+				},
+				{
+					"title": "Set up email first",
+					"text": "Linking needs email: when a user presses Start in the bot, a 6-digit code is emailed to the account, to be entered on the web. Set up the mailbox on the monitor page → Edit configuration → Reminder email."
+				},
+				{
+					"title": "Features",
+					"bullets": [
+						"Chat with channels from Telegram: users with the \"Telegram\" permission (Users → Groups → Permissions; admins always) choose a channel in their bot and write into it under their own name. Knight answers only when called (@Knight), as on the web.",
+						"Scheduled reports by Telegram: a report goes to the Telegram of its owner, through the owner's own bot."
+					]
+				},
+				{
+					"title": "Messages of the channel sent back to Telegram",
+					"table": {
+						"head": [
+							"Choice",
+							"Users get back"
+						],
+						"rows": [
+							[
+								"Only the answers of Knight (default)",
+								"The answers to their own questions"
+							],
+							[
+								"Messages mentioning them and the answers of Knight",
+								"Also the messages that @ them"
+							],
+							[
+								"Every message of the channel",
+								"Every message of the channel they chose"
+							],
+							[
+								"Nothing",
+								"One way: Telegram to the channel only"
+							]
+						]
+					}
+				},
+				{
+					"title": "Limits",
+					"text": "Messages per user per minute (more are skipped and the bot asks to wait); the longest wait for an answer of Knight (minutes): after it the bot says so and sends an open-on-the-web button; the longest answer of the AI sent to Telegram (characters, 2500 by default): longer answers are cut with a line to read all on the web; questions to the AI per account per day from Telegram (30 by default, 0: no limit); delete the chat history with the bots after (hours, 24 = one day by default, 0: never, at most 47): it applies to everybody's bot and users cannot change it.",
+					"image": "/help-center/images/tga-2-gioi-han.png",
+					"caption": "The Telegram limits"
+				},
+				{
+					"title": "Channels that cannot be used from Telegram",
+					"text": "Search and tick the channels that cannot be chosen in the bot (no writing or asking from Telegram)."
+				},
+				{
+					"title": "Own bots and linked Telegram",
+					"text": "The table lists each person: bot, linked Telegram (or Start not pressed yet / not linked), last use. Unlink: removes the Telegram from the account (for example when the person leaves). Stop bot: deletes the token; the person has to enter a new one. Press Save after changing settings."
 				}
 			]
 		},

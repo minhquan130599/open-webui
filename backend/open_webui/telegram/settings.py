@@ -30,6 +30,9 @@ SETTINGS: list[tuple[str, str, Any]] = [
     ('telegram.answer_max_chars', 'int:100-4000', 2500),
     ('telegram.ai_per_day', 'int:0-1000', 30),
     ('telegram.blocked_channels', 'list', []),  # channel ids that cannot be used from Telegram
+    # The chat history with every user's bot is deleted after this many hours (0: never). Telegram lets a bot delete
+    # a message only while it is younger than 48 hours, hence at most 47.
+    ('telegram.delete_after_hours', 'int:0-47', 24),
 ]
 BY_KEY = {key: (kind, default) for key, kind, default in SETTINGS}
 

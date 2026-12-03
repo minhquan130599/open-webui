@@ -13,7 +13,6 @@ export type TelegramBot = {
 	bot_id: string;
 	username: string;
 	name: string;
-	delete_after_hours: number | null; // null = keep the chat history
 	started: boolean; // the linked Telegram pressed Start in this bot
 	error: string;
 	error_at: number | null;
@@ -26,7 +25,7 @@ export type TelegramMe = {
 	can_ask: boolean;
 	reports: boolean;
 	bot: TelegramBot | null;
-	delete_choices: number[];
+	delete_after_hours: number; // set by the administrator for everybody; 0 = never
 	account: TelegramAccount | null;
 };
 
@@ -57,14 +56,8 @@ const request = async (token: string, path: string, method = 'GET', body?: unkno
 };
 
 export const getTelegramMe = (token: string): Promise<TelegramMe> => request(token, '/me');
-export const setTelegramBot = (
-	token: string,
-	botToken: string,
-	deleteAfterHours: number | null
-): Promise<{ bot: TelegramBot }> =>
-	request(token, '/me/bot', 'PUT', { token: botToken, delete_after_hours: deleteAfterHours });
-export const setTelegramBotDelete = (token: string, deleteAfterHours: number | null): Promise<{ bot: TelegramBot }> =>
-	request(token, '/me/bot', 'PATCH', { delete_after_hours: deleteAfterHours });
+export const setTelegramBot = (token: string, botToken: string): Promise<{ bot: TelegramBot }> =>
+	request(token, '/me/bot', 'PUT', { token: botToken });
 export const removeTelegramBot = (token: string) => request(token, '/me/bot', 'DELETE');
 export const newTelegramAccountLink = (
 	token: string

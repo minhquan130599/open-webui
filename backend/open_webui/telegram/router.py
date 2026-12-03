@@ -1,13 +1,11 @@
 """Telegram API (/api/v1/telegram): the user's own bot and linked Telegram account, and the settings for admins."""
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
 
 from open_webui.models.users import Users
 from open_webui.telegram import access, api
-from open_webui.telegram.bots import DELETE_CHOICES, DELETE_DEFAULT_HOURS, BotTaken, Bots, clean_delete_hours, looks_like_token
+from open_webui.telegram.bots import BotTaken, Bots, looks_like_token
 from open_webui.telegram.models import Accounts, ChatLog
 from open_webui.telegram.settings import get_settings, public, save_settings
 from open_webui.utils.auth import get_admin_user, get_verified_user
@@ -30,11 +28,6 @@ class VerifyForm(BaseModel):
 
 class BotForm(BaseModel):
     token: str
-    delete_after_hours: Optional[int] = DELETE_DEFAULT_HOURS
-
-
-class BotDeleteForm(BaseModel):
-    delete_after_hours: Optional[int] = None
 
 
 def _account_view(account) -> dict:
@@ -70,7 +63,7 @@ async def me(user=Depends(get_verified_user)):
         'can_ask': available and await access.can_ask(user, settings),
         'reports': settings['telegram.reports'],
         'bot': bot.view() if bot else None,
-        'delete_choices': list(DELETE_CHOICES),
+        'delete_after_hours': settings['telegram.delete_after_hours'],  # set by the administrator, 0 = never
         'account': _account_view(account) if account else None,
     }
 
@@ -83,33 +76,16 @@ async def set_bot(form: BotForm, user=Depends(get_verified_user)):
     if not looks_like_token(token):
         _bad('Token không đúng dạng. Lấy token ở @BotFather (lệnh /newbot), dạng 123456789:AA...')
     try:
-        hours = clean_delete_hours(form.delete_after_hours)
-    except ValueError as error:
-        _bad(str(error))
-    try:
         info = await api.bot_info(token)
     except api.TelegramError as error:
         _bad(f'Telegram không nhận token này: {error}')
     old = await Bots.get(user.id)
     try:
-        bot = await Bots.save(user.id, token, info, hours)
+        bot = await Bots.save(user.id, token, info)
     except BotTaken:
         _bad('Bot này đã được một tài khoản khác dùng. Mỗi người tạo một bot riêng.', status.HTTP_409_CONFLICT)
     if old and old.bot_id != bot.bot_id:
         await ChatLog.forget_bot(old.bot_id)
-    return {'bot': bot.view()}
-
-
-@router.patch('/me/bot')
-async def set_bot_delete(form: BotDeleteForm, user=Depends(get_verified_user)):
-    """Auto-delete of the chat history with the bot: None = never, else after 1-47 hours."""
-    try:
-        hours = clean_delete_hours(form.delete_after_hours)
-    except ValueError as error:
-        _bad(str(error))
-    bot = await Bots.set_delete(user.id, hours)
-    if not bot:
-        _bad('Bạn chưa cài bot Telegram riêng', status.HTTP_404_NOT_FOUND)
     return {'bot': bot.view()}
 
 

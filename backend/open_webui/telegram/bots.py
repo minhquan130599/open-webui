@@ -8,8 +8,8 @@ The token is stored encrypted (Fernet, key derived from WEBUI_SECRET_KEY) and ne
 A bot only answers the Telegram account linked to its owner (checked on every update in bot.py); anybody else
 writing to it gets no answer at all.
 
-Auto-delete: the owner chooses whether the bot deletes the chat history and after how many hours. Telegram lets a
-bot delete a message only while it is younger than 48 hours, so the longest choice is 47 hours.
+Auto-delete of the chat history with the bots is set by the administrator for everybody (telegram.delete_after_hours
+in settings.py, cleanup.py); users do not choose it.
 """
 
 from __future__ import annotations
@@ -28,9 +28,6 @@ from open_webui.internal.db import Base, get_async_db_context
 
 log = logging.getLogger(__name__)
 
-DELETE_MAX_HOURS = 47  # Telegram: a bot deletes messages younger than 48 hours only
-DELETE_DEFAULT_HOURS = 24
-DELETE_CHOICES = (1, 6, 12, 24, 47)
 
 
 def _fernet() -> Fernet:
@@ -61,19 +58,6 @@ def looks_like_token(token: str) -> bool:
     return head.isdigit() and len(tail) >= 30 and all(c.isalnum() or c in '-_' for c in tail)
 
 
-def clean_delete_hours(value) -> Optional[int]:
-    """None = keep the history; otherwise 1-47 hours."""
-    if value in (None, '', 0, '0', False):
-        return None
-    try:
-        hours = int(value)
-    except (TypeError, ValueError):
-        raise ValueError('Số giờ tự xóa không đúng')
-    if not 1 <= hours <= DELETE_MAX_HOURS:
-        raise ValueError(f'Tự xóa sau 1-{DELETE_MAX_HOURS} giờ (Telegram chỉ cho bot xóa tin dưới 48 giờ)')
-    return hours
-
-
 class TelegramBot(Base):
     __tablename__ = 'telegram_bot'
 
@@ -82,7 +66,7 @@ class TelegramBot(Base):
     token_enc = Column(Text, nullable=False)
     username = Column(Text, nullable=True)
     name = Column(Text, nullable=True)
-    delete_after_hours = Column(Integer, nullable=True)  # None = keep the chat history
+    delete_after_hours = Column(Integer, nullable=True)  # no longer used: the administrator sets auto-delete
     update_offset = Column(BigInteger, nullable=False, default=0)
     started = Column(Boolean, nullable=False, default=False)  # the linked Telegram pressed Start in this bot
     status = Column(JSON, nullable=True)  # last_ok, error, error_at
@@ -116,7 +100,6 @@ class BotModel(BaseModel):
             'bot_id': self.bot_id,
             'username': self.username or '',
             'name': self.name or '',
-            'delete_after_hours': self.delete_after_hours,
             'started': self.started,
             'error': status.get('error') or '',
             'error_at': status.get('error_at'),
@@ -152,7 +135,7 @@ class BotTable:
             rows = (await db.execute(select(TelegramBot).order_by(TelegramBot.created_at))).scalars().all()
             return [BotModel.model_validate(r) for r in rows]
 
-    async def save(self, user_id: str, token: str, info: dict, delete_after_hours: Optional[int]) -> BotModel:
+    async def save(self, user_id: str, token: str, info: dict) -> BotModel:
         """Set (or replace) the user's bot. A new bot starts reading from the beginning and must be started by
         the linked Telegram again (Telegram does not let a bot write first)."""
         bot_id = bot_id_of(token)
@@ -168,7 +151,6 @@ class BotTable:
                 'token_enc': encrypt_token(token),
                 'username': info.get('username') or '',
                 'name': info.get('name') or '',
-                'delete_after_hours': delete_after_hours,
                 'updated_at': now,
             }
             if row is None:
@@ -178,14 +160,6 @@ class BotTable:
                     setattr(row, key, value)
                 if not same_bot:
                     row.update_offset, row.started, row.status = 0, False, {}
-            await db.commit()
-        return await self.get(user_id)
-
-    async def set_delete(self, user_id: str, hours: Optional[int]) -> Optional[BotModel]:
-        async with get_async_db_context() as db:
-            await db.execute(
-                update(TelegramBot).where(TelegramBot.user_id == user_id).values(delete_after_hours=hours, updated_at=time.time_ns())
-            )
             await db.commit()
         return await self.get(user_id)
 
