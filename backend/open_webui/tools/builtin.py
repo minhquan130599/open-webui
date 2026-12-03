@@ -24,7 +24,7 @@ from open_webui.env import (
 from open_webui.events import EVENTS, publish_event
 from open_webui.models.channels import Channel, ChannelMember, Channels
 from open_webui.models.chats import Chats, chat_search_content_query, chat_search_terms
-from open_webui.utils.search_words import first_position, query_words
+from open_webui.utils.search_words import first_position, nothing_found, query_words
 from open_webui.models.config import Config
 from open_webui.models.groups import Groups
 from open_webui.models.memories import Memories
@@ -1785,6 +1785,8 @@ async def search_chats(
     Search the user's previous chat conversations by title and message content,
     excluding the current chat. Helpful for finding details from earlier
     conversations when they are not already visible in the current context.
+    Previous chats include the assistant's earlier answers, which may be wrong: use them to know where to
+    look, and take project facts again from the project tools.
     Exact phrase matches are preferred, and descriptive keyword queries are
     supported.
 
@@ -2191,6 +2193,8 @@ async def search_channel_messages(
                 }
             )
 
+        if not results:
+            return JSONCodec.dumps({'messages': [], 'message': nothing_found('tin nhắn', query)}, ensure_ascii=False)
         return JSONCodec.dumps(results, ensure_ascii=False)
     except Exception as e:
         log.exception(f'search_channel_messages error: {e}')

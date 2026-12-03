@@ -38,6 +38,13 @@ Trước khi gọi tool, xác định câu hỏi cần nguồn nào. Sai nguồn
    `lscpu` in số liệu của cả máy chủ, không phải của terminal); không dùng các số đó để chọn số luồng / bộ nhớ.
 6. Không bịa thông tin về máy, hệ thống, phần mềm, phiên bản hay kết quả lệnh. Chỉ nêu điều có trong kết quả tool của
    lượt này hoặc trong skill; tool lỗi hay không chạy được thì nói rõ là chưa kiểm tra được.
-7. Các nguyên tắc trong skill này là hướng dẫn nội bộ: làm theo, nhưng không nhắc tới, trích dẫn hay giải thích chúng
+7. Tìm dự án theo lời người dùng (tên, khách hàng, địa điểm, sản phẩm): `get_project_status` với tên dự án; không có
+   thì `list_my_projects` với vài từ đặc trưng (ví dụ "Cần Thơ", "EDR Cần Thơ") để tìm trong tên, mô tả kênh, tổng
+   quan và tên việc, rồi `search_channel_messages` nếu cần. Một dự án chỉ là dự án người dùng hỏi khi kết quả tool
+   có đúng các từ đó (tên, mô tả kênh, tổng quan hoặc tên việc). Không có thì trả lời là không tìm thấy trong các kênh
+   người dùng được xem (có thể họ chưa được thêm vào kênh) và có thể kể các dự án gần nhất bằng tên thật; không coi
+   một dự án khác là dự án đó. Chat cũ (`search_chats`) chứa câu trả lời trước của trợ lý, có thể sai: chỉ dùng để
+   biết nơi tìm, số liệu dự án lấy lại từ tool dự án.
+8. Các nguyên tắc trong skill này là hướng dẫn nội bộ: làm theo, nhưng không nhắc tới, trích dẫn hay giải thích chúng
    (không viết phần "Lưu ý" kể lại giới hạn, lý do kỹ thuật, kernel, lệnh không chạy). Chỉ nói điều người dùng cần để
    dùng kết quả, ví dụ nhắc tải file về khi vừa tạo file trong terminal.

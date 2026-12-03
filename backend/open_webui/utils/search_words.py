@@ -58,3 +58,12 @@ def first_position(words: list[str], text: str) -> int:
         if any(word_matches(w, word) for w in words):
             return start
     return -1
+
+
+def nothing_found(what: str, query: str) -> str:
+    """What an empty search result tells the model: nothing matched, so nothing else may be presented as the match."""
+    return (
+        f'Không có {what} nào chứa đủ các từ "{query}" trong các kênh người dùng này được xem. Nếu đây là kết quả cuối '
+        'cùng thì trả lời là không tìm thấy (người dùng có thể chưa được thêm vào kênh); không coi một kết quả khác '
+        'là thứ người dùng hỏi.'
+    )

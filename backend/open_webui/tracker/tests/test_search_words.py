@@ -85,3 +85,10 @@ def test_project_found_by_channel_description():
 def test_described_shows_channel_description():
     assert _described(SimpleNamespace(description='EDR - Công an TP Hà Nội')) == ' | mô tả kênh: EDR - Công an TP Hà Nội'
     assert _described(SimpleNamespace(description='')) == ''
+
+
+def test_empty_search_says_nothing_matched():
+    from open_webui.utils.search_words import nothing_found
+
+    note = nothing_found('dự án', 'EDR Cần Thơ')
+    assert '"EDR Cần Thơ"' in note and 'không tìm thấy' in note

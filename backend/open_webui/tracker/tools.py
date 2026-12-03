@@ -17,7 +17,7 @@ from open_webui.tracker.schema import load_state, normalize_key
 from open_webui.tracker.service import TZ, build_channel_context
 from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX
 from open_webui.utils.json_codec import JSONCodec
-from open_webui.utils.search_words import matches_all, query_words
+from open_webui.utils.search_words import matches_all, nothing_found, query_words
 
 log = logging.getLogger(__name__)
 
@@ -145,7 +145,18 @@ async def _resolve_project(project: str, user_id: str, chat_id: Optional[str] = 
             {'error': 'Ambiguous project', 'candidates': [{'id': c.id, 'name': c.name} for c in candidates[:10]]},
             ensure_ascii=False,
         )
-    return None, JSONCodec.dumps({'error': 'Project not found'})
+    return None, JSONCodec.dumps(
+        {
+            'error': 'Project not found',
+            'message': (
+                f'Không có dự án tên "{project}" trong các kênh người dùng này được xem. Có thể tìm bằng từ khóa '
+                '(khách hàng, địa điểm, sản phẩm) với list_my_projects(query=...) hoặc search_channel_messages. '
+                'Vẫn không có thì trả lời là không tìm thấy (người dùng có thể chưa được thêm vào kênh); '
+                'không thay bằng một dự án khác.'
+            ),
+        },
+        ensure_ascii=False,
+    )
 
 
 async def get_project_timeline(
@@ -311,6 +322,8 @@ async def list_my_projects(
                     **({'matching_items': matching[channel.id]} if matching.get(channel.id) else {}),
                 }
             )
+        if query and not projects:
+            return JSONCodec.dumps({'projects': [], 'message': nothing_found('dự án', query)}, ensure_ascii=False)
         return JSONCodec.dumps(projects[:100], ensure_ascii=False)
     except Exception as e:
         log.exception(f'list_my_projects error: {e}')

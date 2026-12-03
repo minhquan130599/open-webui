@@ -30,6 +30,8 @@ Summarize the conversation history that will be compacted out of the active chat
 - Preserve files, artifacts, tool results, and code changes that matter going forward.
 - Preserve the current task state, unresolved questions, and next steps.
 - Be factual and specific. Do not invent details.
+- Keep apart what tool results and documents showed and what the assistant concluded from them. State an assistant
+  claim that no tool result supports, or that the user disputed, as an unverified claim of the assistant, not as fact.
 - Keep the summary concise, but complete enough for the assistant to continue without the removed messages.
 
 ### Previous Summary:
