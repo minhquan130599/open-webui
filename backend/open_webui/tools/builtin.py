@@ -24,6 +24,7 @@ from open_webui.env import (
 from open_webui.events import EVENTS, publish_event
 from open_webui.models.channels import Channel, ChannelMember, Channels
 from open_webui.models.chats import Chats, chat_search_content_query, chat_search_terms
+from open_webui.utils.search_words import first_position, query_words
 from open_webui.models.config import Config
 from open_webui.models.groups import Groups
 from open_webui.models.memories import Memories
@@ -2116,7 +2117,9 @@ async def search_channel_messages(
 ) -> str:
     """
     Search messages in channels the user is a member of, including thread replies.
-    Helpful for finding prior team/channel discussion.
+    Helpful for finding prior team/channel discussion. A message matches when it contains every word of the query,
+    in any order, ignoring case and Vietnamese accents ("EDR Cần Thơ" finds "EDR cho CATP Cần Thơ"); use a few
+    distinctive words, not a whole sentence.
     When called from inside a channel, only messages of that channel are searched.
 
     :param query: The search query to find matching messages
@@ -2161,17 +2164,17 @@ async def search_channel_messages(
             limit=count,
         )
 
+        words = query_words(query)
         results = []
         for msg in matching_messages:
             channel = channel_map.get(msg.channel_id)
 
-            # Extract snippet around the match
+            # Extract snippet around the first query word found (accents ignored)
             content = msg.content or ''
-            lower_query = query.lower()
-            idx = content.lower().find(lower_query)
+            idx = first_position(words, content)
             if idx != -1:
                 start = max(0, idx - 50)
-                end = min(len(content), idx + len(query) + 100)
+                end = min(len(content), idx + 150)
                 snippet = ('...' if start > 0 else '') + content[start:end] + ('...' if end < len(content) else '')
             else:
                 snippet = content[:150] + ('...' if len(content) > 150 else '')

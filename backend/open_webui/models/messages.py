@@ -39,6 +39,11 @@ class MessageReaction(Base):
     created_at = Column(BigInteger)
 
 
+# Message search reads at most this many of the newest messages of the user's channels, in batches.
+MESSAGE_SEARCH_SCAN = 20000
+MESSAGE_SEARCH_BATCH = 500
+
+
 class MessageReactionModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -831,22 +836,33 @@ class MessageTable:
         limit: int = 10,
         db: Optional[AsyncSession] = None,
     ) -> list[MessageModel]:
-        """Search messages in specified channels by content."""
-        async with get_async_db_context(db) as db:
-            stmt = select(Message).filter(
-                Message.channel_id.in_(channel_ids),
-                Message.content.ilike(f'%{query}%'),
-            )
+        """Search messages in specified channels, newest first.
 
+        A message matches when it has every word of the query, in any order, ignoring case and Vietnamese accents
+        ("EDR Cần Thơ" finds "EDR cho CATP Cần Thơ"). Accents cannot be ignored in SQL without extensions, so
+        messages are read newest first in batches and matched here, up to MESSAGE_SEARCH_SCAN messages.
+        """
+        from open_webui.utils.search_words import matches_all, query_words
+
+        words = query_words(query)
+        if not words or not channel_ids:
+            return []
+        found: list[MessageModel] = []
+        async with get_async_db_context(db) as db:
+            stmt = select(Message).filter(Message.channel_id.in_(channel_ids))
             if start_timestamp:
                 stmt = stmt.filter(Message.created_at >= start_timestamp)
             if end_timestamp:
                 stmt = stmt.filter(Message.created_at <= end_timestamp)
+            stmt = stmt.order_by(Message.created_at.desc(), Message.id)
 
-            stmt = stmt.order_by(Message.created_at.desc()).limit(limit)
-            result = await db.execute(stmt)
-            messages = result.scalars().all()
-            return [MessageModel.model_validate(msg) for msg in messages]
+            for offset in range(0, MESSAGE_SEARCH_SCAN, MESSAGE_SEARCH_BATCH):
+                result = await db.execute(stmt.offset(offset).limit(MESSAGE_SEARCH_BATCH))
+                batch = result.scalars().all()
+                found += [MessageModel.model_validate(m) for m in batch if matches_all(words, m.content or '')]
+                if len(found) >= limit or len(batch) < MESSAGE_SEARCH_BATCH:
+                    break
+        return found[:limit]
 
 
 Messages = MessageTable()

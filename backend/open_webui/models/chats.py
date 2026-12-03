@@ -5,7 +5,6 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from copy import deepcopy
 import logging
-import re
 import time
 import uuid
 from typing import Any, Literal
@@ -58,7 +57,12 @@ def chat_search_content_query(text: str) -> str:
 
 
 def chat_search_terms(text: str) -> list[str]:
-    return list(dict.fromkeys(re.findall(r'[a-z0-9]+', text.lower())))[:12]
+    """Words of a chat search query, keeping accented letters ("dự án cần thơ" -> dự, án, cần, thơ).
+
+    Single letters are dropped: every word must be found in the chat, and a lone letter is found in almost every chat.
+    """
+    words = ''.join(ch if ch.isalnum() else ' ' for ch in (text or '').lower()).split()
+    return list(dict.fromkeys(word for word in words if len(word) > 1))[:12]
 
 
 def chat_message_list(chat: dict) -> list:

@@ -17,8 +17,27 @@ from open_webui.tracker.schema import load_state, normalize_key
 from open_webui.tracker.service import TZ, build_channel_context
 from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX
 from open_webui.utils.json_codec import JSONCodec
+from open_webui.utils.search_words import matches_all, query_words, text_words
 
 log = logging.getLogger(__name__)
+
+
+def _described(channel) -> str:
+    """The channel description (customer, place…) shown next to the project name, when it has one."""
+    description = (getattr(channel, 'description', None) or '').strip()
+    return f' | mô tả kênh: {description}' if description else ''
+
+
+def project_matches(words: list[str], channel, state) -> tuple[bool, list[str]]:
+    """Whether a project has every query word in its name, description, overview or work item names (accents and
+    order ignored), and the names of the work items that have every word themselves (at most 10)."""
+    if not words:
+        return False, []
+    names = [item.ten for item in state.hang_muc if item.ten]
+    items = [name for name in names if matches_all(words, name)][:10]
+    text = ' '.join([channel.name or '', getattr(channel, 'description', None) or '', state.tong_quan or '', *names])
+    have = text_words(text)
+    return all(any(h.startswith(w) for h in have) for w in words), items
 
 
 async def _accessible_channels(user_id: str, chat_id: Optional[str] = None) -> list:
@@ -93,11 +112,11 @@ async def get_project_status(
             )
             text = '\n\n'.join(part for part, _ in reports.render_parts(data))
             return (
-                f'Dự án: {match.name} (id: {match.id}) | {data.period_label}\n\n{text}\n\n'
+                f'Dự án: {match.name} (id: {match.id}){_described(match)} | {data.period_label}\n\n{text}\n\n'
                 + await freshness_note([match.id])
             )
         return (
-            f'Dự án: {match.name} (id: {match.id})\n\n'
+            f'Dự án: {match.name} (id: {match.id}){_described(match)}\n\n'
             + await build_channel_context(match.id)
             + '\n\n'
             + await freshness_note([match.id])
@@ -241,7 +260,9 @@ async def list_my_projects(
     List projects (channels) the user can access with a short status: overview, number of work items,
     blocked items, overdue items and risks. Use it for questions spanning several projects.
 
-    :param query: Optional text to filter project names
+    :param query: Optional words to find (customer, place, product, project code…). A project matches when its
+        name, description, overview or work item names contain every word, in any order, ignoring accents.
+        Matching work items are listed in "matching_items".
     :param only_with_issues: If true, only return projects with blocked/overdue items or high risks
     :return: JSON list of projects with their short status
     """
@@ -250,17 +271,24 @@ async def list_my_projects(
 
     try:
         channels = await _accessible_channels(__user__.get('id'), __chat_id__)
-        if query:
-            key = normalize_key(query)
-            channels = [c for c in channels if key in normalize_key(c.name)]
-
         states = {s.channel_id: s for s in await Trackers.get_states([c.id for c in channels])}
+        loaded = [(c, load_state(states[c.id].state if c.id in states else None)) for c in channels]
+        words = query_words(query or '')
+        matching = {}
+        if query:
+            found = []
+            for channel, state in loaded:
+                hit, items = project_matches(words, channel, state)
+                if hit:
+                    found.append((channel, state))
+                    matching[channel.id] = items
+            loaded = found
+
         today = format_time(time.time_ns(), TZ)[:10]
 
         projects = []
-        for channel in channels:
+        for channel, state in loaded:
             row = states.get(channel.id)
-            state = load_state(row.state if row else None)
             blocked = [i.ten for i in state.hang_muc if i.trang_thai == 'bi_chan']
             overdue = [i.ten for i in state.hang_muc if i.han and i.han < today and i.trang_thai != 'hoan_thanh']
             high_risks = [r.noi_dung for r in state.rui_ro if r.muc_do == 'cao']
@@ -270,6 +298,7 @@ async def list_my_projects(
                 {
                     'id': channel.id,
                     'name': channel.name,
+                    **({'description': channel.description} if getattr(channel, 'description', None) else {}),
                     'overview': state.tong_quan,
                     'work_items': len(state.hang_muc),
                     'done': sum(1 for i in state.hang_muc if i.trang_thai == 'hoan_thanh'),
@@ -278,6 +307,7 @@ async def list_my_projects(
                     'high_risks': high_risks,
                     'updated_at': format_time(row.processed_at, TZ) if row and row.processed_at else None,
                     'pending_messages': row.pending_count if row else 0,
+                    **({'matching_items': matching[channel.id]} if matching.get(channel.id) else {}),
                 }
             )
         return JSONCodec.dumps(projects[:100], ensure_ascii=False)
