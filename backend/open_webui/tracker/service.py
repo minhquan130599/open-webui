@@ -444,7 +444,7 @@ def _changes_before_their_items(delta, state, ref_map: dict[str, str], group: li
 def _covered_refs(delta, needed: list[str]) -> set[str]:
     """The messages the answer gives an outcome: a source of anything it wrote, or a message it says has no work.
     With one message, whatever the answer wrote is about it (its sources are filled in the same way later)."""
-    covered = set(delta.khong_viec)
+    covered = set(delta.khong_viec) | set(delta.chua_ro)
     entries = [*delta.hang_muc_moi, *delta.cap_nhat, *delta.rut, *delta.quyet_dinh_moi, *(delta.rui_ro or []),
                *(delta.viec_tiep_theo or []), *delta.vai_tro_moi]
     for entry in entries:
@@ -487,6 +487,7 @@ async def _cover_messages(
     delta.quyet_dinh_moi += [d for d in again.quyet_dinh_moi if about_missing(d)]
     delta.vai_tro_moi += [r for r in again.vai_tro_moi if about_missing(r)]
     delta.khong_viec.update({ref: why for ref, why in again.khong_viec.items() if ref in wanted})
+    delta.chua_ro.update({ref: info for ref, info in again.chua_ro.items() if ref in wanted})
     if len(missing) == 1:  # one message asked about: it is the source of what the second answer wrote
         for entry in [*delta.hang_muc_moi, *delta.cap_nhat]:
             if not entry.nguon:

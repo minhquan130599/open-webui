@@ -585,7 +585,7 @@ class ItemMerge(BaseModel):
 
 _OWNER_TYPES = {'none': 'khong_ro', 'named': 'ten', 'role': 'chuc_vu', 'everyone': 'ca_nhom', 'self': 'tu_nhan'}
 _RELATIONS = {'same': 'cung_viec', 'repeat': 'lap_lai', 'reopen': 'mo_lai'}
-_ANSWER_KEYS = ('tasks', 'merge', 'withdraw', 'decisions', 'risks', 'next_steps', 'roles', 'ignore_files', 'no_task', 'summary',
+_ANSWER_KEYS = ('tasks', 'merge', 'withdraw', 'decisions', 'risks', 'next_steps', 'roles', 'ignore_files', 'no_task', 'unclear', 'summary',
                 'overview')
 
 
@@ -669,6 +669,10 @@ def from_answer(data):
         'bo_tep_trich': [str(f.get('quote') or '') if isinstance(f, dict) else '' for f in data.get('ignore_files') or []],
         'khong_viec': {str(k).strip(): str(v or '') for k, v in data['no_task'].items()}
         if isinstance(data.get('no_task'), dict) else None,
+        'chua_ro': {str(k).strip(): {'ly_do': str((v or {}).get('why') or '') if isinstance(v, dict) else str(v or ''),
+                                     'ids': [str(i) for i in ((v or {}).get('tasks') or [])] if isinstance(v, dict) else []}
+                    for k, v in data['unclear'].items()}
+        if isinstance(data.get('unclear'), dict) else None,
         'tom_tat_lo': data.get('summary') or '',
         'tong_quan': data.get('overview'),
     })
@@ -700,6 +704,7 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
  "roles": [{"role": "AM", "people": ["tên"], "replace": true, "source": ["m1"]}],
  "ignore_files": [{"file": "tên tệp", "quote": "câu nguyên văn trong tin nói tệp này không phải đầu việc / không cần theo dõi"}],
  "no_task": {"m2": "vì sao tin này không tạo hay đổi việc nào (chào hỏi, hỏi đáp, đã ghi ở tin khác...)"},
+ "unclear": {"m3": {"why": "tin báo thay đổi (tiến độ, trạng thái, hạn…) cho một việc đang có nhưng không rõ là việc nào", "tasks": ["id các việc có thể"]}},
  "summary": "1-3 câu về các tin mới",
  "overview": "1-3 câu, only when the overall situation changed"}"""
 
@@ -731,6 +736,9 @@ class StateDelta(BaseModel):
     # Messages the model says create or change no work, with why (service._cover_messages: every message has an
     # outcome, a message with none is asked about again).
     khong_viec: dict[str, str] = Field(default_factory=dict)
+    # Messages that change some listed work without saying which ({ref: {'ly_do', 'ids'}}): they wait for a manager
+    # with the possible items (check_delta), instead of being dropped as "no task".
+    chua_ro: dict[str, dict] = Field(default_factory=dict)
     # Filled by apply_delta: items a message asked to cancel ({'id', 'ly_do', 'nguon'}); the service moves them to the
     # waiting list for a manager to confirm (deleting them there) or to add back.
     huy: list[dict] = Field(default_factory=list)

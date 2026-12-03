@@ -295,7 +295,7 @@ async def check_delta(
         log.warning('Tracker check: %d proposals in %s, only %d checked', len(todo), channel, CHECK_MAX)
         counts['kiem_tra_bo_qua'] = counts.get('kiem_tra_bo_qua', 0) + len(todo) - CHECK_MAX
         todo = todo[:CHECK_MAX]
-    if not todo:
+    if not todo and not getattr(delta, 'chua_ro', None):
         return []
     semaphore = asyncio.Semaphore(CHECK_PARALLEL)
     record: list[dict] = []
@@ -399,6 +399,16 @@ async def check_delta(
     # one entry per message, named after the items it might change, the message in the details.
     kept_new = [n for n in [*delta.hang_muc_moi, *become_new] if id(n) not in drop_new]
     recorded.update(r for n in kept_new for r in n.nguon)
+    # Messages the update model says change some listed work without saying which: the possible items, for a manager.
+    for ref, info in (getattr(delta, 'chua_ro', None) or {}).items():
+        if ref not in readable:
+            continue
+        items = [items_by_id[i] for i in info.get('ids') or [] if i in items_by_id]
+        why = str(info.get('ly_do') or '')[:160]
+        guesses = unclear.setdefault((ref,), [])
+        for item in items or [None]:
+            guesses.append((item.ten if item else 'một việc đang có', why, list(item.phu_trach) if item else []))
+        counts['tin_khong_ro_viec'] = counts.get('tin_khong_ro_viec', 0) + 1
     for refs, guesses in unclear.items():
         if refs and set(refs) <= recorded:
             counts['kiem_tra_bo_thay_doi'] = counts.get('kiem_tra_bo_thay_doi', 0) + 1

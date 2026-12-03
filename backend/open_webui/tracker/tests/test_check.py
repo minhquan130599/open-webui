@@ -291,3 +291,15 @@ def test_the_values_of_a_change_are_judged_on_the_message_alone():
     finally:
         llm.generate_text = real
     assert len(prompts) == 1 and other.cap_nhat == []
+
+
+def test_an_update_of_unclear_work_waits_with_the_possible_items():
+    # pentest-bộ-tài-chính M9 "cập nhật trạng thái task đang thực hiện 50%": the model could not tell which task and
+    # put it in "no task", the update was lost. "unclear" sends it to the waiting list with the possible items.
+    from open_webui.tracker.schema import from_answer
+
+    delta = from_answer({'unclear': {'m1': {'why': 'không nêu task nào', 'tasks': ['i14', 'zz']}}})
+    assert delta.chua_ro == {'m1': {'ly_do': 'không nêu task nào', 'ids': ['i14', 'zz']}}
+    pending, counts, record = _run(delta, {}, items=[M14])
+    assert len(pending) == 1 and 'Note lại tiến độ các deal đang follow' in pending[0]['ten']
+    assert counts['tin_khong_ro_viec'] == 1
