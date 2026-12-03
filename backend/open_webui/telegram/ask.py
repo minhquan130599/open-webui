@@ -222,33 +222,36 @@ async def answer_in_channel(request, channel, message, user: UserModel) -> list[
     return collected
 
 
-K9_NAMES = ('@k9', '/k9', '/knight')  # typed or picked from the menu ("/k9@ten_bot")
+K9_NAMES = ('@k9', '@knight')  # the words that call Knight in a message
 
 
 def k9_question(text: str) -> Optional[str]:
-    """The question when the message starts with /k9, /knight (also "/k9@ten_bot") or @k9; '' when nothing follows;
-    None when the message does not start with them."""
+    """The question when the message starts with @k9 or @knight; '' when nothing follows; None otherwise."""
     parts = (text or '').strip().split(maxsplit=1)
-    if not parts:
-        return None
-    head = parts[0].lower()
-    if not (head in K9_NAMES or (head.startswith(('/k9@', '/knight@')))):
+    if not parts or parts[0].lower().rstrip(',:') not in K9_NAMES:
         return None
     return parts[1].strip() if len(parts) > 1 else ''
 
 
 def call_k9(text: str, call: str) -> tuple[str, int]:
-    """Each word "@k9" in a channel message becomes the mention that calls the AI (Telegram has no account @k9, so
-    it is not a mention entity). Returns (text, times called)."""
-    if not call:
-        return text, 0
+    """Each word "@k9" or "@knight" left in a channel message becomes the mention that calls the AI (Telegram has no
+    account @k9, so it is not a mention entity). Returns (text, times called)."""
+    total = 0
+    if call:
+        for name in K9_NAMES:
+            text, n = _replace_word(text, name, call)
+            total += n
+    return text, total
+
+
+def _replace_word(text: str, word: str, call: str) -> tuple[str, int]:
     out, count, i, lower = [], 0, 0, text.lower()
     while True:
-        j = lower.find('@k9', i)
+        j = lower.find(word, i)
         if j < 0:
             out.append(text[i:])
             break
-        end = j + 3
+        end = j + len(word)
         before_ok = j == 0 or text[j - 1].isspace()
         after_ok = end == len(text) or not (text[end].isalnum() or text[end] == '_')
         if before_ok and after_ok:

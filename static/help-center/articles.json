@@ -623,7 +623,7 @@
 				},
 				{
 					"title": "Gọi Knight trong kênh",
-					"text": "Muốn Knight trả lời trong kênh: gõ / rồi bấm /k9 trong danh sách lệnh Telegram gợi ý; bot mở ô \"Câu hỏi cho Knight?\", gõ câu hỏi rồi gửi. Gõ thẳng \"/k9 câu hỏi\", \"@k9 câu hỏi\" hoặc \"@Knight câu hỏi\" trong tin cũng được. Telegram không tự gợi ý @Knight khi gõ @ (Telegram chỉ gợi ý tài khoản Telegram, còn Knight là trợ lý trong NCS AI). Ngoài kênh, /k9 hỏi Knight trực tiếp như /chat. Câu trả lời được đăng trong kênh và gửi về Telegram. Trả lời (reply) vào câu trả lời của Knight để hỏi tiếp trong cùng luồng."
+					"text": "Muốn Knight trả lời: gõ \"@k9 câu hỏi\" hoặc \"@Knight câu hỏi\" trong tin. Trong kênh, câu hỏi được đăng vào kênh và Knight trả lời trong kênh; ngoài kênh, Knight trả lời trực tiếp như /chat. Gõ riêng \"@k9\" thì bot mở ô \"Câu hỏi cho Knight?\" để gõ câu hỏi. Telegram không tự gợi ý @Knight hay @k9 khi gõ @ (Telegram chỉ gợi ý tài khoản Telegram, còn Knight là trợ lý trong NCS AI). Câu trả lời được gửi về Telegram. Trả lời (reply) vào câu trả lời của Knight để hỏi tiếp trong cùng luồng."
 				},
 				{
 					"title": "Nút hỏi nhanh về tiến độ kênh",

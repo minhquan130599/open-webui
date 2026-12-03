@@ -89,18 +89,18 @@ def test_asking_directly_carries_who_the_user_is_like_the_web():
     assert bare['system'].startswith('Người dùng đang hỏi') and bare['params'] == {}
 
 
-def test_k9_command_and_at_k9_call_knight():
-    # Telegram cannot suggest "@Knight" (not a Telegram account); "/" lists /k9. A bare /k9 opens a reply box.
+def test_at_k9_and_at_knight_call_knight():
+    # Telegram cannot suggest "@Knight" (not a Telegram account): "@k9 câu hỏi" or "@Knight câu hỏi"; a bare @k9
+    # opens a reply box. There is no /k9 command.
     from open_webui.telegram import bot
 
-    assert ask.k9_question('/k9 tiến độ dự án thế nào?') == 'tiến độ dự án thế nào?'
-    assert ask.k9_question('/k9@ncs_bot  việc quá hạn ') == 'việc quá hạn'
-    assert ask.k9_question('/knight việc quá hạn') == 'việc quá hạn'
-    assert ask.k9_question('@K9 có gì mới') == 'có gì mới'
-    assert ask.k9_question('/k9') == '' and ask.k9_question('cập nhật việc') is None
-    assert 'k9' in [c for c, _ in bot.COMMANDS]
+    assert ask.k9_question('@k9 tiến độ dự án thế nào?') == 'tiến độ dự án thế nào?'
+    assert ask.k9_question('@Knight, việc quá hạn') == 'việc quá hạn'
+    assert ask.k9_question('@K9') == ''
+    assert ask.k9_question('/k9 việc quá hạn') is None and ask.k9_question('cập nhật việc') is None
+    assert not [c for c, _ in bot.COMMANDS if c in ('k9', 'knight')]
     call = '<@M:Knight|Knight>'
-    assert ask.call_k9('nhờ @k9 tóm tắt, cả @K9.', call) == (f'nhờ {call} tóm tắt, cả {call}.', 2)
+    assert ask.call_k9('nhờ @k9 tóm tắt, cả @Knight.', call) == (f'nhờ {call} tóm tắt, cả {call}.', 2)
     assert ask.call_k9('email a@k9x.vn và @k99', call) == ('email a@k9x.vn và @k99', 0)
 
 
