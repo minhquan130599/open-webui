@@ -990,3 +990,22 @@ def test_a_status_replaced_by_blocked_keeps_the_copied_sentence_as_the_blocker()
               'cau_trang_thai': 'EDR của NCS đang không chạy real-time'}
     check._drop_unconfirmed(entry, answer, ['la_viec', 'trang_thai', 'trang_thai_tin', 'cau_trang_thai'], {}, ['m1'], readable)
     assert (entry.trang_thai, entry.vuong_mac) == ('bi_chan', 'EDR của NCS đang không chạy real-time')
+
+
+def test_closed_items_from_the_same_message_are_shown_as_twins_of_its_new_work():
+    # soc-quang-ninh: the edited M10 read again wrote "Lấy log access UBND (4 máy)" as new work, beside the item it
+    # had made and that M11/M12 closed; that closed item is offered as the work it may be (the model says if it is).
+    import asyncio
+
+    from open_webui.tracker import service
+    from open_webui.tracker.schema import NewItem, ProjectState
+
+    archive = {
+        'a42e5a30': {'id': 'a42e5a30', 'ten': 'Lấy log access tại UBND (4 máy)', 'nguon': ['msg:x10'], 'archived_at': 1764547200 * 10**9},
+        'b0000001': {'id': 'b0000001', 'ten': 'Việc của tin khác', 'nguon': ['msg:x2']},
+    }
+    new = NewItem(ten='Lấy log access UBND (4 máy)', nguon=['m3'])
+    found = asyncio.run(service._twins(ProjectState(), archive, {'m3': 'msg:x10'})([new]))
+    shown = found[id(new)]
+    assert [i.id for i in shown] == ['a42e5a30'] and shown[0].chi_tiet[0].startswith('đã đóng ngày ')
+    assert asyncio.run(service._twins(ProjectState())([new])) == {}

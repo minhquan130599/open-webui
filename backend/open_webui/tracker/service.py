@@ -521,12 +521,27 @@ cho các tin này, cùng mẫu JSON."""
 TWIN_MIN_WORDS = 2  # without embeddings: words a new item shares with an open item for it to be shown
 
 
-def _twins(state):
+def _twins(state, archive: Optional[dict] = None, ref_map: Optional[dict] = None):
     """For the check: the open items closest in meaning to each proposed new item (relevance.nearest, else shared
     words), shown so the model can say a new item is one of them (check.trung_voi), and the other new items of the same
     answer closest to it: a plan sent again later in the same batch wrote its steps as new work beside the steps of the
     first plan, and with no listed item to match, nothing asked whether they were one work (cahn26124: "PH04 phát hành
-    công văn…" of M6 and "Khách hàng hành công văn…" of M15, two items). Only chooses what is shown."""
+    công văn…" of M6 and "Khách hàng hành công văn…" of M15, two items). Also the closed items written from the same
+    message (archive: id -> archived entry; ref_map: m1.. -> msg:…): an edited message read again wrote its work once
+    more as new, beside the items it had made and that were closed since (soc-quang-ninh M10 "Lấy log access UBND",
+    done in M11/M12). Only chooses what is shown."""
+    by_message: dict[str, list] = {}
+    for entry in (archive or {}).values():
+        for source in entry.get('nguon') or []:
+            if str(source).startswith('msg:'):
+                by_message.setdefault(source, []).append(entry)
+
+    def closed_from(new) -> list:
+        entries = {e['id']: e for ref in new.nguon for e in by_message.get((ref_map or {}).get(ref, ''), [])}
+        return [WorkItem(id=e['id'], ten=str(e.get('ten') or ''), trang_thai='hoan_thanh', nguon=list(e.get('nguon') or []),
+                         chi_tiet=[f'đã đóng{_closed_day(e)}', *(e.get('chi_tiet') or [])], tao_luc=e.get('tao_luc'))
+                for e in entries.values()]
+
     async def nearest(queries: list[str], texts: list[str], k: int) -> list[list[int]]:
         from open_webui.tracker.schema import _words
 
@@ -561,9 +576,18 @@ def _twins(state):
             for a in news:
                 found[id(a)] += [b for b in news if b is not a and set(a.nguon) & set(b.nguon)
                                  and all(b is not x for x in found[id(a)])]
+        for n in news:
+            found[id(n)] += closed_from(n)
         return {k: v for k, v in found.items() if v}
 
     return twins
+
+
+def _closed_day(entry: dict) -> str:
+    import datetime
+
+    when = entry.get('archived_at')
+    return f' ngày {datetime.datetime.fromtimestamp(when / 1e9).strftime("%d/%m/%Y")}' if when else ''
 
 
 def _item_sources(channel_id: str, items_by_id: dict, readable: dict):
@@ -1551,7 +1575,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             sources = _item_sources(channel_id, items_by_id, readable)
             pending += await check.check_delta(
                 channel.name, delta, readable, ref_map, items_by_id, day, counts, answers,
-                reread=rejected, recorded_out=first_recorded, item_sources=sources, neighbours=_twins(state),
+                reread=rejected, recorded_out=first_recorded, item_sources=sources, neighbours=_twins(state, archive_by_id, ref_map),
                 closed=_closed_names(archive_by_id),
             )
             if rejected:
