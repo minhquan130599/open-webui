@@ -708,8 +708,11 @@ async def _second_look(
             if not isinstance(work, dict) or not str(work.get('ten') or '').strip():
                 continue
             # Names kept only when written in the message (the manager assigns; nobody is assigned here).
+            # The sender counts as written: a report of the sender's own work names nobody (cahn_ttanm M7 "khắc phục
+            # lỗi ổ cứng SIEM" by Nguyễn Huy Hoàng).
+            written = folded + f' {normalize_key(message.user_name)} '
             people = [str(n).strip() for n in work.get('nguoi') or []
-                      if str(n).strip() and f' {normalize_key(str(n))} ' in folded]
+                      if str(n).strip() and f' {normalize_key(str(n))} ' in written]
             due = str(work.get('han') or '').strip()
             out.append(PendingItem(
                 id=new_item_id(), ten=_clip_text(str(work['ten']), 160), chua_giao=True,
