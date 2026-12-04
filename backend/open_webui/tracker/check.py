@@ -586,6 +586,11 @@ def _join_same_new(news: list, same_new: dict, dropped: set, readable: dict) -> 
         into.nguon = list(dict.fromkeys([*into.nguon, *later.nguon]))
         into.chi_tiet = list(dict.fromkeys([*into.chi_tiet, *later.chi_tiet]))
         into.phoi_hop = list(dict.fromkeys([*into.phoi_hop, *later.phoi_hop]))
+        senders = list(dict.fromkeys(readable[r].user_name for r in later.nguon if r in readable and readable[r].user_name))
+        if later.giao_cho is not None and str(later.giao_cho.kieu or '').lower() == 'tu_nhan' and len(senders) == 1:
+            # "The sender does it" is the later message's sender: once joined, the item's first message has another
+            # sender (hcm-bd4-prj-nonbca-26: Nhân's own report joined into Dương's request made Dương the owner).
+            later.giao_cho = later.giao_cho.model_copy(update={'kieu': 'ten', 'ten': senders})
         for field in JOINED_VALUES:
             if getattr(later, field) is not None:
                 setattr(into, field, getattr(later, field))

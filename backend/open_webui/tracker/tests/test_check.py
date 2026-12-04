@@ -966,3 +966,15 @@ def test_a_cancel_request_is_not_asked_as_a_status_and_a_written_100_percent_don
     assert not any('→ trang_thai' in p and 'Viết tài liệu' in p and 'Nâng cấp' not in p for p in seen)
     assert [c.trang_thai for c in delta.cap_nhat] == ['cancelled']
     assert edr.trang_thai == 'hoan_thanh' and not any('=== D1' in p for p in seen)
+
+
+def test_a_self_owner_joined_into_an_earlier_item_stays_the_later_sender():
+    readable = {
+        'm6': PromptMessage(id='a', created_at=NS, user_name='Hoàng Thị Thùy Dương', content='Đề nghị Nhân cập nhật ngày ký HOSE'),
+        'm8': PromptMessage(id='b', created_at=NS + 10**9, user_name='Lê Thành Nhân', content='Em đã cập nhật ngày ký dự kiến'),
+    }
+    first = NewItem(ten='Cập nhật ngày ký HOSE', nguon=['m6'], giao_cho=Assignment(ten=['Lê Thành Nhân']))
+    later = NewItem(ten='Cập nhật ngày ký dự kiến', nguon=['m8'], giao_cho=Assignment(kieu='tu_nhan'))
+    joined = check._join_same_new([first, later], {id(later): first}, set(), readable)
+    assert joined == {id(later)} and first.nguon == ['m6', 'm8']
+    assert (first.giao_cho.kieu, first.giao_cho.ten) == ('ten', ['Lê Thành Nhân'])
