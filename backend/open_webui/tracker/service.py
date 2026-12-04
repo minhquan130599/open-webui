@@ -582,14 +582,15 @@ def _item_sources(channel_id: str, items_by_id: dict, readable: dict):
 async def _reread_rejected(
     chat_messages: list[dict], delta, rejected: dict, readable: dict, ref_map: dict, refs: list[str],
     item_ids: list[str], state, archive_by_id: dict, channel_name: str, day: str, counts: dict, answers: list[dict],
-    screen=None, item_sources=None,
+    screen=None, item_sources=None, recorded_before: frozenset = frozenset(),
 ) -> list[dict]:
     """Messages whose only outcome was a change the check judged not about its item are read once more by the update
     model, told which reading was wrong: the message may give other work (a new task, another listed item), no work,
     or a change it does not say the item of. The second answer goes through the same check; what it confirms is added
     to the first answer. A message still without a confirmed outcome waits for a manager with the items it might change
     (as before this second reading). The model decides what a message means; code only routes the answers.
-    rejected: {message refs: [(item name, why, owners, item id)]} (check.check_delta reread). Returns waiting entries."""
+    rejected: {message refs: [(item name, why, owners, item id)]} (check.check_delta reread). recorded_before: messages
+    with a confirmed outcome in the first answer (read again too; they need no waiting entry). Returns waiting entries."""
     wanted = {ref for message_refs in rejected for ref in message_refs}
     wrong = chr(10).join(f'- {", ".join(message_refs)}: cập nhật cho việc #{item_id} "{name}" ({why})'
                        for message_refs, guesses in rejected.items() for name, why, _, item_id in guesses)
@@ -629,11 +630,13 @@ async def _reread_rejected(
         pending += await check.check_delta(
             channel_name, again, {r: readable[r] for r in wanted if r in readable}, ref_map,
             {i.id: i for i in state.hang_muc}, day, counts, answers, recorded_out=recorded, item_sources=item_sources,
+            closed=_closed_names(archive_by_id),
         )
         covered = recorded | set(again.chua_ro)  # a message the second answer calls unclear has its waiting entry
         delta.hang_muc_moi += again.hang_muc_moi
         delta.cap_nhat += again.cap_nhat
-    still = {message_refs: guesses for message_refs, guesses in rejected.items() if not set(message_refs) <= covered}
+    still = {message_refs: guesses for message_refs, guesses in rejected.items()
+             if not set(message_refs) <= covered | set(recorded_before)}
     pending += check.unclear_entries(still, readable, ref_map, day, set(), counts)
     counts['doc_lai_tin_bi_bac_ghi_nhan'] = counts.get('doc_lai_tin_bi_bac_ghi_nhan', 0) + len(wanted & recorded)
     return pending
@@ -782,6 +785,13 @@ def _withdraw(
         delta.cap_nhat = [c for c in delta.cap_nhat if c.id != item.id]
     delta.rut = []
     return removed
+
+
+def _closed_names(archive) -> dict:
+    """The closed items by id -> name, for the check (archive: id -> archived entry, or a set of ids)."""
+    if not isinstance(archive, dict):
+        return {}
+    return {i: str((e or {}).get('ten') or '') for i, e in archive.items()}
 
 
 def _closed_as_relations(delta, archive, open_items=()) -> None:
@@ -1516,16 +1526,19 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             # owner, deadline, status, progress and target item the model confirms are kept (check.py).
             checking = time.monotonic()
             rejected: dict = {}
+            first_recorded: set = set()
             items_by_id = {i.id: i for i in state.hang_muc}
             sources = _item_sources(channel_id, items_by_id, readable)
             pending += await check.check_delta(
                 channel.name, delta, readable, ref_map, items_by_id, day, counts, answers,
-                reread=rejected, item_sources=sources, neighbours=_twins(state),
+                reread=rejected, recorded_out=first_recorded, item_sources=sources, neighbours=_twins(state),
+                closed=_closed_names(archive_by_id),
             )
             if rejected:
                 pending += await _reread_rejected(
                     chat_messages, delta, rejected, readable, ref_map, refs, shown_ids, state, archive_by_id,
                     channel.name, day, counts, answers, screen, item_sources=sources,
+                    recorded_before=frozenset(first_recorded),
                 )
             llm.note_time('kiem_tra', time.monotonic() - checking)
             roles_now = assign.learned_roles(delta.vai_tro_moi, ref_sources, ref_map, ctx)

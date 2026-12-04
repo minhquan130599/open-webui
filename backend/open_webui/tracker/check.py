@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from open_webui.tracker import llm
-from open_webui.tracker.schema import NewItem, PendingItem, new_item_id
+from open_webui.tracker.schema import NewItem, PendingItem, WorkItem, new_item_id
 
 log = logging.getLogger(__name__)
 
@@ -610,6 +610,7 @@ def _waiting(title: str, refs: list[str], ref_map: dict, day: str, reason: str, 
 async def check_delta(
     channel: str, delta, readable: dict, ref_map: dict, items_by_id: dict, day: str, counts: dict, answers: list,
     reread: Optional[dict] = None, recorded_out: Optional[set] = None, item_sources=None, neighbours=None,
+    closed: Optional[dict] = None,
 ) -> list[dict]:
     """Ask about each proposed new item and change (see the module doc) and keep only what is confirmed.
     readable: ref -> PromptMessage of the messages read in this call. Returns waiting-list entries.
@@ -621,12 +622,16 @@ async def check_delta(
     reread: when given, a message whose only outcome was a change judged not about its item is not put on the waiting
     list here but returned in it ({refs: [(item name, why, owners, item id)]}), for the update model to read it again
     knowing that reading was wrong (service._reread_rejected). recorded_out receives the messages with a confirmed
-    outcome."""
+    outcome. closed: the closed items shown to the update model, id -> name: a change written on one of them is asked
+    whether the message is about that work (a message from before the closing then changes nothing)."""
     for entry in [*delta.hang_muc_moi, *delta.cap_nhat]:
         _progress_written(entry, readable, counts)
     todo = []
+    on_closed = []  # (new, closed item) the update model says are the closed work itself
     for new in delta.hang_muc_moi:
         if new.viec_cu:  # a closed item done again / reopened: apply_delta decides from the relation
+            if closed and new.viec_cu in closed and (new.quan_he or 'cung_viec') == 'cung_viec':
+                on_closed.append((new, WorkItem(id=new.viec_cu, ten=closed[new.viec_cu] or new.ten, trang_thai='hoan_thanh')))
             continue
         todo.append((new, None))
     kept_changes = []
@@ -656,7 +661,7 @@ async def check_delta(
         log.warning('Tracker check: %d proposals in %s, only %d checked', len(todo), channel, CHECK_MAX)
         counts['kiem_tra_bo_qua'] = counts.get('kiem_tra_bo_qua', 0) + len(todo) - CHECK_MAX
         todo = todo[:CHECK_MAX]
-    if not todo and not getattr(delta, 'chua_ro', None):
+    if not todo and not on_closed and not getattr(delta, 'chua_ro', None):
         return []
     record: list[dict] = []
     changed_ids = {item.id for _, item in todo if item is not None}
@@ -669,7 +674,7 @@ async def check_delta(
 
     same_new: dict = {}  # id(new item) -> the new item of an earlier message the check says it is
 
-    async def ask_all(pairs: list, look_for_twins: bool = False) -> list[tuple]:
+    async def ask_all(pairs: list, look_for_twins: bool = False, values: bool = True) -> list[tuple]:
         """(entry, item, refs, keys, answer) for each proposal, asked in two rounds of batched calls.
 
         A change is asked in two steps. Which item the message is about is judged with what the item is (name,
@@ -750,14 +755,14 @@ async def check_delta(
                 elif twin and twin in spec.get('new_twins', {}):
                     same_new[id(entry)] = spec['new_twins'][twin]
                 continue
-            values = [k for k in spec['keys'] if k not in IDENTITY_KEYS]
+            wanted = [k for k in spec['keys'] if k not in IDENTITY_KEYS] if values else []
             answer = identity.get(n)
-            if answer is None or not values or not _confirmed(answer, 'cung_viec'):
+            if answer is None or not wanted or not _confirmed(answer, 'cung_viec'):
                 continue
             target = (f'Tin này cập nhật việc đang có: {item.ten}. Chỉ đối chiếu các mục dưới đây với nội dung tin, '
                       'không với thông tin cũ của việc.\n')
             second.append(_Question(n, spec['refs'], target,
-                                    [l for l, k in zip(spec['lines'], spec['keys']) if k not in IDENTITY_KEYS], values))
+                                    [l for l, k in zip(spec['lines'], spec['keys']) if k not in IDENTITY_KEYS], wanted))
         found_all = {**found_new, **await _ask_questions(channel, second, readable)}
         out = []
         for n, spec in enumerate(specs):
@@ -770,15 +775,15 @@ async def check_delta(
                 out.append((entry, item, refs, keys, answer))
                 continue
             answer = identity.get(n)
-            values = [k for k in keys if k not in IDENTITY_KEYS]
-            if answer is None or not values or not _confirmed(answer, 'cung_viec'):
+            wanted = [k for k in keys if k not in IDENTITY_KEYS] if values else []
+            if answer is None or not wanted or not _confirmed(answer, 'cung_viec'):
                 out.append((entry, item, refs, [k for k in keys if k in IDENTITY_KEYS], answer))
                 continue
             found = found_all.get(n)
             if found is None:
                 # Values not readable: left as proposed, as for a check that could not be read at all.
-                found = {k: True for k in values}
-            merged = {**answer, **{k: found.get(k) for k in values},
+                found = {k: True for k in wanted}
+            merged = {**answer, **{k: found.get(k) for k in wanted},
                       'ly_do': ' | '.join(str(a.get('ly_do') or '') for a in (answer, found) if a.get('ly_do'))}
             out.append((entry, item, refs, keys, merged))
         return out
@@ -844,6 +849,18 @@ async def check_delta(
         _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
         keep_done(entry, entry.ten or item.ten, refs, answer)
         recorded.update(refs)
+
+    # A change written on a closed item: is the message about that work? (cat-lạng-sơn m2: "Phối hợp PA05 rà soát, hoàn
+    # thiện Báo cáo NCKT, hạn 20/12" written on the closed "Hỗ trợ PA05 hoàn thiện hồ sơ gửi thẩm định"; m1 lists them as
+    # two steps. Nothing asked, the message was from before the closing and the work was lost.) Not about it: the
+    # message is read again knowing that reading was wrong, like a change on the wrong open item.
+    for entry, item, refs, keys, answer in await ask_all(on_closed, values=False):
+        if not note(entry, item, refs, answer) or not _denied(answer, 'cung_viec'):
+            continue
+        drop_new.add(id(entry))
+        owners = list(entry.giao_cho.ten) if entry.giao_cho else []
+        rejected.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners, item.id))
+        counts['kiem_tra_khong_phai_viec_da_dong'] = counts.get('kiem_tra_khong_phai_viec_da_dong', 0) + 1
 
     # "Another work" splits the change off its item as new work, beside it: asked once more alone first, as "not
     # work" is (hcm-bd4-report-khcv: the to-do lines of M5 written on their items, "Xin chủ trương của PA05 Cà Mau" on
@@ -924,10 +941,13 @@ async def check_delta(
             guesses.append((item.ten if item else 'một việc đang có', why, list(item.phu_trach) if item else [], None))
         counts['tin_khong_ro_viec'] = counts.get('tin_khong_ro_viec', 0) + 1
     for refs, guesses in rejected.items():
-        if refs and set(refs) <= recorded:
-            counts['kiem_tra_bo_thay_doi'] = counts.get('kiem_tra_bo_thay_doi', 0) + 1
-        elif reread is not None:
+        if reread is not None:
+            # Read again even when the message has another confirmed outcome: a message of several tasks lost the one
+            # written on a wrong item (cat-lạng-sơn m2: one step done, the next step on a closed item). Without a second
+            # reading, a message with another outcome needs no waiting entry (service._reread_rejected keeps that).
             reread.setdefault(refs, []).extend(guesses)
+        elif refs and set(refs) <= recorded:
+            counts['kiem_tra_bo_thay_doi'] = counts.get('kiem_tra_bo_thay_doi', 0) + 1
         else:
             unclear.setdefault(refs, []).extend(guesses)
     if recorded_out is not None:

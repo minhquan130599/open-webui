@@ -874,3 +874,27 @@ def test_a_new_item_said_to_be_an_open_item_in_a_batch_is_joined_only_when_asked
         llm.generate_text = real
     assert daily.viec_cu is None and install.viec_cu == 's2'
     assert counts['kiem_tra_trung_hoi_lai_bo'] == 1 and counts['kiem_tra_trung_viec'] == 1
+
+
+def test_a_change_written_on_a_closed_item_is_asked_and_read_again_when_not_about_it():
+    # cat-lạng-sơn m2: one step done (a closed item) and "Phối hợp PA05 rà soát, hoàn thiện Báo cáo NCKT, hạn 20/12"
+    # written on the closed "Hỗ trợ PA05 hoàn thiện hồ sơ gửi thẩm định": asked, not about it, the message is read again
+    # although it has another outcome.
+    readable = _one_message('Gửi dự thảo NCKT: Hoàn thành. Phối hợp PA05 rà soát, hoàn thiện Báo cáo NCKT, hạn 20/12/2026')
+    done = NewItem(ten='Gửi dự thảo NCKT', viec_cu='c1', quan_he='cung_viec', trang_thai='hoan_thanh', nguon=['m1'])
+    wrong = NewItem(ten='Hỗ trợ PA05 hoàn thiện hồ sơ gửi thẩm định', viec_cu='c2', quan_he='cung_viec',
+                    han='2026-12-20', nguon=['m1'])
+    seen = []
+    real = llm.generate_text
+    llm.generate_text = _batch_fake({'Việc đang có: Gửi dự thảo NCKT': {'ly_do': '', 'cung_viec': True},
+                                     'Việc đang có: Hỗ trợ PA05': {'ly_do': 'bước khác', 'cung_viec': False}}, seen)
+    try:
+        counts, reread = {}, {}
+        asyncio.run(check.check_delta('cat', StateDelta(hang_muc_moi=[done, wrong]), readable, {'m1': 'msg:a'}, {},
+                                      '2026-12-02', counts, [], reread=reread,
+                                      closed={'c1': 'Gửi dự thảo NCKT', 'c2': 'Hỗ trợ PA05 hoàn thiện hồ sơ gửi thẩm định'}))
+    finally:
+        llm.generate_text = real
+    assert len(seen) == 1  # which item only: nothing to apply on a closed item, so no values round
+    assert reread == {('m1',): [('Hỗ trợ PA05 hoàn thiện hồ sơ gửi thẩm định', 'bước khác', [], 'c2')]}
+    assert counts['kiem_tra_khong_phai_viec_da_dong'] == 1
