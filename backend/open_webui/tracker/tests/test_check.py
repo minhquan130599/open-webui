@@ -263,7 +263,8 @@ def test_the_values_of_a_change_are_judged_on_the_message_alone():
         prompts.append(messages[-1]['content'])
         if 'Việc đang có:' in messages[-1]['content']:
             return json.dumps({'ly_do': 'cùng việc', 'cung_viec': True})
-        return json.dumps({'ly_do': '100% là xong', 'trang_thai': True, 'tien_do': True})
+        return json.dumps({'ly_do': '100% là xong', 'trang_thai': True, 'tien_do': True,
+                           'cau_xong': 'Trạng thái và tiến độ: Chưa bắt đầu - 100%'})
 
     real = llm.generate_text
     llm.generate_text = fake
@@ -465,7 +466,8 @@ def test_which_item_a_message_is_about_is_asked_with_the_messages_that_wrote_it_
     seen = []
     real = llm.generate_text
     llm.generate_text = _fake_check({'Việc đang có:': {'ly_do': '', 'cung_viec': True},
-                                     'Tin này cập nhật việc đang có': {'ly_do': '', 'trang_thai': True}}, seen)
+                                     'Tin này cập nhật việc đang có': {'ly_do': '', 'trang_thai': True,
+                                                                       'cau_xong': 'Máy vật lý đã cài lại Ubuntu'}}, seen)
     try:
         asyncio.run(check.check_delta('vn', delta, readable, {'m1': 'msg:a', 'm2': 'msg:b'}, {'p1': item},
                                       '2026-11-16', {}, [], item_sources=sources))
@@ -564,7 +566,8 @@ def test_changes_are_asked_which_item_together_then_their_values_together():
     real = llm.generate_text
     llm.generate_text = _batch_fake({'Việc đang có: Triển khai SIEM': {'ly_do': '', 'cung_viec': True},
                                      'Việc đang có: Triển khai EDR': {'ly_do': 'việc khác', 'cung_viec': False},
-                                     'cập nhật việc đang có: Triển khai SIEM': {'ly_do': '', 'trang_thai': True}}, seen)
+                                     'cập nhật việc đang có: Triển khai SIEM': {'ly_do': '', 'trang_thai': True,
+                                                                                 'cau_xong': 'SIEM PH01 đã xong'}}, seen)
     try:
         asyncio.run(check.check_delta('vn', delta, readable, {'m1': 'msg:a', 'm2': 'msg:b'}, {'s1': siem, 'e1': edr},
                                       '2026-12-01', {}, []))
@@ -588,7 +591,8 @@ def test_a_new_item_the_check_finds_is_an_open_item_becomes_a_change_of_it():
 
     real = llm.generate_text
     llm.generate_text = _batch_fake({'→ trung_voi': {'ly_do': 'cùng việc PH01', 'trung_voi': 's1'},
-                                     '- Việc: Cài SIEM': {'ly_do': '', 'la_viec': True, 'trang_thai': True}}, seen)
+                                     '- Việc: Cài SIEM': {'ly_do': '', 'la_viec': True, 'trang_thai': True,
+                                                          'cau_xong': 'Đã cài xong SIEM cho PH01'}}, seen)
     try:
         counts, record = {}, []
         asyncio.run(check.check_delta('vn', StateDelta(hang_muc_moi=[new]), readable, {'m1': 'msg:a'},
@@ -609,3 +613,21 @@ def test_a_new_item_the_check_finds_is_an_open_item_becomes_a_change_of_it():
     finally:
         llm.generate_text = real
     assert stray.viec_cu is None
+
+
+def test_done_is_kept_only_with_a_sentence_of_the_messages_saying_so():
+    # cahn26124: "Theo dõi các máy được cài" confirmed done ("PM báo đã theo dõi xong") though no message says it.
+    readable = _one_message('Sau khi cài thử EDR agent thì đội kỹ thuật báo EDR không chạy được')
+    invented = NewItem(ten='Theo dõi các máy được cài', trang_thai='hoan_thanh', nguon=['m1'])
+    real = llm.generate_text
+    seen = []
+    llm.generate_text = _batch_fake({'- Việc: Theo dõi': {'ly_do': 'PM báo đã theo dõi xong', 'la_viec': True,
+                                                          'trang_thai': True, 'cau_xong': 'đã theo dõi xong các máy'}}, seen)
+    try:
+        counts = {}
+        asyncio.run(check.check_delta('vn', StateDelta(hang_muc_moi=[invented]), readable, {'m1': 'msg:a'}, {}, '2026-12-01',
+                                      counts, []))
+    finally:
+        llm.generate_text = real
+    assert invented.trang_thai is None and counts['kiem_tra_xong_khong_co_cau'] == 1
+    assert '→ cau_xong' in seen[0]

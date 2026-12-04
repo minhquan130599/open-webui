@@ -115,12 +115,13 @@ KEY_HELP = {
     'go_vuong': '"go_vuong": true|false',
     'vuong_mac': '"vuong_mac": true|false',
     'trung_voi': '"trung_voi": "mã việc đang có mà việc mới chính là, hoặc rỗng"',
+    'cau_xong': '"cau_xong": "câu chép nguyên văn hoặc rỗng"',
 }
 
 
 IDENTITY_KEYS = ('cung_viec', 'ten', 'trung_voi')  # asked with the item's stored details; the values with the message alone
-STRING_KEYS = ('trung_voi',)  # answered with an item id, not true / false
-CHECK_BATCH = 8  # proposals asked in one call
+STRING_KEYS = ('trung_voi', 'cau_xong')  # answered with text, not true / false
+CHECK_BATCH = 4  # proposals asked in one call (8 at once confirmed nearly everything: cahn26124 "theo dõi" done)
 NEIGHBOURS = 3  # open items closest to a new item, shown to ask whether it is one of them
 NEW_OFFSET = 100_000  # question numbers of the values of new work, asked beside round 1
 
@@ -371,6 +372,10 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
     if entry.trang_thai:
         lines.append(f'- Trạng thái: {STATUS_WORDS.get(entry.trang_thai, entry.trang_thai)}  → trang_thai')
         keys.append('trang_thai')
+        if entry.trang_thai == 'hoan_thanh':
+            # The sentence that says it is done, copied: code checks it is in the messages (_done_written).
+            lines.append('- Câu trong tin nguồn báo chính việc này đã xong, chép nguyên văn (rỗng nếu không có)  → cau_xong')
+            keys.append('cau_xong')
     if entry.tien_do is not None:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
@@ -409,8 +414,25 @@ def _progress_written(entry, readable: dict, counts: dict) -> None:
         counts['tien_do_khong_co_trong_tin'] = counts.get('tien_do_khong_co_trong_tin', 0) + 1
 
 
-def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict) -> None:
+def _done_written(quote, refs: list[str], readable: dict) -> bool:
+    """The sentence the check copied as saying the work is done is in the source messages (accents, case and punctuation
+    aside): a "done" no message states is not kept, as a percentage no message writes is not (_progress_written)."""
+    from open_webui.tracker.schema import normalize_key
+
+    key = normalize_key(str(quote or ''))
+    if len(key.split()) < 2:
+        return False
+    folded = ' ' + ' '.join(normalize_key('\n'.join([readable[r].content or '', *readable[r].attachments]))
+                            for r in refs if r in readable) + ' '
+    return f' {key} ' in folded
+
+
+def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=None, readable=None) -> None:
     dropped = []
+    if ('cau_xong' in keys and readable is not None and _confirmed(answer, 'trang_thai')
+            and not _done_written(answer.get('cau_xong'), refs or [], readable)):
+        answer['trang_thai'] = False  # "done" without a sentence of the messages saying so
+        counts['kiem_tra_xong_khong_co_cau'] = counts.get('kiem_tra_xong_khong_co_cau', 0) + 1
     if 'nguoi' in keys and not _confirmed(answer, 'nguoi'):
         entry.giao_cho = None
         if isinstance(entry, NewItem):
@@ -627,7 +649,7 @@ async def check_delta(
                                     due=entry.han))
             counts['kiem_tra_khong_phai_viec'] = counts.get('kiem_tra_khong_phai_viec', 0) + 1
             return
-        _drop_unconfirmed(entry, answer, keys, counts)
+        _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
 
     for entry, item, refs, keys, answer in await ask_all(todo, look_for_twins=True):
         if not note(entry, item, refs, answer):
@@ -651,7 +673,7 @@ async def check_delta(
                 rejected.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners, item.id))
                 counts['kiem_tra_khong_ro_viec'] = counts.get('kiem_tra_khong_ro_viec', 0) + 1
             continue
-        _drop_unconfirmed(entry, answer, keys, counts)
+        _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
         recorded.update(refs)
 
     # Work named on a wrong item, asked about as new work.
