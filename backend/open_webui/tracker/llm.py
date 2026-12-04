@@ -19,8 +19,12 @@ from open_webui.tracker.config import (
     TRACKER_GUIDED_JSON,
     TRACKER_LLM_API_KEY,
     TRACKER_LLM_BASE_URL,
+    TRACKER_LLM_ADAPTIVE,
+    TRACKER_LLM_CHAT_HEADROOM,
     TRACKER_LLM_COOLDOWN,
     TRACKER_LLM_MAX_PARALLEL,
+    TRACKER_LLM_METRICS_URL,
+    TRACKER_LLM_TOTAL_SLOTS,
     TRACKER_LLM_TIMEOUT,
     TRACKER_MAX_TOKENS,
 )
@@ -195,16 +199,75 @@ async def _read_stream(response) -> str:
     )
 
 
+LOAD_SECONDS = 5  # the model server's load is read at most this often
+LOAD_TIMEOUT = 2
+
+
+def _metric(text: str, name: str) -> Optional[float]:
+    """The sum of a Prometheus gauge over its labels (vLLM: one line per model), None when absent."""
+    total, found = 0.0, False
+    for line in text.splitlines():
+        if line.startswith(name) and (len(line) == len(name) or line[len(name)] in ' {'):
+            try:
+                total += float(line.rsplit(' ', 1)[1])
+                found = True
+            except (IndexError, ValueError):
+                continue
+    return total if found else None
+
+
 class _Limiter:
     """At most TRACKER_LLM_MAX_PARALLEL model calls at once across all channels and steps (file reading, row choice,
-    updates). A free slot goes to a waiting live update before a waiting rebuild (background)."""
+    updates). A free slot goes to a waiting live update before a waiting rebuild (background).
+
+    With TRACKER_LLM_ADAPTIVE the cap follows the model server's load (its /metrics, read every LOAD_SECONDS): the
+    chat users' running requests (the server's minus the tracker's own) and TRACKER_LLM_CHAT_HEADROOM are kept free of
+    TRACKER_LLM_TOTAL_SLOTS, between 1 and TRACKER_LLM_MAX_PARALLEL; requests queued at the server leave the tracker
+    one. Without the metrics the cap stays TRACKER_LLM_MAX_PARALLEL."""
 
     def __init__(self) -> None:
         self.busy = 0
         self.waiting: dict[bool, deque] = {False: deque(), True: deque()}
+        self.cap = max(TRACKER_LLM_MAX_PARALLEL, 1)
+        self.read_at = 0.0
+
+    def limit(self) -> int:
+        return max(1, min(self.cap, max(TRACKER_LLM_MAX_PARALLEL, 1)))
+
+    def set_cap(self, cap: int) -> None:
+        """A new cap; waiting calls start when it leaves room for them."""
+        self.cap = max(1, cap)
+        while self.busy < self.limit() and (self.waiting[False] or self.waiting[True]):
+            queue = self.waiting[False] if self.waiting[False] else self.waiting[True]
+            future = queue.popleft()
+            if not future.done():
+                self.busy += 1
+                future.set_result(None)
+
+    async def refresh(self) -> None:
+        if not TRACKER_LLM_ADAPTIVE or time.monotonic() - self.read_at < LOAD_SECONDS:
+            return
+        self.read_at = time.monotonic()
+        try:
+            load = await _server_load()
+        except Exception as error:
+            log.debug('Tracker: model server load not read (%s)', error)
+            load = None
+        if load is None:  # no metrics (a proxy in front of the server): the fixed cap, asked again in a minute
+            self.read_at = time.monotonic() + 60 - LOAD_SECONDS
+            self.set_cap(TRACKER_LLM_MAX_PARALLEL)
+            return
+        running, waiting = load
+        chat = max(0.0, running - self.busy)
+        cap = 1 if waiting > 0 else int(TRACKER_LLM_TOTAL_SLOTS - chat - TRACKER_LLM_CHAT_HEADROOM)
+        if cap != self.cap:
+            log.info('Tracker: %d model calls at once (server running %d, queued %d, tracker %d)',
+                     max(1, min(cap, TRACKER_LLM_MAX_PARALLEL)), running, waiting, self.busy)
+        self.set_cap(cap)
 
     async def acquire(self, background_call: bool) -> None:
-        if self.busy < max(TRACKER_LLM_MAX_PARALLEL, 1) and not self.waiting[False] and not (
+        await self.refresh()
+        if self.busy < self.limit() and not self.waiting[False] and not (
             background_call and self.waiting[True]
         ):
             self.busy += 1
@@ -224,13 +287,33 @@ class _Limiter:
             raise
 
     def release(self) -> None:
-        for queue in (self.waiting[False], self.waiting[True]):
-            while queue:
-                future = queue.popleft()
-                if not future.done():
-                    future.set_result(None)  # the slot passes on: busy stays the same
-                    return
+        if self.busy <= self.limit():  # over the cap (it went down): the slot is not passed on
+            for queue in (self.waiting[False], self.waiting[True]):
+                while queue:
+                    future = queue.popleft()
+                    if not future.done():
+                        future.set_result(None)  # the slot passes on: busy stays the same
+                        return
         self.busy -= 1
+
+
+async def _server_load() -> Optional[tuple[float, float]]:
+    """(requests running, requests queued) at the model server, from its Prometheus metrics; None when unreadable."""
+    if TRACKER_LLM_METRICS_URL:
+        url, key = TRACKER_LLM_METRICS_URL, ''
+    else:
+        endpoint = (await _endpoints())[0]
+        base = endpoint.url[:-3] if endpoint.url.endswith('/v1') else endpoint.url
+        url, key = f'{base}/metrics', endpoint.key
+    headers = {'Authorization': f'Bearer {key}'} if key else {}
+    async with aiohttp.ClientSession(trust_env=True) as session:
+        async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=LOAD_TIMEOUT)) as response:
+            if response.status != 200:
+                return None
+            text = await response.text()
+    running = _metric(text, 'vllm:num_requests_running')
+    waiting = _metric(text, 'vllm:num_requests_waiting')
+    return None if running is None else (running, waiting or 0.0)
 
 
 _limiter = _Limiter()

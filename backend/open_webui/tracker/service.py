@@ -11,7 +11,9 @@ from open_webui.tracker import llm, media, relevance
 from open_webui.tracker.config import (
     TRACKER_BATCH_MAX_CHARS,
     TRACKER_BATCH_MAX_MESSAGES,
+    TRACKER_DEDUPE_DAILY,
     TRACKER_GROUP_GAP_SECONDS,
+    TRACKER_GROUP_MAX_CHARS,
     TRACKER_GROUP_MAX_MESSAGES,
     TRACKER_MAX_TOKENS,
     TRACKER_MESSAGE_MAX_CHARS,
@@ -30,7 +32,7 @@ from open_webui.tracker.prompts import (
     get_tz,
     is_trivial,
 )
-from open_webui.tracker import assign, channel_config, check
+from open_webui.tracker import assign, channel_config, check, dedupe
 from open_webui.tracker.people import channel_people, channel_roles, link_owners
 from open_webui.tracker.schema import (
     SCHEMA_VERSION,
@@ -266,17 +268,18 @@ def _split_long(messages: list[PromptMessage]) -> list[PromptMessage]:
 
 
 def _prompt_groups(messages: list[PromptMessage]) -> list[list[PromptMessage]]:
-    """Consecutive groups, in order, that each fit the batch budget and hold at most TRACKER_GROUP_MAX_MESSAGES, of
-    messages sent close together (TRACKER_GROUP_GAP_SECONDS). Two parts of one message never share a call (a call
-    names each message once)."""
+    """Consecutive groups, in order, that each fit one call (TRACKER_GROUP_MAX_CHARS, TRACKER_GROUP_MAX_MESSAGES), of
+    messages of one day sent close together (TRACKER_GROUP_GAP_SECONDS). Two parts of one message never share a call
+    (a call names each message once)."""
     groups, current, used = [], [], 0
     for message in messages:
         size = len(message.content or '') + sum(len(a) for a in message.attachments) + 80
         if current and (
-            used + size > TRACKER_BATCH_MAX_CHARS
+            used + size > TRACKER_GROUP_MAX_CHARS
             or len(current) >= TRACKER_GROUP_MAX_MESSAGES
             or any(m.id == message.id for m in current)
             or message.created_at - current[-1].created_at > TRACKER_GROUP_GAP_SECONDS * 1_000_000_000
+            or format_time(message.created_at, TZ)[:10] != format_time(current[-1].created_at, TZ)[:10]
         ):
             groups.append(current)
             current, used = [], 0
@@ -506,6 +509,33 @@ Bước kiểm tra cho thấy cách đọc sau của bạn chưa đúng (tin kh�
 một việc đang có khác), không có việc nào ("no_task"), hoặc thay đổi một việc đang có mà không rõ là việc nào
 ("unclear"). Việc mới đã ghi từ các tin khác trong lô này, không ghi lại: {kept}. Chỉ trả về phần cho các tin này,
 cùng mẫu JSON."""
+
+
+TWIN_MIN_WORDS = 2  # without embeddings: words a new item shares with an open item for it to be shown
+
+
+def _twins(state):
+    """For the check: the open items closest in meaning to each proposed new item (relevance.nearest, else shared
+    words), shown so the model can say a new item is one of them (check.trung_voi). Only chooses what is shown."""
+    async def twins(news: list) -> dict:
+        from open_webui.tracker.schema import _words
+
+        open_items = [i for i in state.hang_muc if i.trang_thai != 'hoan_thanh']
+        if not news or not open_items:
+            return {}
+        texts = [item_text(i) for i in open_items]
+        queries = [' '.join([n.ten, *n.chi_tiet[:2]]) for n in news]
+        ranked = await relevance.nearest(queries, texts, check.NEIGHBOURS)
+        if ranked is None:
+            words = [_words(t) for t in texts]
+            ranked = []
+            for query in queries:
+                asked = _words(query)
+                scored = sorted(range(len(texts)), key=lambda i: len(words[i] & asked), reverse=True)
+                ranked.append([i for i in scored[: check.NEIGHBOURS] if len(words[i] & asked) >= TWIN_MIN_WORDS])
+        return {id(n): [open_items[i] for i in r] for n, r in zip(news, ranked) if r}
+
+    return twins
 
 
 def _item_sources(channel_id: str, items_by_id: dict, readable: dict):
@@ -877,9 +907,14 @@ async def _file_rows(
                 )
                 # The owner the model names for rows without one must be written in what it read: the message or
                 # the file name, or (a member of the channel) the conversation around them.
+                # The day the file reports on (never after the day it was sent): its values do not overwrite what
+                # messages or a newer report said on a later day.
+                sent_day = format_time(message.created_at, TZ)[:10]
+                report_day = min(kind.get('ngay_bao_cao') or sent_day, sent_day)
                 counts = filerows.apply_choices(
                     state, choices, message.id, day, ctx, sender_id, {e['id']: e for e in closed},
                     f'{message.content or ""}\n{name}', message.created_at, review, label, context or '',
+                    report_day,
                 )
             lines.append(filerows.summary_line(label, kind, counts, len(part)))
             records.append({
@@ -1467,7 +1502,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             sources = _item_sources(channel_id, items_by_id, readable)
             pending += await check.check_delta(
                 channel.name, delta, readable, ref_map, items_by_id, day, counts, answers,
-                reread=rejected, item_sources=sources,
+                reread=rejected, item_sources=sources, neighbours=_twins(state),
             )
             if rejected:
                 pending += await _reread_rejected(
@@ -1507,6 +1542,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             if delta.tom_tat_lo:
                 summaries.append(delta.tom_tat_lo)
 
+        # Once a day, the whole list is looked over for the same work written twice (dedupe.py).
+        if TRACKER_DEDUPE_DAILY and (state.ra_trung_luc or '') < today and len(state.hang_muc) > 1:
+            deduping = time.monotonic()
+            merged_away |= await dedupe.review(channel.name, state, counts, answers)
+            state.ra_trung_luc = today
+            llm.note_time('ra_trung', time.monotonic() - deduping)
         pending += _drop_ai_tasks(state, old_state, candidates, await _ai_names(candidates), today)
         chat_marks, unmatched = await _marks_from_chat(channel_id, file_drops, time.time_ns()) if file_drops else ({}, [])
         for file_id, mark in chat_marks.items():

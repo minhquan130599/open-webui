@@ -36,6 +36,22 @@ TRACKER_GUIDED_JSON = _bool_env('TRACKER_GUIDED_JSON', True)
 # Sends chat_template_kwargs.enable_thinking=false (Qwen3 templates); ignored by other templates.
 TRACKER_DISABLE_THINKING = _bool_env('TRACKER_DISABLE_THINKING', True)
 
+# The embedding server used to choose what the model is shown (relevance.py), when the tracker does not run inside
+# Open WebUI (a worker on its own, a dry run) or should not use Knowledge's settings: an OpenAI-compatible /embeddings
+# endpoint (vLLM, TEI, Infinity). Unset: the app's embedding function, else Knowledge's settings (openai / ollama).
+TRACKER_EMBEDDING_BASE_URL = (os.getenv('TRACKER_EMBEDDING_BASE_URL') or '').rstrip('/')
+TRACKER_EMBEDDING_API_KEY = os.getenv('TRACKER_EMBEDDING_API_KEY') or ''
+TRACKER_EMBEDDING_MODEL = os.getenv('TRACKER_EMBEDDING_MODEL', 'bge-m3')
+
+# The model server's load, read from its Prometheus /metrics (vLLM: requests running and waiting), so the tracker
+# leaves the model to the chat users when they need it: of TRACKER_LLM_TOTAL_SLOTS requests the server runs at once,
+# the tracker takes what the chat leaves free (keeping TRACKER_LLM_CHAT_HEADROOM for new chat requests), between 1
+# and TRACKER_LLM_MAX_PARALLEL; requests queued at the server leave it one. Empty URL: read from the model's base URL.
+TRACKER_LLM_ADAPTIVE = _bool_env('TRACKER_LLM_ADAPTIVE', True)
+TRACKER_LLM_METRICS_URL = (os.getenv('TRACKER_LLM_METRICS_URL') or '').rstrip('/')
+TRACKER_LLM_TOTAL_SLOTS = _int_env('TRACKER_LLM_TOTAL_SLOTS', 16)
+TRACKER_LLM_CHAT_HEADROOM = _int_env('TRACKER_LLM_CHAT_HEADROOM', 2, minimum=0)
+
 # Cluster-wide cap on concurrent tracker LLM calls (counted via active leases).
 TRACKER_MAX_CONCURRENCY = _int_env('TRACKER_MAX_CONCURRENCY', 2)
 # Of those, how many may be channel rebuilds ("Tổng hợp lại"). One slot always stays for new messages (when
@@ -49,26 +65,41 @@ TRACKER_POLL_INTERVAL = _int_env('TRACKER_POLL_INTERVAL', 5)
 # renewals: after a restart, a channel the stopped process was working on is picked up again within this time.
 TRACKER_LEASE_SECONDS = _int_env('TRACKER_LEASE_SECONDS', 180)
 
+# Sizes of one update call, for the model's context (TRACKER_CONTEXT_TOKENS, 64k). Measured on the tracker's call
+# logs: ~3.1 characters per token for messages, ~2.6 for file text; the model writes ~35 tokens a second, so the
+# time of a call is mostly its answer, not what it reads. One update call at most:
+#   rules (system prompt)                    ~3k tokens
+#   items shown   TRACKER_STATE_PROMPT_CHARS 48k chars  ~17k tokens
+#   closed / waiting items, replied messages             ~3k tokens
+#   messages      TRACKER_GROUP_MAX_CHARS    36k chars  ~13k tokens
+#   answer        TRACKER_MAX_TOKENS x 2 on a retry      ~8k tokens
+#   = ~44k tokens; ~53k if the text tokenizes like file text: room left in 64k.
+TRACKER_CONTEXT_TOKENS = _int_env('TRACKER_CONTEXT_TOKENS', 65_536)
+
 # A channel is processed once it has this many pending messages, or after it has been idle this long.
 TRACKER_BATCH_SIZE = _int_env('TRACKER_BATCH_SIZE', 30)
 TRACKER_IDLE_SECONDS = _int_env('TRACKER_IDLE_SECONDS', 90)
-TRACKER_BATCH_MAX_MESSAGES = _int_env('TRACKER_BATCH_MAX_MESSAGES', 80)
-# Sized for a 32k-token context: state (~4k tokens) + batch (~10k tokens) + output (4k tokens).
-TRACKER_BATCH_MAX_CHARS = _int_env('TRACKER_BATCH_MAX_CHARS', 24_000)
-# Messages read in one call to the update model. Catching up (a rebuild, a busy channel) reads them a few at a time,
-# in order, each call seeing what the previous ones changed, as when they arrived one by one: one call over a
-# few dozen messages wrote the summary of a completion report but left the items' status unchanged.
-TRACKER_GROUP_MAX_MESSAGES = _int_env('TRACKER_GROUP_MAX_MESSAGES', 8)
-# A message sent this long after the one before starts a new call: live, messages are read about a minute and a half
-# after the channel goes quiet, so messages hours or days apart were never read together; a rebuild keeps that, each
-# call seeing what the earlier ones changed (a report sent days after the task was given updates the listed item).
-TRACKER_GROUP_GAP_SECONDS = _int_env('TRACKER_GROUP_GAP_SECONDS', 900)
+TRACKER_BATCH_MAX_MESSAGES = _int_env('TRACKER_BATCH_MAX_MESSAGES', 120)
+# Messages taken in one run (then read in groups, below): about two full groups.
+TRACKER_BATCH_MAX_CHARS = _int_env('TRACKER_BATCH_MAX_CHARS', 72_000)
+# Messages read in one call to the update model: a group of one day, up to this many messages and characters. Each
+# call costs a model answer and a check of what it proposes, so a few big calls are much faster than many small ones
+# (a busy channel read 1-2 messages per call spent most of its time waiting for the model). A message no change was
+# recorded for is asked about again (service._cover_messages), so a long group does not lose a report in the crowd.
+TRACKER_GROUP_MAX_MESSAGES = _int_env('TRACKER_GROUP_MAX_MESSAGES', 30)
+TRACKER_GROUP_MAX_CHARS = _int_env('TRACKER_GROUP_MAX_CHARS', 36_000)
+# A message sent this long after the one before starts a new call, and so does a new day: the day of a call is the
+# "today" relative dates are read from ("mai", "thứ 6 này").
+TRACKER_GROUP_GAP_SECONDS = _int_env('TRACKER_GROUP_GAP_SECONDS', 21_600)
 # A longer message is not cut: it is read in parts of this size over consecutive updates.
 TRACKER_MESSAGE_MAX_CHARS = _int_env('TRACKER_MESSAGE_MAX_CHARS', 12_000)
 TRACKER_STATE_MAX_CHARS = _int_env('TRACKER_STATE_MAX_CHARS', 12_000)
-# Work items shown to the update model with each batch: a plan of hundreds of rows is cut to the items the new
-# messages are about, so state + messages + answer stay within a 32k-token context.
-TRACKER_STATE_PROMPT_CHARS = _int_env('TRACKER_STATE_PROMPT_CHARS', 24_000)
+# Work items shown to the update model with each call: a plan of hundreds of rows is cut to the items the new
+# messages are about (by meaning: the embedding model, relevance.py), so the call fits the context (see above).
+TRACKER_STATE_PROMPT_CHARS = _int_env('TRACKER_STATE_PROMPT_CHARS', 48_000)
+# Once a day per active channel, the open items closest to each other are asked about in pairs and the ones the model
+# says are one piece of work are merged (dedupe.py).
+TRACKER_DEDUPE_DAILY = _bool_env('TRACKER_DEDUPE_DAILY', True)
 # The room is what the new messages need, not the whole cap: this much for a short message, plus as much again as
 # the messages are long (a long message or a batch that mentions many things gets more items), up to the cap.
 # A long list in the prompt also tempts the model to rewrite items the messages did not touch.
@@ -89,6 +120,9 @@ TRACKER_COMPANY_NAME = os.getenv(
 TRACKER_ENABLE_FILES = _bool_env('TRACKER_ENABLE_FILES', True)
 TRACKER_ENABLE_IMAGES = _bool_env('TRACKER_ENABLE_IMAGES', True)
 TRACKER_FILE_CHUNK_CHARS = _int_env('TRACKER_FILE_CHUNK_CHARS', 12_000)
+# Spreadsheets read from their cells (fastrows.py): the model says what the columns and rows are, code copies the cells,
+# instead of the model writing every row again as a task. False: every sheet read the full way (extract_table).
+TRACKER_FAST_TABLES = _bool_env('TRACKER_FAST_TABLES', True)
 # Every chunk of a document is read up to this many (480k chars at the default chunk size); beyond that the
 # chunks are evenly spaced and the summary says how much was read.
 TRACKER_FILE_MAX_CHUNKS = _int_env('TRACKER_FILE_MAX_CHUNKS', 40)

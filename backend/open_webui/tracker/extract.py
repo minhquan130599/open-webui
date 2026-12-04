@@ -24,11 +24,12 @@ import re
 from typing import Optional
 
 from open_webui.tracker import llm
+from open_webui.tracker.config import TRACKER_FAST_TABLES
 from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, normalize_key
 
 log = logging.getLogger(__name__)
 
-EXTRACT_VERSION = 34
+EXTRACT_VERSION = 35
 SEGMENT_CHARS = 12_000
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
@@ -1062,16 +1063,21 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
 
         by_sheet: dict[str, list[dict]] = {}
         for task in tasks:
-            by_sheet.setdefault(task['sheet'], []).append(task)
+            if not task.get('nhanh'):  # read from the cells of the columns of each kind already (fastrows)
+                by_sheet.setdefault(task['sheet'], []).append(task)
 
         async def one(sheet_name: str, group: list[dict]) -> None:
             head_rows = head_of(sheet_name)
             step = max(1, len(group) // ROLES_SAMPLE_ROWS)
             rows = dict(data_rows[sheet_name])
             sample = [_render_row(t['dong'], rows[t['dong']]) for t in group[::step][:ROLES_SAMPLE_ROWS] if t['dong'] in rows]
-            answer = await ask(ROLES_PROMPT.format(
-                name=name, sheet=sheet_name, head='\n'.join(_render_row(n, r) for n, r in head_rows)[:3000] or '(không có)',
-                rows='\n'.join(sample)[:9000]), 800)
+            known = (report.get('column_roles') or {}).get(sheet_name)
+            if known:  # read with the sheet's structure (fastrows.structure)
+                answer = {'cot': known}
+            else:
+                answer = await ask(ROLES_PROMPT.format(
+                    name=name, sheet=sheet_name, head='\n'.join(_render_row(n, r) for n, r in head_rows)[:3000] or '(không có)',
+                    rows='\n'.join(sample)[:9000]), 800)
             roles = {str(k).strip().upper(): str(v).strip().lower() for k, v in (answer.get('cot') or {}).items()
                      if str(v).strip().lower() in ROLES}
             report.setdefault('column_roles', {})[sheet_name] = roles
@@ -1144,7 +1150,57 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
             if key in row_text and request and title:
                 gaps.append({'sheet': key[0], 'dong': key[1], 'ten': title, 'yeu_cau': request})
 
-    for part, answer in zip(parts, await asyncio.gather(*(read(p) for p in parts))):
+    # Sheets read from their cells (fastrows): the model says what the columns and the rows are, code copies the
+    # cells. Left to the full reading: sheets without a task-name column, and the rows giving parts to different
+    # people or deadlines.
+    fast_sheets: set[str] = set()
+    if TRACKER_FAST_TABLES:
+        from open_webui.tracker import fastrows
+
+        whole = bool(parts and parts[0].get('whole'))
+        candidates = [s for s in data_rows if s not in skipped_sheets]
+        shapes = await asyncio.gather(*(
+            fastrows.structure(name, s, data_rows[s], first_data.get(s), ask, need_doc=whole) for s in candidates
+        ))
+        chosen = []
+        for sheet_name, shape in zip(candidates, shapes):
+            if shape['doc'] is False:
+                skipped_sheets[sheet_name] = shape['why']
+                continue
+            if shape['first'] and sheet_name not in first_data:
+                first_data[sheet_name] = shape['first']
+            if shape['roles']:
+                report.setdefault('column_roles', {})[sheet_name] = shape['roles']
+            chosen.append((sheet_name, shape))
+        results = await asyncio.gather(*(
+            fastrows.read_sheet(name, s, data_rows[s], shape['first'], shape['roles'], ask, today, report)
+            for s, shape in chosen
+        ))
+        again_rows: dict[str, set] = {}
+        for (sheet_name, _), result in zip(chosen, results):
+            if result is None:
+                continue
+            fast_sheets.add(sheet_name)
+            tasks.extend(result['tasks'])
+            gaps.extend(result['gaps'])
+            not_tasks.update(result['not_tasks'])
+            if result['split']:
+                again_rows[sheet_name] = result['split']
+        kept = []
+        for part in parts:
+            entries = [e for e in part['entries'] if e[0] not in fast_sheets and e[0] not in skipped_sheets]
+            if entries:
+                kept.append({**part, 'entries': entries})
+        split_note = 'Các dòng dưới đây giao các phần cho người khác nhau hoặc ghi hạn khác nhau: lập MỖI phần một việc.\n'
+        for sheet_name, numbers in again_rows.items():
+            entries = [(sheet_name, n, r, _render_row(n, r)) for n, r in data_rows[sheet_name] if n in numbers]
+            for start in range(0, len(entries), 10):
+                kept.append({'entries': entries[start:start + 10], 'heads': {sheet_name: head_of(sheet_name)},
+                             'note': split_note})
+        parts = kept
+        report['fast_sheets'] = sorted(fast_sheets)
+
+    for part, answer in zip(parts, await asyncio.gather(*(read(p, p.get('note', '')) for p in parts))):
         collect(answer, part)
     verify_pending()
 

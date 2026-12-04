@@ -44,7 +44,8 @@ Thống kê các dòng: {stats}{notes}
 Một số dòng:
 {rows}
 </du_lieu>
-Trả về JSON: {{"type": "task_list|template|kpi|test_cases|log|reference", "reason": "một câu"}}
+Trả về JSON: {{"type": "task_list|template|kpi|test_cases|log|reference", "reason": "một câu", "ngay_goc": "chép đúng chữ ghi ngày, hoặc null", "ngay_bao_cao": "YYYY-MM-DD hoặc null"}}
+"ngay_goc" / "ngay_bao_cao": ngày mà tệp báo cáo hay cập nhật tình hình (ngày báo cáo, ngày cập nhật, "BC ngày 02/12", ngày của bản kế hoạch), ghi trong tên tệp, các dòng hay tin gửi kèm; không phải hạn hay ngày làm của một việc. Không ghi ngày nào như vậy thì null.
 Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, để tham khảo, nhờ trợ lý đọc) cho biết tệp có phải để theo dõi việc hay không, và được theo trước hình thức các dòng: tin nói tệp là dữ liệu tra cứu, tài liệu tham khảo, quy tắc cho trợ lý, hay chỉ nhờ trợ lý đọc / phân tích thì là reference, dù các dòng trông như danh sách việc; còn task_list hay template thì xét theo các dòng của tệp (một bảng tiến độ được cập nhật vẫn là template nếu phần lớn dòng là bộ bước lặp lại chưa triển khai).
 - task_list: danh sách việc dự án cần làm / đang theo dõi (kế hoạch, tiến độ, phân công), phần lớn dòng là việc thật.
 - template: khung dựng sẵn cùng một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP, nhiều tỉnh), phần lớn dòng chưa
@@ -97,19 +98,60 @@ Chỉ ghi mã dòng và id, không chép lại nội dung. Trả về JSON đún
 # One listed item that several rows went to, or a row of one person's plan that went to another person's item: a
 # small question with only that item and those rows, so the model compares them closely instead of among 30 rows and
 # a hundred items. The model decides; code only notices the clash and applies the answer.
-VERIFY_PROMPT = """Tệp "{name}" gửi vào kênh "{channel}" ({sender}: {message}).
-<du_lieu>
-Việc đang có trong kênh:
+FILE_HEAD = 'Tệp "{name}" gửi vào kênh "{channel}" ({sender}: {message}).'
+VERIFY_BLOCK = """Việc đang có trong kênh:
 {item}
 Các dòng của tệp vừa được ghép vào việc này:
-{rows}
+{rows}"""
+VERIFY_RULES = """Nhiều nhất một dòng; các dòng còn lại là việc khác (bước khác, việc của đối tượng hay người khác). Người làm
+một dòng là người ở cột phụ trách của dòng; người phối hợp, hỗ trợ hay đầu mối được nhắc trong dòng không phải người làm.
+Việc ghi từ tin nhắn mà dòng giao cho người khác là việc khác, trừ khi tệp cho thấy chính việc đó được chuyển sang người này."""
+VERIFY_PROMPT = FILE_HEAD + """
+<du_lieu>
+{block}
 </du_lieu>
-Dòng nào CHÍNH LÀ việc đang có này (cùng một việc, chỉ khác cách viết hoặc đã cập nhật thêm)? Nhiều nhất một dòng;
-các dòng còn lại là việc khác (bước khác, việc của đối tượng hay người khác). Người làm một dòng là người ở cột phụ
-trách của dòng; người phối hợp, hỗ trợ hay đầu mối được nhắc trong dòng không phải người làm. Việc ghi từ tin nhắn mà
-dòng giao cho người khác là việc khác, trừ khi tệp cho thấy chính việc đó được chuyển sang người này.
+Dòng nào CHÍNH LÀ việc đang có này (cùng một việc, chỉ khác cách viết hoặc đã cập nhật thêm)? """ + VERIFY_RULES + """
 Trả về đúng một JSON: {{"chinh_la": "r1" hoặc null, "ly_do": "một câu"}}"""
+VERIFY_QUESTION_MANY = ('Với từng mục Q: dòng nào của mục đó CHÍNH LÀ việc đang có của mục đó (cùng một việc, chỉ khác '
+                        'cách viết hoặc đã cập nhật thêm)? Xét riêng từng mục. ' + VERIFY_RULES.replace('\n', ' '))
+VERIFY_SHAPE = '{"chinh_la": "r1" hoặc null, "ly_do": "một câu"}'
 VERIFY_PARALLEL = 4
+BLOCKS_PER_CALL = 12  # small questions (a row and an item) answered in one call
+
+
+async def _ask_each(singles: list[str], blocks: list[str], head: str, question: str, shape: str) -> list[dict]:
+    """The answer to each of several small questions about a file: BLOCKS_PER_CALL of them per call (the head once,
+    each question's block labelled Q1, Q2…); one the batched answer leaves out is asked alone with its own prompt
+    (singles), and a single question is asked as before. Each answer is checked like a single one by the caller."""
+    out: list[dict] = [{} for _ in singles]
+    semaphore = asyncio.Semaphore(VERIFY_PARALLEL)
+
+    async def alone(index: int) -> None:
+        async with semaphore:
+            out[index] = await _ask(singles[index], 300)
+
+    async def run(indexes: list[int]) -> None:
+        if len(indexes) == 1:
+            await alone(indexes[0])
+            return
+        body = '\n'.join(f'=== Q{k} ===\n{blocks[i]}' for k, i in enumerate(indexes, 1))
+        labels = ', '.join(f'"Q{k}": {shape}' for k in range(1, len(indexes) + 1))
+        prompt = (f'{head}\n<du_lieu>\n{body}\n</du_lieu>\n{question}\n'
+                  f'Trả về đúng một JSON có đủ các mục Q1…Q{len(indexes)}: {{{labels}}}')
+        async with semaphore:
+            answer = await _ask(prompt, 150 * len(indexes) + 200)
+        missing = []
+        for k, index in enumerate(indexes, 1):
+            given = answer.get(f'Q{k}') if isinstance(answer, dict) else None
+            if isinstance(given, dict) and 'chinh_la' in given:
+                out[index] = given
+            else:
+                missing.append(index)
+        await asyncio.gather(*(alone(i) for i in missing))
+
+    await asyncio.gather(*(run(list(range(s, min(s + BLOCKS_PER_CALL, len(singles)))))
+                           for s in range(0, len(singles), BLOCKS_PER_CALL)))
+    return out
 
 # The rows whose answer did not hold together (a row in two places, two rows on one item, a row left out, an unknown
 # id), asked again once with what was wrong; the model decides again, code never picks one of the answers.
@@ -194,10 +236,19 @@ async def classify_file(
         context=context or '(không có)',
         sheets=f'; sheet: {", ".join(sheets)}' if sheets else '', rows=sample, stats=row_stats(rows), notes=notes,
     )
-    answer = await _ask(prompt, 300)
+    answer = await _ask(prompt, 400)
     kind = str(answer.get('type') or '').strip().lower()
     # An unclear answer reads the rows (the second step still decides each one).
-    return {'type': kind if kind in KINDS else 'task_list', 'reason': _clip(answer.get('reason'), 300)}
+    result = {'type': kind if kind in KINDS else 'task_list', 'reason': _clip(answer.get('reason'), 300)}
+    # The day the file reports on, kept only when the words it was read from are in the file name, its rows or the
+    # message (extract._checked_date): what the file says then does not overwrite what was said later (_update_from_row).
+    from open_webui.tracker.extract import _checked_date
+
+    written = '\n'.join([name, message or '', *(row_line('', r) for r in rows[:200])])
+    day, _ = _checked_date(answer.get('ngay_bao_cao'), answer.get('ngay_goc'), f' {normalize_key(written)} ')
+    if day:
+        result['ngay_bao_cao'] = day
+    return result
 
 
 NEIGHBOURS_PER_ROW = 3
@@ -426,17 +477,19 @@ async def choose_rows(
     by_id = {i.id: i for i in items}
     clashes = _clashes(results, by_id)
     if clashes:
-        verify_semaphore = asyncio.Semaphore(VERIFY_PARALLEL)
+        said = _clip(message, 300) or '(không có chữ)'
+        asked_labels = [{f'r{n + 1}': place for n, place in enumerate(places)} for places in clashes.values()]
+        blocks = [
+            VERIFY_BLOCK.format(item=_item_detail_line(by_id[item_id]), rows='\n'.join(
+                row_line(label, results[i]['refs'][ref]) for label, (i, ref) in labels.items()))
+            for item_id, labels in zip(clashes, asked_labels)
+        ]
+        singles = [VERIFY_PROMPT.format(name=name, channel=channel, sender=sender, message=said, block=block)
+                   for block in blocks]
+        replies = await _ask_each(singles, blocks, FILE_HEAD.format(name=name, channel=channel, sender=sender, message=said),
+                                  VERIFY_QUESTION_MANY, VERIFY_SHAPE)
 
-        async def verify(item_id: str, places: list[tuple[int, str]]) -> None:
-            labels = {f'r{n + 1}': place for n, place in enumerate(places)}
-            prompt = VERIFY_PROMPT.format(
-                name=name, channel=channel, sender=sender, message=_clip(message, 300) or '(không có chữ)',
-                item=_item_detail_line(by_id[item_id]),
-                rows='\n'.join(row_line(label, results[i]['refs'][ref]) for label, (i, ref) in labels.items()),
-            )
-            async with verify_semaphore:
-                answer = await _ask(prompt, 300)
+        def verify(item_id: str, places: list[tuple[int, str]], labels: dict, answer: dict) -> None:
             chosen = _ref(answer.get('chinh_la')) if answer.get('chinh_la') not in (None, '', 'null') else ''
             asked = {'viec': item_id, 'dong': {label: results[i]['refs'][ref].get('key') or ref for label, (i, ref) in labels.items()},
                      'tra_loi': answer}
@@ -450,7 +503,8 @@ async def choose_rows(
             for label, (i, ref) in labels.items():
                 results[i]['decided'][ref] = ('existing', item_id) if label == chosen else ('new', '')
 
-        await asyncio.gather(*(verify(item_id, places) for item_id, places in clashes.items()))
+        for (item_id, places), labels, answer in zip(clashes.items(), asked_labels, replies):
+            verify(item_id, places, labels, answer or {})
     await _same_as_message_items(results, items, name, channel, sender, message)
     return results
 
@@ -459,15 +513,19 @@ async def choose_rows(
 # same work told twice, once in chat and once in the plan ("khảo sát nhanh lại sau sự cố CG10115" / "kiểm tra kết quả
 # xử lý sự cố CG10115, kiểm tra nhanh qua điện thoại"). Closeness (embeddings, else shared words) only picks the pairs
 # worth asking; the model says whether the row is that item. Asked for the closest pairs first, at most SAME_MAX.
-SAME_PROMPT = """Tệp "{name}" gửi vào kênh "{channel}" ({sender}: {message}).
+SAME_BLOCK = """Dòng trong tệp: {row}
+Việc đang có, ghi từ tin nhắn trước đó: {item}"""
+SAME_RULES = ('(cùng một việc của cùng đối tượng, chỉ khác cách viết, hoặc tệp ghi thêm hạn / trạng thái mới)? Bước khác, '
+              'việc khác của cùng khách hàng, hay việc của người khác thì không.')
+SAME_PROMPT = FILE_HEAD + """
 <du_lieu>
-Dòng trong tệp: {row}
-Việc đang có, ghi từ tin nhắn trước đó: {item}
+{block}
 </du_lieu>
-Dòng này có CHÍNH LÀ việc đang có không (cùng một việc của cùng đối tượng, chỉ khác cách viết, hoặc tệp ghi thêm hạn /
-trạng thái mới)? Bước khác, việc khác của cùng khách hàng, hay việc của người khác thì không.
+Dòng này có CHÍNH LÀ việc đang có không """ + SAME_RULES + """
 Trả về đúng một JSON: {{"chinh_la": true|false, "ly_do": "một câu"}}"""
-SAME_MAX = 12
+SAME_QUESTION_MANY = 'Với từng mục Q: dòng trong tệp có CHÍNH LÀ việc đang có của mục đó không ' + SAME_RULES + ' Xét riêng từng mục.'
+SAME_SHAPE = '{"chinh_la": true|false, "ly_do": "một câu"}'
+SAME_MAX = 24  # pairs asked, BLOCKS_PER_CALL per call
 
 
 def _item_detail_line(item: WorkItem) -> str:
@@ -511,17 +569,14 @@ async def _same_as_message_items(results: list[dict], items: list[WorkItem], nam
     pairs = sorted(pairs, key=lambda p: p[0], reverse=True)[:SAME_MAX]
     if not pairs:
         return
-    semaphore = asyncio.Semaphore(VERIFY_PARALLEL)
-
-    async def ask(place, item):
-        n, ref = place
-        prompt = SAME_PROMPT.format(name=name, channel=channel, sender=sender, message=_clip(message, 300) or '(không có chữ)',
-                                    row=row_line('r1', results[n]['refs'][ref]), item=_item_detail_line(item))
-        async with semaphore:
-            return place, item, await _ask(prompt, 300)
-
+    said = _clip(message, 300) or '(không có chữ)'
+    blocks = [SAME_BLOCK.format(row=row_line('r1', results[n]['refs'][ref]), item=_item_detail_line(item))
+              for _, (n, ref), item in pairs]
+    singles = [SAME_PROMPT.format(name=name, channel=channel, sender=sender, message=said, block=block) for block in blocks]
+    replies = await _ask_each(singles, blocks, FILE_HEAD.format(name=name, channel=channel, sender=sender, message=said),
+                              SAME_QUESTION_MANY, SAME_SHAPE)
     said_same: dict[str, list] = {}
-    for place, item, answer in await asyncio.gather(*(ask(place, item) for _, place, item in pairs)):
+    for (_, place, item), answer in zip(pairs, replies):
         n, ref = place
         results[n].setdefault('verify', []).append(
             {'kieu': 'dong_moi_voi_viec_tu_tin', 'viec': item.id, 'dong': results[n]['refs'][ref].get('key') or ref,
@@ -582,6 +637,7 @@ def _with_message_values(refs: dict, answers: list[dict], said: str, counts: dic
             due, rejected = _checked_date(value.get('han'), value.get('han_goc'), folded)
             if due and due != row.get('han'):
                 row['han'] = due
+                row['han_tu_tin'] = True  # the deadline is the sender's words of the day, not the file's
                 counts['message_values'] = counts.get('message_values', 0) + 1
             elif rejected:
                 counts['message_values_rejected'] = counts.get('message_values_rejected', 0) + 1
@@ -605,7 +661,7 @@ def _give(item: WorkItem, owners: 'assign.Resolved') -> None:
 def apply_choices(
     state, choices: list[dict], message_id: str, day: str, ctx: 'assign.Context', sender_id: Optional[str],
     closed_by_id: Optional[dict] = None, said: str = '', sent_ns: int = 0, review: Optional[list] = None,
-    file_name: str = '', around: str = '',
+    file_name: str = '', around: str = '', report_day: Optional[str] = None,
 ) -> dict:
     """Make the items the model chose from the file reading, and add the rows that are existing items to them. A row
     that is closed work unchanged stays closed; one that shows closed work done again or unfinished becomes a new
@@ -632,7 +688,7 @@ def apply_choices(
         counts['unresolved'] += len(unresolved)
         for ref, why in unresolved.items():
             if ref in refs:
-                item = _item_from_row(refs[ref], '', message_id, day, ctx, sender_id)
+                item = _item_from_row(refs[ref], '', message_id, day, ctx, sender_id, report_day)
                 review.append(to_review(item, f'Dòng trong tệp {file_name} chưa xác định được ({why})'))
         for ref, row in refs.items():
             if ref not in decided:
@@ -641,7 +697,7 @@ def apply_choices(
             if kind == 'skip':
                 counts['skip'] += 1
             elif kind in ('new', 'planned'):
-                item = _item_from_row(row, value, message_id, day, ctx, sender_id)
+                item = _item_from_row(row, value, message_id, day, ctx, sender_id, report_day)
                 if owners and not item.phu_trach:
                     _give(item, owners)
                 _drop_owner_label(item, value)
@@ -655,19 +711,19 @@ def apply_choices(
                 item = by_id.get(value)
                 if item is None or item.id in updated:  # one row per item (choose_rows already asked again)
                     counts['unresolved'] += 1
-                    other = _item_from_row(row, '', message_id, day, ctx, sender_id)
+                    other = _item_from_row(row, '', message_id, day, ctx, sender_id, report_day)
                     review.append(to_review(other, f'Dòng trong tệp {file_name} trùng việc với một dòng khác'))
                     continue
                 if _other_peoples_row(item, row, ctx, sender_id):
                     # Work someone was given or reported in a message, matched to a row the file gives to other people:
                     # either another task of the same object or a handover; a file row never decides that by itself.
                     counts['unresolved'] += 1
-                    other = _item_from_row(row, '', message_id, day, ctx, sender_id)
+                    other = _item_from_row(row, '', message_id, day, ctx, sender_id, report_day)
                     review.append(to_review(other, f'Dòng trong tệp {file_name} giống việc "{_clip(item.ten, 80)}" '
                                                    f'(phụ trách {", ".join(item.phu_trach)}) nhưng tệp ghi người khác'))
                     continue
                 updated.add(item.id)
-                _update_from_row(item, row, message_id, day, ctx, sender_id)
+                _update_from_row(item, row, message_id, day, ctx, sender_id, report_day, counts)
                 if owners and not item.phu_trach and not row.get('phu_trach'):
                     _give(item, owners)
                 counts['existing'] += 1
@@ -675,7 +731,7 @@ def apply_choices(
                 # A file sent before the closing cannot reopen the work: its row is the work as it was then.
                 counts['closed'] += 1
             elif kind == 'reopen':
-                _reopen(state, row, closed_by_id[value], message_id, day, ctx, sender_id, owners)
+                _reopen(state, row, closed_by_id[value], message_id, day, ctx, sender_id, owners, report_day)
                 counts['reopen'] += 1
     return counts
 
@@ -690,11 +746,11 @@ def _other_peoples_row(item: WorkItem, row: dict, ctx, sender_id: Optional[str])
     return bool(named) and not named & (set(item.phu_trach) | set(item.ben_ngoai))
 
 
-def _reopen(state, row: dict, entry: dict, message_id: str, day: str, ctx, sender_id, owners) -> None:
+def _reopen(state, row: dict, entry: dict, message_id: str, day: str, ctx, sender_id, owners, report_day=None) -> None:
     """Closed work the file shows done again or unfinished: a new item noted with the closed one."""
     import datetime as dt
 
-    item = _item_from_row(row, '', message_id, day, ctx, sender_id)
+    item = _item_from_row(row, '', message_id, day, ctx, sender_id, report_day)
     if owners and not item.phu_trach:
         _give(item, owners)
     when = entry.get('archived_at')
@@ -727,52 +783,83 @@ def _row_owners(row: dict, ctx, sender_id: Optional[str]) -> 'assign.Resolved':
     )
 
 
-def _item_from_row(row: dict, label: str, message_id: str, day: str, ctx, sender_id: Optional[str]) -> WorkItem:
+def _item_from_row(
+    row: dict, label: str, message_id: str, day: str, ctx, sender_id: Optional[str], report_day: Optional[str] = None,
+) -> WorkItem:
     name = row['ten']
     if label and normalize_key(label) not in normalize_key(name):
         name = f'{name} – {label}'
     resolved = _row_owners(row, ctx, sender_id)
     status = row.get('trang_thai') or 'chua_bat_dau'
-    return WorkItem(
+    item = WorkItem(
         id=new_item_id(), ten=name, phu_trach=resolved.names, phu_trach_links=resolved.links, nhom=resolved.group,
         ben_ngoai=resolved.external, doi_nhom=resolved.teams, chua_giao=resolved.unassigned,
         trang_thai=status, tien_do=row.get('tien_do'), han=row.get('han'), vuong_mac=row.get('vuong_mac'),
         chi_tiet=list(row.get('chi_tiet') or [])[:6], nguon=_sources(row, message_id),
         tao_luc=day, cap_nhat_luc=day, hoan_thanh_luc=day if status == 'hoan_thanh' else None,
     )
+    from open_webui.tracker.schema import VALUE_FIELDS, _has_value, _mark
+
+    _mark(item, report_day or day, *(f for f in VALUE_FIELDS if _has_value(item, f)))
+    return item
 
 
 DETAILS_KEPT = 8
 
 
-def _update_from_row(item: WorkItem, row: dict, message_id: str, day: str, ctx=None, sender_id: Optional[str] = None) -> None:
+def _update_from_row(
+    item: WorkItem, row: dict, message_id: str, day: str, ctx=None, sender_id: Optional[str] = None,
+    report_day: Optional[str] = None, counts: Optional[dict] = None,
+) -> None:
     """A newer reading of the same task: what the row now says wins where it says something, the owners too when the
     item was read from a file (a newer version of the file moved the task from A to B), has none yet, or the message
-    sent with the file names them. The owners of work written from messages otherwise stay as the messages say. Files are read in the order they were sent, so the newer version comes
-    last. Details the row adds are kept after the ones the item has."""
-    from open_webui.tracker.schema import _add_sources, _set_status
+    sent with the file names them. The owners of work written from messages otherwise stay as the messages say.
+    Details the row adds are kept after the ones the item has.
+
+    report_day: the day the file reports on (classify_file: its date, else the day it was sent). A value the item got
+    on a later day (a message after that day, a newer report) is not overwritten: a report sent again, or read after
+    the messages that moved the work on, never takes a task back to an older status, progress or deadline."""
+    from open_webui.tracker.schema import _add_sources, _mark, _set_status, newer_than
+
+    as_of = report_day or day
+    kept_newer = []
+
+    def fresh(field: str) -> bool:
+        # Status and progress tell one thing: a newer "done" is not followed by an older report's 60%.
+        linked = ('trang_thai', 'tien_do') if field in ('trang_thai', 'tien_do') else (field,)
+        if any(newer_than(item, f, as_of) for f in linked):
+            kept_newer.append(field)
+            return False
+        return True
 
     if row.get('phu_trach') and ctx is not None and (
         not _from_messages(item) or not item.phu_trach or row.get('phu_trach_tu_tin')
-    ):
+    ) and (row.get('phu_trach_tu_tin') or fresh('phu_trach')):
         owners = _row_owners(row, ctx, sender_id)
         if (owners.names or owners.external or owners.teams) and (
             set(owners.names) != set(item.phu_trach) or set(owners.external) != set(item.ben_ngoai)
         ):
             _give(item, owners)
+            _mark(item, day if row.get('phu_trach_tu_tin') else as_of, 'phu_trach')
     for detail in row.get('chi_tiet') or []:
         if detail not in item.chi_tiet:
             item.chi_tiet = [*item.chi_tiet, detail][-DETAILS_KEPT:]
-    if row.get('han'):
+    if row.get('han') and (row.get('han_tu_tin') or fresh('han')):
         item.han = row['han']
-    if row.get('trang_thai'):
+        _mark(item, day if row.get('han_tu_tin') else as_of, 'han')
+    if row.get('trang_thai') and fresh('trang_thai'):
         _set_status(item, row['trang_thai'], day)
-    if row.get('tien_do') is not None:
+        _mark(item, as_of, 'trang_thai')
+    if row.get('tien_do') is not None and fresh('tien_do'):
         item.tien_do = row['tien_do']
-    if row.get('vuong_mac'):
+        _mark(item, as_of, 'tien_do')
+    if row.get('vuong_mac') and fresh('vuong_mac'):
         item.vuong_mac = row['vuong_mac']
+        _mark(item, as_of, 'vuong_mac')
+    if kept_newer and counts is not None:
+        counts['giu_gia_tri_moi_hon'] = counts.get('giu_gia_tri_moi_hon', 0) + 1
     item.nguon = _add_sources(item.nguon, _sources(row, message_id))
-    item.cap_nhat_luc = day
+    item.cap_nhat_luc = max(item.cap_nhat_luc or '', day)
 
 
 def record(name: str, kind: dict, choices: list[dict], counts: dict) -> dict:

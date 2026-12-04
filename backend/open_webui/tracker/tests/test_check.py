@@ -488,3 +488,124 @@ def test_item_identity_keeps_the_first_and_latest_sources():
     text = check._item_identity(item, msgs, shown={'4'})
     assert 'tin 0' in text and 'tin 2' in text and 'tin 3' in text and 'tin 1' not in text and 'tin 4' not in text
     assert 'ghi nhận từ ngày 30/11/2026' in text and 'ghi từ một dòng của tệp' in text
+
+
+def _batch_fake(answers_by_word, seen):
+    """Answers a batched check per proposal block (=== Pn ... ===), a single one as a whole."""
+    async def fake(messages, **kwargs):
+        prompt = messages[-1]['content']
+        seen.append(prompt)
+        if '=== P1' not in prompt:
+            return json.dumps(next((a for w, a in answers_by_word.items() if w in prompt), {}), ensure_ascii=False)
+        body = prompt.split('</du_lieu>', 1)[1]
+        out = {}
+        for block in body.split('=== P')[1:]:
+            label = 'P' + block.split(' ', 1)[0]
+            text = block.split('Đối chiếu từng mục', 1)[0]
+            out[label] = next((a for w, a in answers_by_word.items() if w in text), {})
+        return json.dumps(out, ensure_ascii=False)
+    return fake
+
+
+def test_the_proposals_of_one_call_are_checked_together():
+    readable = _one_message('Giao Long khảo sát PH01 trước 05/12; Hà làm báo giá PH02, đã xong 50%')
+    a = NewItem(ten='Khảo sát PH01', han='2026-12-05', nguon=['m1'], giao_cho=Assignment(ten=['Long']))
+    b = NewItem(ten='Báo giá PH02', tien_do=50, nguon=['m1'], giao_cho=Assignment(ten=['Hà']))
+    c = NewItem(ten='Thống kê việc tuần', nguon=['m1'])
+    delta = StateDelta(hang_muc_moi=[a, b, c])
+    seen = []
+    real = llm.generate_text
+    llm.generate_text = _batch_fake({'Khảo sát PH01': {'ly_do': '', 'la_viec': True, 'nguoi': True, 'han': True},
+                                     'Báo giá PH02': {'ly_do': '', 'la_viec': True, 'nguoi': True, 'tien_do': False},
+                                     'Thống kê': {'ly_do': 'nhờ trợ lý', 'la_viec': False}}, seen)
+    try:
+        counts = {}
+        pending = asyncio.run(check.check_delta('vn', delta, readable, {'m1': 'msg:a'}, {}, '2026-12-01', counts, []))
+    finally:
+        llm.generate_text = real
+    assert len(seen) == 1 and seen[0].count('=== P') == 3  # one call for the three proposals
+    assert [n.ten for n in delta.hang_muc_moi] == ['Khảo sát PH01', 'Báo giá PH02']
+    assert a.han == '2026-12-05' and b.tien_do is None and b.giao_cho.ten == ['Hà']
+    assert [p['ten'] for p in pending] == ['Thống kê việc tuần'] and counts['kiem_tra'] == 3
+
+
+def test_a_proposal_left_out_of_the_batched_answer_is_asked_alone():
+    readable = _one_message('Long khảo sát PH01, Hà báo giá PH02')
+    a, b = NewItem(ten='Khảo sát PH01', nguon=['m1']), NewItem(ten='Báo giá PH02', nguon=['m1'])
+    seen = []
+
+    async def fake(messages, **kwargs):
+        prompt = messages[-1]['content']
+        seen.append(prompt)
+        if '=== P1' in prompt:
+            return json.dumps({'P1': {'ly_do': '', 'la_viec': True}})  # P2 missing
+        return json.dumps({'ly_do': '', 'la_viec': False})
+
+    real = llm.generate_text
+    llm.generate_text = fake
+    try:
+        asyncio.run(check.check_delta('vn', StateDelta(hang_muc_moi=[a, b]), readable, {'m1': 'msg:a'}, {}, '2026-12-01', {}, []))
+    finally:
+        llm.generate_text = real
+    assert len(seen) == 2 and '=== P' not in seen[1] and 'Báo giá PH02' in seen[1]
+
+
+def test_changes_are_asked_which_item_together_then_their_values_together():
+    readable = {
+        'm1': PromptMessage(id='a', created_at=NS, user_name='Bình', content='SIEM PH01 đã xong'),
+        'm2': PromptMessage(id='b', created_at=NS + 10**9, user_name='Bình', content='EDR PH02 dời sang 10/12'),
+    }
+    siem = WorkItem(id='s1', ten='Triển khai SIEM PH01', chi_tiet=['cài 3 máy'])
+    edr = WorkItem(id='e1', ten='Triển khai EDR PH02')
+    delta = StateDelta()
+    delta.cap_nhat = [ItemChange(id='s1', trang_thai='hoan_thanh', nguon=['m1']),
+                      ItemChange(id='e1', han='2026-12-10', nguon=['m2'])]
+    seen = []
+    real = llm.generate_text
+    llm.generate_text = _batch_fake({'Việc đang có: Triển khai SIEM': {'ly_do': '', 'cung_viec': True},
+                                     'Việc đang có: Triển khai EDR': {'ly_do': 'việc khác', 'cung_viec': False},
+                                     'cập nhật việc đang có: Triển khai SIEM': {'ly_do': '', 'trang_thai': True}}, seen)
+    try:
+        asyncio.run(check.check_delta('vn', delta, readable, {'m1': 'msg:a', 'm2': 'msg:b'}, {'s1': siem, 'e1': edr},
+                                      '2026-12-01', {}, []))
+    finally:
+        llm.generate_text = real
+    identity, values = seen
+    assert identity.count('=== P') == 2 and 'cài 3 máy' in identity
+    assert '=== P' not in values and 'cài 3 máy' not in values  # one change left: asked alone, without the details
+    assert [(c.id, c.trang_thai) for c in delta.cap_nhat] == [('s1', 'hoan_thanh')]
+
+
+def test_a_new_item_the_check_finds_is_an_open_item_becomes_a_change_of_it():
+    readable = _one_message('Đã cài xong SIEM cho PH01')
+    item = WorkItem(id='s1', ten='Triển khai SIEM PH01', chi_tiet=['cài 3 máy'])
+    other = WorkItem(id='s2', ten='Triển khai SIEM PH02')
+    new = NewItem(ten='Cài SIEM cho PH01', trang_thai='hoan_thanh', nguon=['m1'])
+    seen = []
+
+    async def neighbours(news):
+        return {id(n): [item, other] for n in news}
+
+    real = llm.generate_text
+    llm.generate_text = _batch_fake({'→ trung_voi': {'ly_do': 'cùng việc PH01', 'trung_voi': 's1'},
+                                     '- Việc: Cài SIEM': {'ly_do': '', 'la_viec': True, 'trang_thai': True}}, seen)
+    try:
+        counts, record = {}, []
+        asyncio.run(check.check_delta('vn', StateDelta(hang_muc_moi=[new]), readable, {'m1': 'msg:a'},
+                                      {'s1': item, 's2': other}, '2026-12-01', counts, record, neighbours=neighbours))
+    finally:
+        llm.generate_text = real
+    twin_prompt = next(p for p in seen if '→ trung_voi' in p)
+    assert '[s1] Triển khai SIEM PH01' in twin_prompt and '[s2] Triển khai SIEM PH02' in twin_prompt
+    assert (new.viec_cu, new.quan_he, new.trang_thai) == ('s1', 'cung_viec', 'hoan_thanh')
+    assert counts['kiem_tra_trung_viec'] == 1 and record[0]['kiem_tra'][0]['tra_loi']['trung_voi'] == 's1'
+    # An id that was not shown is not taken.
+    stray = NewItem(ten='Cài SIEM cho PH01', nguon=['m1'])
+    llm.generate_text = _batch_fake({'→ trung_voi': {'ly_do': '', 'trung_voi': 'zz'},
+                                     '- Việc:': {'ly_do': '', 'la_viec': True}}, [])
+    try:
+        asyncio.run(check.check_delta('vn', StateDelta(hang_muc_moi=[stray]), readable, {'m1': 'msg:a'}, {}, '2026-12-01',
+                                      {}, [], neighbours=neighbours))
+    finally:
+        llm.generate_text = real
+    assert stray.viec_cu is None

@@ -260,6 +260,33 @@ def test_a_newer_row_moves_the_task_to_its_new_owner():
     assert item.phu_trach == ['Vũ Việt Tiến']
 
 
+def test_a_file_reporting_on_an_earlier_day_does_not_take_back_newer_values():
+    # 03/12 a message reports the work done; 04/12 someone sends again the report of 02/12, where it is 60%.
+    delta = StateDelta.model_validate({'tasks': [{'id': 'e1', 'status': 'done', 'due': '2026-12-05', 'source': ['m1']}]})
+    item = WorkItem(id='e1', ten='Triển khai SIEM', trang_thai='dang_lam', tien_do=40, nguon=['msg:a'])
+    state, _ = apply_delta(ProjectState(hang_muc=[item]), delta, {'m1': 'msg:b'}, '2026-12-03')
+    item = state.hang_muc[0]
+    assert item.trang_thai == 'hoan_thanh' and item.moc['trang_thai'] == '2026-12-03' and item.moc['han'] == '2026-12-03'
+    row = {'ten': 'Triển khai SIEM', 'trang_thai': 'dang_lam', 'tien_do': 60, 'han': '2026-12-10', 'chi_tiet': ['đã cài 3/5 máy'],
+           'vuong_mac': 'chờ license', 'key': 'table:BC:4#1', 'file_id': 'f1'}
+    counts = filerows.apply_choices(state, [{'refs': {'f1': row}, 'answer': {'existing': {'f1': 'e1'}}}], 'msg2',
+                                    '2026-12-04', _ctx(), 'u3', report_day='2026-12-02')
+    assert (item.trang_thai, item.han, item.tien_do) == ('hoan_thanh', '2026-12-05', 40)
+    assert item.vuong_mac == 'chờ license' and 'đã cài 3/5 máy' in item.chi_tiet  # nothing newer said about these
+    assert counts['giu_gia_tri_moi_hon'] == 1 and item.cap_nhat_luc == '2026-12-04'
+    # The report of the day itself (or a later one) does update the work.
+    filerows.apply_choices(state, [{'refs': {'f1': {**row, 'trang_thai': 'bi_chan'}}, 'answer': {'existing': {'f1': 'e1'}}}],
+                           'msg3', '2026-12-05', _ctx(), 'u3', report_day='2026-12-05')
+    assert (item.trang_thai, item.tien_do, item.moc['trang_thai']) == ('bi_chan', 60, '2026-12-05')
+
+
+def test_a_deadline_the_message_sent_with_the_file_gives_is_of_that_day():
+    item = WorkItem(id='e1', ten='Bước 1', han='2026-12-01', nguon=['msg:a'], moc={'han': '2026-12-03'})
+    row = {'ten': 'Bước 1', 'han': '2026-12-20', 'han_tu_tin': True, 'key': 'table:KH:5#1', 'file_id': 'f1'}
+    filerows._update_from_row(item, row, 'msg2', '2026-12-04', report_day='2026-11-30')
+    assert item.han == '2026-12-20' and item.moc['han'] == '2026-12-04'
+
+
 def test_every_row_gets_exactly_one_outcome():
     refs = {f'f{i}': {'ten': f'r{i}'} for i in range(1, 7)}
     answer = {'new': {'A': ['f1', 'f1'], 'B': ['f2']}, 'existing': {'f2': 'e1', 'f3': 'e1', 'f4': 'zz'},

@@ -15,19 +15,22 @@ SHEET = {'name': 'KH đang phát triển', 'rows': [
 ]}
 
 
-def _read(answers: dict) -> dict:
+def _read(answers: dict, fast: bool = False, seen: list | None = None) -> dict:
     async def fake(prompt: str, max_tokens: int = 6000) -> dict:
+        if seen is not None:
+            seen.append(prompt)
         for word, answer in answers.items():
             if word in prompt:
                 return json.loads(json.dumps(answer))
         return {}
 
-    real = extract._ask_json
+    real, real_fast = extract._ask_json, extract.TRACKER_FAST_TABLES
     extract._ask_json = fake
+    extract.TRACKER_FAST_TABLES = fast  # the full reading, unless asked
     try:
         return asyncio.run(extract.extract_table('KH.xlsx', [SHEET], '2026-12-01'))
     finally:
-        extract._ask_json = real
+        extract._ask_json, extract.TRACKER_FAST_TABLES = real, real_fast
 
 
 TASKS = {'viec': [
@@ -55,3 +58,42 @@ def test_without_a_reading_of_the_columns_the_row_checks_stand():
     by_name = {i['ten']: i for i in result['items']}
     assert by_name['Chốt báo giá Mobifone Lai Châu']['phu_trach'] == ['Lê Duy']
     assert result['report']['roles_unread'] == 1
+
+
+STRUCTURE = {'dong_du_lieu_dau': 3, **ROLES}
+VALUES = {'phu_trach': {'1': ['Chu Thị Thanh Thủy']}, 'tien_do': {'1': 40}, 'han': {'1': '2026-11-30'}}
+
+
+def test_a_sheet_is_read_from_its_cells_the_model_saying_what_columns_and_rows_are():
+    seen = []
+    result = _read({'"dong_du_lieu_dau"': STRUCTURE, 'Mặc định mỗi dòng trên là MỘT việc': {'khong_phai_viec': []},
+                    'Các giá trị khác nhau trong các cột': VALUES}, fast=True, seen=seen)
+    by_name = {i['ten']: i for i in result['items']}
+    assert set(by_name) == {'Mobifone Lai Châu', 'Công ty Siêu Việt'}  # the task-name cells, rows 3-4
+    mobifone, sieu_viet = by_name['Mobifone Lai Châu'], by_name['Công ty Siêu Việt']
+    assert mobifone['phu_trach'] == [] and mobifone['han'] is None and mobifone['trang_thai'] == 'chua_bat_dau'
+    assert sieu_viet['phu_trach'] == ['Chu Thị Thanh Thủy'] and sieu_viet['han'] == '2026-11-30'
+    assert (sieu_viet['tien_do'], sieu_viet['trang_thai']) == (40, 'dang_lam')
+    assert result['report']['fast_sheets'] == ['KH đang phát triển'] and result['report']['fast_tasks'] == 2
+    assert not any('Đọc bảng như một người quản lý' in p for p in seen)  # no row written again by the model
+    assert not any('Mỗi cột (theo chữ cái)' in p for p in seen)  # the columns are not asked twice
+
+
+def test_rows_giving_parts_to_different_people_are_read_the_full_way():
+    tasks = {'viec': [{'sheet': 'KH đang phát triển', 'dong': 4, 'ten': 'Gửi báo giá Siêu Việt', 'phu_trach': ['Chu Thị Thanh Thủy']},
+                      {'sheet': 'KH đang phát triển', 'dong': 4, 'ten': 'Gặp khách Siêu Việt', 'phu_trach': []}]}
+    seen = []
+    result = _read({'"dong_du_lieu_dau"': STRUCTURE, 'Mặc định mỗi dòng trên là MỘT việc': {'tach': [4]},
+                    'Các giá trị khác nhau trong các cột': VALUES, 'Đọc bảng như một người quản lý': tasks}, fast=True, seen=seen)
+    names = sorted(i['ten'] for i in result['items'])
+    assert names == ['Gặp khách Siêu Việt', 'Gửi báo giá Siêu Việt', 'Mobifone Lai Châu']
+    full = [p for p in seen if 'Đọc bảng như một người quản lý' in p]
+    assert len(full) == 1 and 'lập MỖI phần một việc' in full[0] and 'dòng 3' not in full[0].split('<tai_lieu>')[1]
+
+
+def test_a_value_the_model_gives_that_the_cell_does_not_write_is_not_kept():
+    values = {'phu_trach': {'1': ['Nguyễn Văn A']}, 'tien_do': {'1': 40}, 'han': {'1': '2026-11-30'}}
+    result = _read({'"dong_du_lieu_dau"': STRUCTURE, 'Mặc định mỗi dòng trên là MỘT việc': {'khong_phai_viec': []},
+                    'Các giá trị khác nhau trong các cột': values}, fast=True)
+    sieu_viet = next(i for i in result['items'] if i['ten'] == 'Công ty Siêu Việt')
+    assert sieu_viet['phu_trach'] == []

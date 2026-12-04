@@ -21,6 +21,7 @@ What a message means stays the model's call; code only reads the yes / no answer
 import asyncio
 import datetime
 import logging
+from dataclasses import dataclass
 from typing import Optional
 
 from open_webui.tracker import llm
@@ -29,7 +30,7 @@ from open_webui.tracker.schema import NewItem, PendingItem, new_item_id
 log = logging.getLogger(__name__)
 
 CHECK_PARALLEL = 4
-CHECK_MAX = 30  # per update call; more than this is left as proposed (logged)
+CHECK_MAX = 80  # per update call (a group of up to 30 messages); more than this is left as proposed (logged)
 MESSAGE_CHARS = 2500
 DETAIL_LINES = 4  # of the item a change is written on, so the model sees what the item covers, not only its name
 ITEM_SOURCES = 3  # messages that wrote the item, shown when asking whether a message is about it
@@ -41,13 +42,7 @@ STATUS_WORDS = {
     'hoan_thanh': 'hoàn thành', 'cancelled': 'hủy', 'canceled': 'hủy', 'huy': 'hủy',
 }
 
-CHECK_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
-<du_lieu>
-{messages}
-</du_lieu>
-{target}Một trợ lý đã đọc tin trên và đề xuất:
-{proposal}
-Đối chiếu từng mục với nghĩa của tin, không đòi trùng chữ ("Đang vướng" là bị chặn, "đã xong" là hoàn thành). Ghi true
+CHECK_RULES = """Đối chiếu từng mục với nghĩa của tin, không đòi trùng chữ ("Đang vướng" là bị chặn, "đã xong" là hoàn thành). Ghi true
 khi tin nói như vậy hoặc người đọc bình thường hiểu ngay ra như vậy; chỉ ghi false khi tin không nhắc gì tới điều đó
 hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
 - Việc: đúng khi tin giao, báo cáo hay nêu việc này cho người (việc phải làm, đang làm, đã làm, hay việc người gửi
@@ -77,8 +72,33 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
   "chưa bắt đầu". Tin ghi trạng thái và % mâu thuẫn nhau ("Chưa bắt đầu - 100%") thì theo con số: 100% là hoàn
   thành, 0% là chưa bắt đầu, ở giữa là đang làm. Trạng thái, tiến độ tin báo cho một phần của việc (một bước, một
   hạng mục con tin gọi tên riêng) không phải trạng thái, tiến độ của cả việc.
+- Trùng việc (trung_voi): việc mới đề xuất chính là một việc đang có được liệt kê (cùng việc theo quy tắc trên, chỉ khác
+  cách gọi hay có thêm hạn, trạng thái mới) thì ghi mã việc đó; cùng loại nhưng khác đối tượng, một lần khác, hay chỉ
+  cùng dự án, cùng người thì để rỗng."""
+
+CHECK_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
+<du_lieu>
+{messages}
+</du_lieu>
+{target}Một trợ lý đã đọc tin trên và đề xuất:
+{proposal}
+""" + CHECK_RULES + """
 Trả về đúng một JSON chỉ với các mục có trong đề xuất, viết lý do trước rồi mới trả lời từng mục đúng theo lý do đó:
 {{"ly_do": "một câu", {keys}}}"""
+
+# Several proposals of one update call asked in one call (CHECK_BATCH at a time): the messages once, then each
+# proposal with its own source messages and, for a change, the item it would change. The time of a check is its
+# answer; one call answering eight proposals costs one model slot instead of eight to sixteen.
+BATCH_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
+<du_lieu>
+{messages}
+</du_lieu>
+Một trợ lý đã đọc các tin trên và đề xuất {count} mục dưới đây. Xét riêng từng đề xuất, theo tin nguồn ghi ở đề xuất
+đó (các tin khác chỉ để hiểu ngữ cảnh), không lấy thông tin của đề xuất này cho đề xuất khác.
+{proposals}
+""" + CHECK_RULES + """
+Trả về đúng một JSON có đủ các mục {labels}; trong mỗi mục viết lý do trước rồi mới trả lời từng ý đúng theo lý do đó:
+{shape}"""
 
 KEY_HELP = {
     'la_viec': '"la_viec": true|false (tin giao, báo cáo hay nêu việc này cho người)',
@@ -90,10 +110,14 @@ KEY_HELP = {
     'tien_do': '"tien_do": true|false',
     'go_vuong': '"go_vuong": true|false',
     'vuong_mac': '"vuong_mac": true|false',
+    'trung_voi': '"trung_voi": "mã việc đang có mà việc mới chính là, hoặc rỗng"',
 }
 
 
-IDENTITY_KEYS = ('cung_viec', 'ten')  # asked with the item's stored details; the values with the message alone
+IDENTITY_KEYS = ('cung_viec', 'ten', 'trung_voi')  # asked with the item's stored details; the values with the message alone
+STRING_KEYS = ('trung_voi',)  # answered with an item id, not true / false
+CHECK_BATCH = 8  # proposals asked in one call
+NEIGHBOURS = 3  # open items closest to a new item, shown to ask whether it is one of them
 
 
 def _owner_text(assignment, sender: str) -> Optional[str]:
@@ -211,20 +235,110 @@ def _answer_schema(keys: list[str]) -> dict:
     first: written after the answers, it once said "two different pieces of work" next to cung_viec true
     (vncert26105 M6)."""
     fields = {'ly_do': {'type': 'string'}}
-    fields.update({k: {'type': 'boolean'} for k in keys})
+    fields.update({k: {'type': 'string' if k in STRING_KEYS else 'boolean'} for k in keys})
     return {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
 
 
 async def _ask(prompt: str, keys: list[str]) -> Optional[dict]:
+    return await _ask_json(prompt, _answer_schema(keys), 400)
+
+
+async def _ask_json(prompt: str, schema: dict, max_tokens: int) -> Optional[dict]:
     messages = [{'role': 'user', 'content': prompt}]
     try:
-        reply = await llm.generate_text(messages, max_tokens=400, purpose='tracker_check',
-                                        json_schema=_answer_schema(keys))
+        reply = await llm.generate_text(messages, max_tokens=max_tokens, purpose='tracker_check', json_schema=schema)
         answer = llm.extract_json(reply)
         return answer if isinstance(answer, dict) else None
     except Exception as error:
         log.info('Tracker check failed: %s', error)
         return None
+
+
+@dataclass
+class _Question:
+    """One proposal to ask about: its source messages, what is shown before its lines (the item it would change), the
+    proposal lines and the answer keys. context: the sender's earlier messages are shown with it."""
+
+    n: int
+    refs: list
+    target: str
+    lines: list
+    keys: list
+    context: bool = False
+
+
+def _context_refs(refs: list[str], readable: dict) -> list[str]:
+    """The refs of the messages _context_block shows before the asked ones."""
+    if not refs:
+        return []
+    first = min((readable[r] for r in refs), key=lambda m: m.created_at)
+    asked = {readable[r].id for r in refs}
+    parent = [r for r, m in readable.items() if m.id == first.parent_id and m.id not in asked]
+    same_sender = sorted((r for r, m in readable.items() if m.id not in asked and m.user_name == first.user_name
+                          and m.created_at < first.created_at and r not in parent), key=lambda r: readable[r].created_at)
+    return [*parent, *same_sender[-CONTEXT_BEFORE:]]
+
+
+def _single_prompt(channel: str, question: _Question, readable: dict) -> str:
+    before = _context_block(question.refs, readable) if question.context else ''
+    return CHECK_PROMPT.format(channel=channel, messages=before + _message_block(question.refs, readable),
+                               target=question.target, proposal='\n'.join(question.lines),
+                               keys=', '.join(KEY_HELP[k] for k in question.keys))
+
+
+def _batch_prompt(channel: str, chunk: list[_Question], readable: dict) -> tuple[str, dict]:
+    """The prompt and the answer schema for several proposals: {"P1": {...}, "P2": {...}}."""
+    shown: set = set()
+    for question in chunk:
+        shown |= set(question.refs)
+        if question.context:
+            shown |= set(_context_refs(question.refs, readable))
+    order = sorted(shown, key=lambda r: (readable[r].created_at, r))
+    blocks, shapes = [], []
+    for i, question in enumerate(chunk, 1):
+        blocks.append(f'=== P{i} (tin nguồn: {", ".join(question.refs)}) ===\n{question.target}' + '\n'.join(question.lines))
+        shapes.append(f'"P{i}": {{"ly_do": "một câu", ' + ', '.join(KEY_HELP[k] for k in question.keys) + '}')
+    prompt = BATCH_PROMPT.format(
+        channel=channel, messages=_message_block(order, readable), count=len(chunk), proposals='\n\n'.join(blocks),
+        labels=', '.join(f'P{i}' for i in range(1, len(chunk) + 1)), shape='{' + ', '.join(shapes) + '}',
+    )
+    labels = {f'P{i}': _answer_schema(q.keys) for i, q in enumerate(chunk, 1)}
+    schema = {'type': 'object', 'properties': labels, 'required': list(labels), 'additionalProperties': False}
+    return prompt, schema
+
+
+async def _ask_questions(channel: str, questions: list[_Question], readable: dict) -> dict[int, Optional[dict]]:
+    """The answer to each question (by its n), CHECK_BATCH questions per call, CHECK_PARALLEL calls at once. A question
+    the batched answer leaves out is asked alone; a single question is asked as before (CHECK_PROMPT)."""
+    out: dict[int, Optional[dict]] = {}
+    if not questions:
+        return out
+    semaphore = asyncio.Semaphore(CHECK_PARALLEL)
+
+    async def alone(question: _Question) -> None:
+        async with semaphore:
+            out[question.n] = await _ask(_single_prompt(channel, question, readable), question.keys)
+
+    async def run(chunk: list[_Question]) -> None:
+        if len(chunk) == 1:
+            await alone(chunk[0])
+            return
+        prompt, schema = _batch_prompt(channel, chunk, readable)
+        async with semaphore:
+            answer = await _ask_json(prompt, schema, 200 * len(chunk) + 200)
+        missing = []
+        for i, question in enumerate(chunk, 1):
+            given = (answer or {}).get(f'P{i}')
+            if isinstance(given, dict) and all(k in given for k in question.keys):
+                out[question.n] = given
+            else:
+                missing.append(question)
+        if missing:
+            log.info('Tracker check: %d of %d proposals not answered together, asked alone', len(missing), len(chunk))
+        await asyncio.gather(*(alone(q) for q in missing))
+
+    await asyncio.gather(*(run(questions[i : i + CHECK_BATCH]) for i in range(0, len(questions), CHECK_BATCH)))
+    return out
 
 
 def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
@@ -339,10 +453,12 @@ def _waiting(title: str, refs: list[str], ref_map: dict, day: str, reason: str, 
 
 async def check_delta(
     channel: str, delta, readable: dict, ref_map: dict, items_by_id: dict, day: str, counts: dict, answers: list,
-    reread: Optional[dict] = None, recorded_out: Optional[set] = None, item_sources=None,
+    reread: Optional[dict] = None, recorded_out: Optional[set] = None, item_sources=None, neighbours=None,
 ) -> list[dict]:
     """Ask about each proposed new item and change (see the module doc) and keep only what is confirmed.
     readable: ref -> PromptMessage of the messages read in this call. Returns waiting-list entries.
+    neighbours: async (new items) -> {id(new item): [open items closest to it]}; the check asks whether the new item is
+    one of them (trung_voi), and a new item that is becomes a change of that item (apply_delta: viec_cu).
     item_sources: async (item ids) -> {item id: [PromptMessage]}, the messages that wrote each item, shown when asking
     whether a message is about that item.
 
@@ -386,7 +502,6 @@ async def check_delta(
         todo = todo[:CHECK_MAX]
     if not todo and not getattr(delta, 'chua_ro', None):
         return []
-    semaphore = asyncio.Semaphore(CHECK_PARALLEL)
     record: list[dict] = []
     changed_ids = {item.id for _, item in todo if item is not None}
     sources_by_item: dict = {}
@@ -396,43 +511,87 @@ async def check_delta(
         except Exception:
             log.warning('Tracker check: sources of items not read', exc_info=True)
 
-    async def one(entry, item):
-        refs = [r for r in entry.nguon if r in readable] or list(readable)
-        sender = readable[refs[0]].user_name if refs else ''
-        lines, keys = _questions(entry, item, sender)
-        messages = _message_block(refs, readable)
+    async def ask_all(pairs: list, look_for_twins: bool = False) -> list[tuple]:
+        """(entry, item, refs, keys, answer) for each proposal, asked in two rounds of batched calls.
 
-        async def ask(target: str, asked_lines: list[str], asked_keys: list[str], before: str = '') -> Optional[dict]:
-            prompt = CHECK_PROMPT.format(channel=channel, messages=before + messages, target=target,
-                                         proposal='\n'.join(asked_lines), keys=', '.join(KEY_HELP[k] for k in asked_keys))
-            async with semaphore:
-                return await _ask(prompt, asked_keys)
-
-        if item is None:
-            return entry, item, refs, keys, await ask('', lines, keys)
-        # A change is asked in two steps. Which item the message is about is judged with the item's stored details;
-        # the values (owner, deadline, status, progress, blocker) only against the message: shown the item's old
-        # status, progress and results, the check judged a new "done 100%" as wrong because the details said
-        # "12/40 máy chủ" (test-k9-meo M11), and kept a finished step "doing" (cahn26124 M3).
-        identity = [k for k in keys if k in IDENTITY_KEYS]
-        values = [k for k in keys if k not in IDENTITY_KEYS]
-        # Which item the message is about is judged from what the work is (name, details, blocker) and the messages
-        # that wrote it, not from its status, progress, deadline or owners: those are what a new message changes, and
-        # shown them the check called a report of the item done "another work" because the item was still "chưa bắt
-        # đầu" (cahn26124 M3), or a step of it "new work" because the deadline differed (hcm-bd4-report-khcv).
-        target = _item_identity(item, sources_by_item.get(item.id) or [], {readable[r].id for r in refs})
-        context = _context_block(refs, readable)
-        answer = await ask(target, [l for l, k in zip(lines, keys) if k in IDENTITY_KEYS], identity, context)
-        if answer is None or not values or not _confirmed(answer, 'cung_viec'):
-            return entry, item, refs, identity, answer
-        found = await ask(f'Tin này cập nhật việc đang có: {item.ten}. Chỉ đối chiếu các mục dưới đây với nội dung tin, '
-                          'không với thông tin cũ của việc.\n', [l for l, k in zip(lines, keys) if k not in IDENTITY_KEYS], values)
-        if found is None:
-            # Values not readable: left as proposed, as for a check that could not be read at all.
-            found = {k: True for k in values}
-        merged = {**answer, **{k: found.get(k) for k in values},
-                  'ly_do': ' | '.join(str(a.get('ly_do') or '') for a in (answer, found) if a.get('ly_do'))}
-        return entry, item, refs, keys, merged
+        A change is asked in two steps. Which item the message is about is judged with what the item is (name,
+        details, blocker) and the messages that wrote it, not its status, progress, deadline or owners: those are what
+        a new message changes, and shown them the check called a report of the item done "another work" because the
+        item was still "chưa bắt đầu" (cahn26124 M3), or a step of it "new work" because the deadline differed
+        (hcm-bd4-report-khcv). The values (owner, deadline, status, progress, blocker) are judged on the message alone:
+        shown the item's old results, the check judged a new "done 100%" wrong because the details said "12/40 máy chủ"
+        (test-k9-meo M11). Round 1 asks which item (and whether a new item is one of the open items closest to it), and
+        the values of new work beside it; round 2 the values of the changes round 1 tied to their item."""
+        specs = []
+        for entry, item in pairs:
+            refs = [r for r in entry.nguon if r in readable] or list(readable)
+            sender = readable[refs[0]].user_name if refs else ''
+            lines, keys = _questions(entry, item, sender)
+            specs.append({'entry': entry, 'item': item, 'refs': refs, 'lines': lines, 'keys': keys})
+        twins = await neighbours([s['entry'] for s in specs if s['item'] is None]) if look_for_twins and neighbours else {}
+        first = []
+        for n, spec in enumerate(specs):
+            entry, item = spec['entry'], spec['item']
+            if item is not None:
+                target = _item_identity(item, sources_by_item.get(item.id) or [], {readable[r].id for r in spec['refs']})
+                lines = [l for l, k in zip(spec['lines'], spec['keys']) if k in IDENTITY_KEYS]
+                first.append(_Question(n, spec['refs'], target, lines, [k for k in spec['keys'] if k in IDENTITY_KEYS],
+                                       context=True))
+            elif twins.get(id(entry)):
+                shown = twins[id(entry)]
+                spec['twins'] = {i.id for i in shown}
+                target = 'Các việc đang có gần giống việc mới (mã trong ngoặc vuông):\n' + ''.join(
+                    _item_identity(i, [], set()).replace('Việc đang có:', f'[{i.id}]', 1) for i in shown)
+                first.append(_Question(n, spec['refs'], target, [f'- Việc mới: {entry.ten}  → trung_voi'], ['trung_voi'],
+                                       context=True))
+        # The values of new work do not wait for round 1: asked at the same time, in calls of their own.
+        new_values = [_Question(n, s['refs'], '', s['lines'], s['keys']) for n, s in enumerate(specs) if s['item'] is None]
+        identity, found_new = await asyncio.gather(_ask_questions(channel, first, readable),
+                                                   _ask_questions(channel, new_values, readable))
+        second = []
+        for n, spec in enumerate(specs):
+            entry, item = spec['entry'], spec['item']
+            if item is None:
+                answer = identity.get(n)
+                twin = str((answer or {}).get('trung_voi') or '').strip().lstrip('#')
+                if answer is not None:
+                    spec['twin_answer'] = answer
+                if twin and twin in spec.get('twins', ()):
+                    entry.viec_cu, entry.quan_he = twin, 'cung_viec'
+                    counts['kiem_tra_trung_viec'] = counts.get('kiem_tra_trung_viec', 0) + 1
+                continue
+            values = [k for k in spec['keys'] if k not in IDENTITY_KEYS]
+            answer = identity.get(n)
+            if answer is None or not values or not _confirmed(answer, 'cung_viec'):
+                continue
+            target = (f'Tin này cập nhật việc đang có: {item.ten}. Chỉ đối chiếu các mục dưới đây với nội dung tin, '
+                      'không với thông tin cũ của việc.\n')
+            second.append(_Question(n, spec['refs'], target,
+                                    [l for l, k in zip(spec['lines'], spec['keys']) if k not in IDENTITY_KEYS], values))
+        found_all = {**found_new, **await _ask_questions(channel, second, readable)}
+        out = []
+        for n, spec in enumerate(specs):
+            entry, item, refs, keys = spec['entry'], spec['item'], spec['refs'], spec['keys']
+            if item is None:
+                answer = found_all.get(n)
+                if answer is not None and spec.get('twin_answer'):
+                    answer = {**answer, 'trung_voi': spec['twin_answer'].get('trung_voi'),
+                              'ly_do': ' | '.join(str(a.get('ly_do') or '') for a in (spec['twin_answer'], answer) if a.get('ly_do'))}
+                out.append((entry, item, refs, keys, answer))
+                continue
+            answer = identity.get(n)
+            values = [k for k in keys if k not in IDENTITY_KEYS]
+            if answer is None or not values or not _confirmed(answer, 'cung_viec'):
+                out.append((entry, item, refs, [k for k in keys if k in IDENTITY_KEYS], answer))
+                continue
+            found = found_all.get(n)
+            if found is None:
+                # Values not readable: left as proposed, as for a check that could not be read at all.
+                found = {k: True for k in values}
+            merged = {**answer, **{k: found.get(k) for k in values},
+                      'ly_do': ' | '.join(str(a.get('ly_do') or '') for a in (answer, found) if a.get('ly_do'))}
+            out.append((entry, item, refs, keys, merged))
+        return out
 
     def note(entry, item, refs, answer) -> bool:
         """Count the check and keep it in the record; False when its answer could not be read."""
@@ -463,7 +622,7 @@ async def check_delta(
             return
         _drop_unconfirmed(entry, answer, keys, counts)
 
-    for entry, item, refs, keys, answer in await asyncio.gather(*(one(entry, item) for entry, item in todo)):
+    for entry, item, refs, keys, answer in await ask_all(todo, look_for_twins=True):
         if not note(entry, item, refs, answer):
             continue
         if item is None:
@@ -489,7 +648,7 @@ async def check_delta(
         recorded.update(refs)
 
     # Work named on a wrong item, asked about as new work.
-    for entry, item, refs, keys, answer in await asyncio.gather(*(one(new, None) for new in become_new)):
+    for entry, item, refs, keys, answer in await ask_all([(new, None) for new in become_new]):
         if note(entry, item, refs, answer):
             settle_new(entry, refs, keys, answer)
 

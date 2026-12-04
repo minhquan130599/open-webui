@@ -205,6 +205,14 @@ class WorkItem(_Entry):
     tao_luc: Optional[str] = None
     cap_nhat_luc: Optional[str] = None
     hoan_thanh_luc: Optional[str] = None
+    # The day each value holds for (YYYY-MM-DD), field -> day: the day of the message that said it, or the day a file
+    # reports on. A file read later that reports on an earlier day does not overwrite a newer value (filerows).
+    moc: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator('moc', mode='before')
+    @classmethod
+    def _value_days(cls, value):
+        return {str(k): str(v)[:10] for k, v in (value or {}).items() if k and v} if isinstance(value, dict) else {}
 
     @field_validator('phu_trach_ids', mode='before')
     @classmethod
@@ -364,6 +372,8 @@ class ProjectState(BaseModel):
     quyet_dinh: list[Decision] = Field(default_factory=list)
     rui_ro: list[Risk] = Field(default_factory=list)
     viec_tiep_theo: list[NextStep] = Field(default_factory=list)
+    # The day (YYYY-MM-DD) the open items were last looked over for the same work written twice (dedupe.py).
+    ra_trung_luc: Optional[str] = None
 
     @field_validator('tong_quan', mode='before')
     @classmethod
@@ -940,6 +950,28 @@ def _add_sources(existing: list[str], new: list[str]) -> list[str]:
     return list(dict.fromkeys(existing + new))[-MAX_SOURCES:]
 
 
+VALUE_FIELDS = ('phu_trach', 'han', 'trang_thai', 'tien_do', 'vuong_mac')
+
+
+def _has_value(item: WorkItem, field: str) -> bool:
+    value = getattr(item, field, None)
+    return value not in (None, '', []) and not (field == 'trang_thai' and value == 'chua_bat_dau')
+
+
+def _mark(item: WorkItem, day: Optional[str], *fields: str) -> None:
+    """The day these values of the item hold for (WorkItem.moc); never moved back to an earlier day."""
+    if not day:
+        return
+    for field in fields:
+        if (item.moc.get(field) or '') <= day[:10]:
+            item.moc[field] = day[:10]
+
+
+def newer_than(item: WorkItem, field: str, day: Optional[str]) -> bool:
+    """The item's value of this field was said on a later day than `day` (a file reporting on an earlier day)."""
+    return bool(day) and (item.moc.get(field) or '') > day[:10]
+
+
 def _set_status(item: WorkItem, status: Optional[str], today: str) -> None:
     if not status:
         return
@@ -1006,21 +1038,27 @@ def apply_delta(
         if change.phu_trach is not None:
             item.phu_trach = change.phu_trach
             item.chua_giao = item.chua_giao and not change.phu_trach
+            _mark(item, day, 'phu_trach')
         if (change.trang_thai or '').lower() in CANCELLED:
             # A message asks to cancel the work: never done by the model; the item waits for a manager (service).
             delta.huy.append({'id': item.id, 'ly_do': change.ly_do_huy or '', 'nguon': list(change.nguon)})
-        else:
+        elif change.trang_thai:
             _set_status(item, change.trang_thai, day)
+            _mark(item, day, 'trang_thai')
         if change.tien_do is not None:
             item.tien_do = change.tien_do
+            _mark(item, day, 'tien_do')
         if change.han:
             item.han = due_date(change.han, day) or item.han
+            _mark(item, day, 'han')
         if change.han_gio:
             item.han_gio = change.han_gio
         if change.vuong_mac is not None:
             item.vuong_mac = change.vuong_mac or None
+            _mark(item, day, 'vuong_mac')
         elif change.go_vuong_mac:
             item.vuong_mac = None
+            _mark(item, day, 'vuong_mac')
         item.chi_tiet = report_details(item.chi_tiet, day, change.ket_qua, change.tiep_theo, change.phoi_hop, change.dau_ra)
         item.nguon = _add_sources(item.nguon, _map_refs(change.nguon, ref_map))
         item.cap_nhat_luc = day
@@ -1050,12 +1088,20 @@ def apply_delta(
             existing.chua_giao = False
             existing.nhom = new.nhom
             existing.ben_ngoai = new.ben_ngoai
-        _set_status(existing, new.trang_thai, day)
+            _mark(existing, day, 'phu_trach')
+        if new.trang_thai:
+            _set_status(existing, new.trang_thai, day)
+            _mark(existing, day, 'trang_thai')
         if new.tien_do is not None:
             existing.tien_do = new.tien_do
-        existing.han = due_date(new.han, day) or existing.han
+            _mark(existing, day, 'tien_do')
+        if due_date(new.han, day):
+            existing.han = due_date(new.han, day)
+            _mark(existing, day, 'han')
         existing.han_gio = new.han_gio or existing.han_gio
-        existing.vuong_mac = new.vuong_mac or existing.vuong_mac
+        if new.vuong_mac:
+            existing.vuong_mac = new.vuong_mac
+            _mark(existing, day, 'vuong_mac')
         existing.chi_tiet = report_details(existing.chi_tiet, day, new.ket_qua, new.tiep_theo, new.phoi_hop, new.dau_ra)
         existing.nguon = _add_sources(existing.nguon, sources)
         existing.cap_nhat_luc = day
@@ -1076,6 +1122,7 @@ def apply_delta(
                 'hoan_thanh_luc': day if new.trang_thai == 'hoan_thanh' else None,
             }
         )
+        _mark(item, day, *(f for f in VALUE_FIELDS if _has_value(item, f)))
         state.hang_muc.append(item)
         by_id[item.id] = item
         by_key[normalize_key(item.ten)] = item

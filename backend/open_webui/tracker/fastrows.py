@@ -1,0 +1,307 @@
+"""Tasks of a spreadsheet read from its cells, the model deciding what the columns and rows are.
+
+The model used to write every row again as a task (name, details, owners, deadline, status, progress): thousands of
+output tokens per sheet, minutes per file, since the time of a call is its answer. Here the model answers short
+questions and code copies the cells:
+
+1. structure: one call per sheet: where the data starts, what each column holds (task name, owner, deadline, status,
+   progress, notes...), and, when no overview of the file was asked, whether the sheet is a task list at all.
+2. rows: the rows a few dozen at a time; the model lists only the exceptions: rows that give no work (headings,
+   totals), the group headings that apply to the rows below, rows giving parts to different people or deadlines (read
+   again by the model as before), a short name for rows whose name cell is long, the blockers notes describe, and
+   requests no row answers.
+3. values: the distinct values of the owner, status, progress and deadline cells, read once each (a status written
+   "Done" in 200 rows is asked once): names as the cell writes them, the status, the percent, the date.
+
+Code checks what the model gives against the cells (names and dates written there) like the full reading does, and
+makes the tasks in the shape extract_table builds (extract._checked_task). A sheet without a task-name column, or one
+the model's answers do not cover, is read the full way.
+"""
+
+import logging
+from typing import Awaitable, Callable, Optional
+
+from open_webui.tracker.schema import normalize_key
+
+log = logging.getLogger(__name__)
+
+ROWS_PER_CALL = 60
+ROW_CELL_CHARS = 300
+HEAD_ROWS = 25
+SAMPLE_ROWS = 12
+VALUES_MAX = 80  # distinct values of one column asked in one call
+LONG_NAME = 120  # a name cell longer than this (or on several lines) gets a short name from the model
+STATUSES = ('chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung', 'hoan_thanh')
+
+STRUCTURE_PROMPT = """File bảng tính "{name}", sheet "{sheet}".
+Các dòng đầu của sheet (số dòng, các ô theo chữ cái cột):
+<dau_trang>
+{head}
+</dau_trang>
+Một số dòng phía sau:
+<dong>
+{rows}
+</dong>
+{doc_question}- "dong_du_lieu_dau": dòng dữ liệu đầu tiên (dòng sau tiêu đề; các dòng phía trên là tiêu đề và thông tin đầu trang).
+- "cot": mỗi cột (theo chữ cái) chứa gì? Chọn một: ten_viec (tên / nội dung việc), phu_trach (người hoặc nhóm trong
+  công ty được giao làm), phoi_hop (người / đơn vị phối hợp, hỗ trợ), lien_he (người liên hệ, đầu mối phía khách hàng /
+  đối tác, thường đi kèm số điện thoại, email, Zalo), duyet (người duyệt, người yêu cầu, người giao), han (hạn phải
+  xong), ngay_khac (ngày bắt đầu, ngày gửi, ngày cập nhật, ngày sinh), trang_thai (trạng thái), tien_do (phần trăm /
+  mức hoàn thành của chính việc), ghi_chu (ghi chú, tình trạng, bước tiếp theo, kết quả, mô tả chi tiết), ma (mã, STT),
+  khac (cột khác hoặc không chắc). Bảng có thể không có dòng tiêu đề: xét cả nội dung các ô. Không chắc thì ghi khac.
+Trả về đúng một JSON: {{{doc_key}"dong_du_lieu_dau": 2, "cot": {{"A": "ma", "B": "ten_viec"}}, "ly_do": "một câu"}}"""
+
+DOC_QUESTION = """- "doc": sheet có phải DANH SÁCH VIỆC không: mỗi dòng (hoặc nhóm dòng) là một việc, nhiệm vụ, hạng mục, chỉ
+  tiêu hay phản hồi cần xử lý mà người ta giao và theo dõi (kế hoạch, tiến độ, phân công, KPI, việc cần làm). Bảng dữ
+  liệu (danh sách thiết bị, tài khoản, khách hàng, nhân sự, log, số liệu, bảng giá, tra cứu, tổng hợp, hướng dẫn) thì
+  không. Khi không chắc thì true.
+"""
+
+ROWS_PROMPT = """File bảng tính "{name}", sheet "{sheet}". Hôm nay là {today}.
+Vai trò các cột: {roles}
+{head}<tai_lieu>
+{rows}
+</tai_lieu>
+Mặc định mỗi dòng trên là MỘT việc. Chỉ liệt kê các ngoại lệ:
+- "khong_phai_viec": dòng không giao việc: tiêu đề, tiêu đề phụ, tiêu đề nhóm / mục, dòng tổng, chữ ký / người duyệt,
+  ghi chú chung, phản hồi chỉ khen hoặc nhận xét không đòi hỏi gì, dòng không có nội dung việc.
+- "nhom": trong các dòng không phải việc, dòng là tiêu đề nhóm / mục (dự án, giai đoạn, khách hàng, hạng mục) mà các
+  dòng việc bên dưới thuộc về.
+- "tach": dòng giao các phần việc cho NGƯỜI KHÁC NHAU hoặc ghi HẠN KHÁC NHAU (sẽ được đọc lại kỹ, mỗi phần một việc).
+- "ten": với mỗi dòng đánh dấu (*) (ô tên việc dài): tên việc ngắn tối đa 15 từ, bắt đầu bằng động từ, giữ tên đơn
+  vị, khách hàng, sản phẩm, viết cùng ngôn ngữ với dòng; không thêm thông tin không có trong dòng.
+- "vuong_mac": dòng có ô nói việc đang bị cản trở (thiếu nguồn lực, chờ bên khác, lỗi chưa có cách xử lý): chép ngắn
+  điều cản trở. Việc phải làm trước theo kế hoạch không phải vướng mắc.
+- "de_xuat": dòng có yêu cầu / phản hồi của người khác (khách hàng, người dùng, đơn vị) mà việc của dòng KHÔNG đáp
+  ứng: "ten" là việc cần làm (bắt đầu bằng động từ), "yeu_cau" chép đúng câu yêu cầu trong dòng; tối đa 3 mỗi dòng.
+Chỉ ghi số dòng, không chép lại nội dung các dòng. Trả về đúng một JSON:
+{{"khong_phai_viec": [12, 13], "nhom": [12], "tach": [], "ten": {{"19": "..."}}, "vuong_mac": {{"21": "..."}},
+ "de_xuat": [{{"dong": 19, "ten": "...", "yeu_cau": "..."}}]}}"""
+
+VALUES_PROMPT = """File bảng tính "{name}", sheet "{sheet}". Hôm nay là {today}. Các giá trị khác nhau trong các cột
+của sheet, đánh số:
+{blocks}
+Đọc từng giá trị:
+- "phu_trach": tên người hoặc team ĐƯỢC GIAO làm, chép đúng như trong ô, bỏ danh xưng và mô tả kèm theo ("anh Việt
+  system onsite thực hiện" -> "Việt"; "Long (BE)" -> "Long"); ô nhiều tên ("BA / FE Lead", "Hà, Nam") tách từng tên;
+  ô không chỉ ai -> [].
+- "trang_thai": chua_bat_dau | dang_lam | bi_chan | tam_dung | hoan_thanh, hoặc null khi ô không nói trạng thái.
+- "tien_do": số phần trăm 0-100 của chính việc (ô 0.6 trong cột % là 60), hoặc null.
+- "han": ngày dạng YYYY-MM-DD; ô không phải một ngày ("Hàng tháng", "Khi đóng dự án") -> null; ô là một khoảng ngày
+  thì lấy ngày cuối.
+Chỉ trả về các nhóm và số có ở trên. Trả về đúng một JSON:
+{{"phu_trach": {{"1": ["..."]}}, "trang_thai": {{"1": "dang_lam"}}, "tien_do": {{"1": 60}}, "han": {{"1": "2026-12-05"}}}}"""
+
+
+Ask = Callable[[str, int], Awaitable[dict]]
+
+
+def _render(number: int, row: list[str], limit: int = ROW_CELL_CHARS) -> str:
+    from open_webui.file_pipeline.tables import column_letter
+
+    cells = []
+    for i, value in enumerate(row):
+        text = ' '.join((value or '').split())
+        if text:
+            cells.append(f'{column_letter(i)}: {text[:limit]}{"…" if len(text) > limit else ""}')
+    return f'dòng {number}: ' + ' | '.join(cells)
+
+
+def _cells(row: list[str], roles: dict, kind: str) -> list[str]:
+    from open_webui.file_pipeline.tables import column_letter
+
+    return [(row[i] or '').strip() for i in range(len(row)) if roles.get(column_letter(i)) == kind and (row[i] or '').strip()]
+
+
+def _numbers(values, low: int, high: int) -> list[int]:
+    out = []
+    for value in values or []:
+        if str(value).strip().isdigit() and low <= int(str(value).strip()) <= high:
+            out.append(int(str(value).strip()))
+    return out
+
+
+async def structure(name: str, sheet: str, rows: list[tuple[int, list[str]]], first_data: Optional[int], ask: Ask,
+                    need_doc: bool) -> dict:
+    """{'doc': bool|None, 'first': int|None, 'roles': {letter: role}, 'why': str} for one sheet."""
+    from open_webui.tracker.extract import ROLES
+
+    head = rows[:HEAD_ROWS]
+    rest = rows[HEAD_ROWS:]
+    step = max(1, len(rest) // SAMPLE_ROWS)
+    sample = rest[::step][:SAMPLE_ROWS]
+    answer = await ask(STRUCTURE_PROMPT.format(
+        name=name, sheet=sheet, head='\n'.join(_render(n, r, 200) for n, r in head)[:9000] or '(không có)',
+        rows='\n'.join(_render(n, r, 200) for n, r in sample)[:9000] or '(không có)',
+        doc_question=DOC_QUESTION if need_doc else '', doc_key='"doc": true, ' if need_doc else '',
+    ), 800)
+    roles = {str(k).strip().upper(): str(v).strip().lower() for k, v in (answer.get('cot') or {}).items()
+             if str(v).strip().lower() in ROLES}
+    first = first_data
+    if not first and str(answer.get('dong_du_lieu_dau') or '').strip().isdigit():
+        first = int(str(answer['dong_du_lieu_dau']).strip())
+    doc = answer.get('doc') if need_doc else None
+    return {'doc': doc if isinstance(doc, bool) else None, 'first': first, 'roles': roles,
+            'why': str(answer.get('ly_do') or '')[:200]}
+
+
+async def read_sheet(
+    name: str, sheet: str, rows: list[tuple[int, list[str]]], first: Optional[int], roles: dict, ask: Ask,
+    today: str, report: dict,
+) -> Optional[dict]:
+    """{'tasks', 'gaps', 'not_tasks', 'split'} read from the cells of one sheet, or None when the sheet has no
+    task-name column (the full reading is used)."""
+    import asyncio
+
+    from open_webui.tracker.extract import QUOTE_CHARS, _checked_date, _title, _written_in, clip, support_of
+
+    if 'ten_viec' not in roles.values():
+        return None
+    start = first or 1
+    head = [(n, r) for n, r in rows if n < start][-HEAD_ROWS:]
+    body = [(n, r) for n, r in rows if n >= start]
+    if not body:
+        return {'tasks': [], 'gaps': [], 'not_tasks': set(), 'split': set()}
+    named = {n: ' '.join(' '.join(_cells(r, roles, 'ten_viec')).split()) for n, r in body}
+    long_rows = {n for n, r in body if len(named[n]) > LONG_NAME or any('\n' in c for c in _cells(r, roles, 'ten_viec'))}
+    roles_line = ', '.join(f'{k}: {v}' for k, v in sorted(roles.items()) if v != 'khac')
+    head_text = ('Các dòng đầu của sheet (tiêu đề, thông tin đầu trang) để hiểu cột, KHÔNG lập việc từ chúng:\n'
+                 + '\n'.join(_render(n, r, 200) for n, r in head) + '\n') if head else ''
+    chunks = [body[i : i + ROWS_PER_CALL] for i in range(0, len(body), ROWS_PER_CALL)]
+
+    async def rows_call(chunk):
+        lines = [_render(n, r) + (' (*)' if n in long_rows else '') for n, r in chunk]
+        return await ask(ROWS_PROMPT.format(name=name, sheet=sheet, today=today, roles=roles_line, head=head_text,
+                                            rows='\n'.join(lines)), 3000)
+
+    async def values_call():
+        columns = {kind: [] for kind in ('phu_trach', 'trang_thai', 'tien_do', 'han')}
+        for _, r in body:
+            for kind in columns:
+                for value in _cells(r, roles, kind):
+                    value = ' '.join(value.split())[:200]
+                    if value not in columns[kind] and len(columns[kind]) < VALUES_MAX:
+                        columns[kind].append(value)
+        if not any(columns.values()):
+            return columns, {}
+        blocks = []
+        for kind, values in columns.items():
+            if values:
+                blocks.append(f'"{kind}":\n' + '\n'.join(f'  {i}. {v}' for i, v in enumerate(values, 1)))
+        answer = await ask(VALUES_PROMPT.format(name=name, sheet=sheet, today=today, blocks='\n'.join(blocks)), 3000)
+        return columns, answer
+
+    results = await asyncio.gather(*(rows_call(c) for c in chunks), values_call())
+    (columns, values) = results[-1]
+    answers = results[:-1]
+
+    def read(kind: str) -> dict:
+        given = values.get(kind) if isinstance(values, dict) else None
+        out = {}
+        for key, value in (given.items() if isinstance(given, dict) else []):
+            if str(key).strip().isdigit() and 1 <= int(str(key).strip()) <= len(columns[kind]):
+                out[columns[kind][int(str(key).strip()) - 1]] = value
+        return out
+
+    owners_of, status_of, percent_of, due_of = read('phu_trach'), read('trang_thai'), read('tien_do'), read('han')
+    numbers = {n for n, _ in body}
+    not_tasks, groups, split = set(), set(), set()
+    titles, blockers, gaps = {}, {}, []
+    for chunk, answer in zip(chunks, answers):
+        mine = {n for n, _ in chunk}
+        if not answer:  # unread part: read the full way
+            split |= mine
+            report['fast_unread_rows'] = report.get('fast_unread_rows', 0) + len(mine)
+            continue
+        not_tasks |= set(_numbers(answer.get('khong_phai_viec'), 1, 10**7)) & mine
+        groups |= set(_numbers(answer.get('nhom'), 1, 10**7)) & mine
+        split |= set(_numbers(answer.get('tach'), 1, 10**7)) & mine
+        for key, value in (answer.get('ten') or {}).items() if isinstance(answer.get('ten'), dict) else []:
+            if str(key).strip().isdigit() and int(key) in mine and str(value).strip():
+                titles[int(key)] = _title(' '.join(str(value).split()))
+        for key, value in (answer.get('vuong_mac') or {}).items() if isinstance(answer.get('vuong_mac'), dict) else []:
+            if str(key).strip().isdigit() and int(key) in mine and str(value).strip():
+                blockers[int(key)] = ' '.join(str(value).split())[:300]
+        for raw in answer.get('de_xuat') or []:
+            if not isinstance(raw, dict) or not str(raw.get('dong') or '').strip().isdigit():
+                continue
+            number = int(str(raw['dong']).strip())
+            request = ' '.join(str(raw.get('yeu_cau') or '').split())
+            title = _title(str(raw.get('ten') or '').strip())
+            if number in mine and request and title:
+                gaps.append({'sheet': sheet, 'dong': number, 'ten': title, 'yeu_cau': request})
+    groups &= not_tasks
+    tasks = []
+    group_of = None
+    for number, row in body:
+        if number in groups:
+            group_of = named[number] or ' '.join(' '.join(v for v in row if v).split())[:120]
+            continue
+        if number in not_tasks or number in split or number not in numbers:
+            continue
+        if not named[number]:
+            not_tasks.add(number)  # no name in the task column: nothing to follow
+            continue
+        source = '\n'.join(v for v in row if v)
+        folded = f' {normalize_key(source)} '
+        name_cell = named[number]
+        title = titles.get(number) if number in long_rows else None
+        if number in long_rows and not title:
+            title = _title(name_cell)
+        title = title or name_cell
+        details = []
+        if number in long_rows and len(name_cell) > len(title):
+            details.append(clip(name_cell, 300))
+        details += [clip(' '.join(c.split()), 300) for c in _cells(row, roles, 'ghi_chu')]
+        if group_of:
+            details.append(f'Thuộc: {clip(group_of, 120)}')
+        owners = []
+        for cell in _cells(row, roles, 'phu_trach'):
+            key = ' '.join(cell.split())[:200]
+            names = owners_of.get(key)
+            names = [' '.join(str(o).split()) for o in names] if isinstance(names, list) else [key]
+            for owner in names:
+                if owner and owner not in owners and _written_in(owner, folded):
+                    owners.append(owner)
+                elif owner and owner not in owners:
+                    report['owners_rejected'] = report.get('owners_rejected', 0) + 1
+        helpers = [h for c in _cells(row, roles, 'phoi_hop') for h in [' '.join(c.split())] if h]
+        if helpers:
+            details.append(support_of({'phoi_hop': helpers}))
+        due, due_cell = None, None
+        for cell in _cells(row, roles, 'han'):
+            key = ' '.join(cell.split())[:200]
+            due, _ = _checked_date(due_of.get(key) or None, cell, f' {normalize_key(cell)} ')
+            if due:
+                due_cell = cell
+                break
+        progress = None
+        for cell in _cells(row, roles, 'tien_do'):
+            value = percent_of.get(' '.join(cell.split())[:200])
+            try:
+                value = int(round(float(value))) if value is not None else None
+            except (TypeError, ValueError):
+                value = None
+            if value is not None and 0 <= value <= 100:
+                progress = value
+                break
+        status = None
+        for cell in _cells(row, roles, 'trang_thai'):
+            value = str(status_of.get(' '.join(cell.split())[:200]) or '').strip()
+            if value in STATUSES:
+                status = value
+                break
+        if not status:
+            status = (('hoan_thanh' if progress >= 100 else 'dang_lam' if progress > 0 else 'chua_bat_dau')
+                      if progress is not None else 'chua_bat_dau')
+        codes = _cells(row, roles, 'ma')
+        tasks.append({
+            'sheet': sheet, 'dong': number, 'cac_dong': [], 'ma': ' '.join(codes[0].split())[:80] if codes else None,
+            'ten': title, 'chi_tiet': [d for d in details if d][:8],
+            'phu_trach': owners, 'doi_nhom': [], 'chua_khop': [], 'han': due, 'trang_thai': status, 'tien_do': progress,
+            'hoan_thanh_luc': None, 'vuong_mac': blockers.get(number),
+            'trich_dan': clip(source.replace('\n', ' | '), QUOTE_CHARS),
+            'han_goc': due_cell, 'tien_do_goc': None, 'nhanh': True,
+        })
+    report['fast_tasks'] = report.get('fast_tasks', 0) + len(tasks)
+    return {'tasks': tasks, 'gaps': gaps, 'not_tasks': {(sheet, n) for n in not_tasks}, 'split': split}

@@ -3,8 +3,8 @@
 Used to choose the items shown to the update model when the list does not fit (schema._items_for_prompt): a
 message that says "PA05 HN" or "báo cáo T11" finds the item it is about even when it shares no exact word with it
 (abbreviations, synonyms, another word order). Item vectors are cached by their text, so only new or changed items
-are embedded. When no embedding model is available (the tracker running as its own worker, the engine failing),
-None is returned and the shared-word count is used instead.
+are embedded. Outside the app the embedding server is called directly (_embedding_function). When no embedding model
+is available (none configured, the server failing), None is returned and the shared-word count is used instead.
 """
 
 import hashlib
@@ -22,11 +22,85 @@ MAX_MESSAGES = 40
 _cache: 'OrderedDict[str, list[float]]' = OrderedDict()
 
 
-def _embedding_function():
-    """The app's embedding function, when the tracker runs inside Open WebUI (TRACKER_WORKER_MODE=app)."""
+EMBED_BATCH = 64
+EMBED_TIMEOUT = 60
+_remote: dict = {}  # (engine, url, model, key) -> function, built once per setting
+
+
+async def _embedding_function():
+    """The embedding function: the app's own when the tracker runs inside Open WebUI (TRACKER_WORKER_MODE=app), else
+    the embedding server called directly (TRACKER_EMBEDDING_BASE_URL, or the Knowledge settings when they point to an
+    OpenAI-compatible or Ollama server): a worker run on its own, and a dry run, choose by meaning like the app does.
+    None without either (a local sentence-transformers model is only loaded by the app)."""
     main = sys.modules.get('open_webui.main')
     app = getattr(main, 'app', None)
-    return getattr(getattr(app, 'state', None), 'EMBEDDING_FUNCTION', None)
+    function = getattr(getattr(app, 'state', None), 'EMBEDDING_FUNCTION', None)
+    if function is not None:
+        return function
+    try:
+        return await _remote_function()
+    except Exception as error:
+        log.warning('Tracker: no embedding server (%s)', error)
+        return None
+
+
+async def _remote_function():
+    from open_webui.tracker.config import (
+        TRACKER_EMBEDDING_API_KEY,
+        TRACKER_EMBEDDING_BASE_URL,
+        TRACKER_EMBEDDING_MODEL,
+    )
+
+    if TRACKER_EMBEDDING_BASE_URL:
+        engine, url, key, model = 'openai', TRACKER_EMBEDDING_BASE_URL, TRACKER_EMBEDDING_API_KEY, TRACKER_EMBEDDING_MODEL
+    else:
+        from open_webui.models.config import Config
+
+        values = await Config.get_many(
+            'rag.embedding_engine', 'rag.embedding_model', 'rag.openai.api_base_url', 'rag.openai.api_key',
+            'rag.ollama.base_url', 'rag.ollama.api_key',
+        )
+        engine = str(values.get('rag.embedding_engine') or '').strip().lower()
+        if engine not in ('openai', 'ollama'):
+            return None
+        url = values.get(f'rag.{engine}.api_base_url' if engine == 'openai' else 'rag.ollama.base_url') or ''
+        key = values.get(f'rag.{engine}.api_key') or ''
+        model = values.get('rag.embedding_model') or TRACKER_EMBEDDING_MODEL
+    url = str(url or '').rstrip('/')
+    if not url or not model:
+        return None
+    signature = (engine, url, model, key)
+    if signature not in _remote:
+        _remote.clear()
+        _remote[signature] = _make_remote(engine, url, str(key or ''), str(model))
+    return _remote[signature]
+
+
+def _make_remote(engine: str, url: str, key: str, model: str):
+    import aiohttp
+
+    async def embed(texts, prefix=None, user=None):
+        texts = [texts] if isinstance(texts, str) else list(texts)
+        if prefix:
+            texts = [f'{prefix}{t}' for t in texts]
+        headers = {'Content-Type': 'application/json', **({'Authorization': f'Bearer {key}'} if key else {})}
+        vectors: list = []
+        timeout = aiohttp.ClientTimeout(total=EMBED_TIMEOUT)
+        async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
+            for start in range(0, len(texts), EMBED_BATCH):
+                chunk = texts[start : start + EMBED_BATCH]
+                if engine == 'ollama':
+                    async with session.post(f'{url}/api/embed', json={'model': model, 'input': chunk}, headers=headers) as r:
+                        r.raise_for_status()
+                        vectors += (await r.json())['embeddings']
+                else:
+                    async with session.post(f'{url}/embeddings', json={'model': model, 'input': chunk}, headers=headers) as r:
+                        r.raise_for_status()
+                        data = sorted((await r.json())['data'], key=lambda d: d.get('index', 0))
+                        vectors += [d['embedding'] for d in data]
+        return vectors
+
+    return embed
 
 
 def _normalized(vectors):
@@ -53,7 +127,7 @@ async def closest(queries: list[str], candidates: list[str]) -> Optional[list[tu
 
 async def _matrix(item_texts: list[str], message_texts: list[str]):
     """items x messages cosine matrix (numpy), or None."""
-    function = _embedding_function()
+    function = await _embedding_function()
     messages = [text[:MESSAGE_CHARS] for text in message_texts]
     if function is None or not item_texts or not messages:
         return None
