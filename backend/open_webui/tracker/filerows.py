@@ -769,6 +769,16 @@ def _drop_owner_label(item: WorkItem, label: str) -> None:
         item.ten = item.ten[: -len(suffix)]
 
 
+def _same_table(item: WorkItem, row: dict) -> bool:
+    """The row is of a sheet the item was already read from (a newer version of the same table), not of another file
+    (a daily report naming the work in its own words)."""
+    key = row.get('key') or ''
+    if not key.startswith('table:') or key.count(':') < 2:
+        return False
+    sheet = key.split(':', 2)[1]
+    return any(s.startswith(f'table:{sheet}:') for s in item.nguon)
+
+
 def _sources(row: dict, message_id: str) -> list[str]:
     return [s for s in (f'msg:{message_id}', f'file:{row["file_id"]}' if row.get('file_id') else '', row.get('key')) if s]
 
@@ -841,6 +851,12 @@ def _update_from_row(
         ):
             _give(item, owners)
             _mark(item, day if row.get('phu_trach_tu_tin') else as_of, 'phu_trach')
+    if _same_table(item, row) and row.get('ten'):
+        # A newer version of the table the item was read from: the item is that row now, named and described as the
+        # row says (khcv: a monthly item matched to the first of its two new step rows kept the monthly name and
+        # details covering both steps, and the daily look for twins merged the second step back into it).
+        item.ten = row['ten']
+        item.chi_tiet = list(dict.fromkeys([*(row.get('chi_tiet') or []), *item.chi_tiet]))[:DETAILS_KEPT]
     for detail in row.get('chi_tiet') or []:
         if detail not in item.chi_tiet:
             item.chi_tiet = [*item.chi_tiet, detail][-DETAILS_KEPT:]

@@ -253,7 +253,7 @@ def test_a_newer_row_moves_the_task_to_its_new_owner():
     state = ProjectState(hang_muc=[item])
     filerows.apply_choices(state, [{'refs': {'f1': row}, 'answer': {'existing': {'f1': 'e1'}}}], 'msg2', '2026-11-20', _ctx(), 'u3')
     assert item.phu_trach == ['Vũ Việt Tiến'] and item.phu_trach_links == {'Vũ Việt Tiến': 'u2'}
-    assert item.chi_tiet == ['chi tiết 1', 'chuyển cho Tiến']
+    assert item.chi_tiet == ['chuyển cho Tiến', 'chi tiết 1']  # the newer version of the table describes it first
     # A row that names nobody keeps the owner the item has.
     filerows.apply_choices(state, [{'refs': {'f1': {**rows[0], 'phu_trach': []}}, 'answer': {'existing': {'f1': 'e1'}}}],
                            'msg3', '2026-11-21', _ctx(), 'u3')
@@ -748,3 +748,17 @@ def test_the_second_look_at_a_matched_row_shows_where_the_item_came_from():
     line = filerows._item_detail_line(item)
     assert 'ghi từ tin nhắn ngày 2026-11-30' in line and 'Phối hợp: PA05' in line
     assert 'ghi từ tệp' in filerows._item_detail_line(item.model_copy(update={'nguon': ['table:S:5#1']}))
+
+
+def test_a_newer_version_of_the_table_renames_its_item_and_a_daily_report_does_not():
+    # khcv: the monthly item matched to the first of its two new step rows kept the monthly name covering both steps,
+    # and the look for twins merged the second step back into it.
+    item = WorkItem(id='e1', ten='Hỗ trợ KH đăng ký và triển khai license thay thế, xử lý license RAR-EP – PC06',
+                    chi_tiet=['Phương án gia hạn/thay thế license'], nguon=['file:old', 'table:KHCV_12:10#1'])
+    row = {'ten': 'Làm việc với Tech về license RAR-EP – PC06', 'chi_tiet': ['Tư vấn license RAR-EP'],
+           'key': 'table:KHCV_12:19#1', 'file_id': 'new'}
+    filerows._update_from_row(item, row, 'msg2', '2026-12-03')
+    assert item.ten == row['ten'] and item.chi_tiet[0] == 'Tư vấn license RAR-EP'
+    report = {'ten': 'Tiếp tục làm việc với Tech', 'chi_tiet': ['Đã họp'], 'key': 'table:02.12:7#1', 'file_id': 'bc'}
+    filerows._update_from_row(item, report, 'msg3', '2026-12-03')
+    assert item.ten == row['ten'] and item.chi_tiet[-1] == 'Đã họp'
