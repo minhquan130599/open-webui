@@ -171,6 +171,12 @@ def build_update_messages(
         if first in ref_by_id:
             origin = f'từ {ref_by_id[first]}'
             origins[item.id] = origin + (' (tệp đính kèm)' if any(s.startswith('file:') for s in item.nguon) else '')
+    # A closed item made from a message of this batch (the batch read again: an edit, a re-run) says so too: told
+    # nothing, the model took pentest M2, the very message of the closed "Trao đổi với KH", for that work done again.
+    for entry in closed or []:
+        first = next((s[4:] for s in entry.get('nguon') or [] if str(s).startswith('msg:')), None)
+        if entry.get('id') and first in ref_by_id:
+            origins[entry['id']] = f'từ {ref_by_id[first]}'
     focus = '\n'.join(lines)
     previous = state_for_prompt(
         state, focus, state_prompt_chars(focus), item_scores, closed, shown_ids, marks, pinned, origins

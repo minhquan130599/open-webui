@@ -1354,6 +1354,7 @@ def state_for_prompt(
             lines.append(
                 f'- #{entry.get("id")} | {entry.get("ten")} | {", ".join(entry.get("phu_trach") or []) or "-"} | '
                 f'{"hủy" if entry.get("archive_kind") == "huy" else "đóng"} {day}'
+                + (f' | {origins[entry["id"]]}' if entry.get('id') in origins else '')
             )
     for title, entries, fmt in (
         ('quyet_dinh', state.quyet_dinh, lambda e: e.noi_dung + (f' ({e.ngay})' if e.ngay else '')),

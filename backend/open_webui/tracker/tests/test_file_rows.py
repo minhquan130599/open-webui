@@ -537,6 +537,21 @@ def test_items_show_where_they_come_from():
     assert '#plan' in text and 'từ m2 (tệp đính kèm)' in text and 'tạo 2026-11-20' in text
 
 
+def test_a_closed_item_made_from_a_message_of_the_batch_says_so():
+    # pentest M2 (the message of the closed "Trao đổi với KH") was read as that work done again.
+    import datetime as dt
+
+    from open_webui.tracker.prompts import PromptMessage, build_update_messages
+
+    first = PromptMessage(id='a', created_at=1_700_000_000_000_000_000, user_name='Nghĩa', content='Gia hạn gói')
+    talk = PromptMessage(id='b', created_at=1_700_000_100_000_000_000, user_name='Thành', content='hẹn KH chiều 18/11')
+    closed = [{'id': 'c1', 'ten': 'Trao đổi với KH', 'nguon': ['msg:b'], 'archived_at': talk.created_at},
+              {'id': 'c2', 'ten': 'Việc cũ', 'nguon': ['msg:z'], 'archived_at': talk.created_at}]
+    chat, _ = build_update_messages('c', ProjectState(), [first, talk], dt.UTC, 500, talk.created_at, closed=closed)
+    lines = {l.split(' | ')[0]: l for l in chat[1]['content'].splitlines() if l.startswith('- #c')}
+    assert lines['- #c1'].endswith('| từ m2') and 'từ m' not in lines['- #c2']
+
+
 def test_the_message_sent_with_a_file_wins_over_the_file():
     row = {**_rows(1)[0], 'han': '2026-11-19'}
     item = WorkItem(id='e1', ten='Bước 1', han='2026-11-20', nguon=['msg:old'])
