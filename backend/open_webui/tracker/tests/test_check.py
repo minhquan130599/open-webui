@@ -788,3 +788,18 @@ def test_a_status_said_false_but_quoted_as_reported_is_kept():
     answer = {'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'dang_lam', 'cau_trang_thai': ''}
     check._drop_unconfirmed(other, answer, ['la_viec', 'trang_thai', 'trang_thai_tin', 'cau_trang_thai'], {}, ['m1'], readable)
     assert other.trang_thai is None
+
+
+def test_a_status_short_of_done_may_be_quoted_from_another_message_of_the_batch_but_done_may_not():
+    # cahn26124 "Theo dõi các máy được cài" (sources M6, M10): "đang theo dõi" is in M8.
+    readable = {**_one_message('Kế hoạch 21/11: Theo dõi các máy được cài'),
+                'm8': PromptMessage(id='c', created_at=NS, user_name='A', content='Đã cài thử tại PH04 1 máy và đang theo dõi.')}
+    keys = ['la_viec', 'trang_thai', 'trang_thai_tin', 'cau_trang_thai']
+    watch = NewItem(ten='Theo dõi các máy được cài', trang_thai='hoan_thanh', nguon=['m1'])
+    answer = {'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'dang_lam', 'cau_trang_thai': 'Đã cài thử tại PH04 1 máy và đang theo dõi.'}
+    check._drop_unconfirmed(watch, answer, keys, {}, ['m1'], readable)
+    assert watch.trang_thai == 'dang_lam'
+    done = NewItem(ten='Theo dõi các máy được cài', trang_thai='dang_lam', nguon=['m1'])
+    answer = {'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'hoan_thanh', 'cau_trang_thai': 'Đã cài thử tại PH04 1 máy'}
+    check._drop_unconfirmed(done, answer, keys, {}, ['m1'], readable)
+    assert done.trang_thai is None

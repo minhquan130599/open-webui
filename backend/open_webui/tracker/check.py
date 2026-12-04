@@ -455,6 +455,11 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
             answer['trang_thai'] = False  # "done" without a sentence of the messages saying so
             counts['kiem_tra_xong_khong_co_cau'] = counts.get('kiem_tra_xong_khong_co_cau', 0) + 1
         said = str(answer.get('trang_thai_tin') or '').strip().lower()
+        if said and said != 'hoan_thanh' and not quoted:
+            # A status short of done may be quoted from another message the check was shown (cahn26124 "Theo dõi các
+            # máy được cài": "Đã cài đặt thử nghiệm tại PH04 1 máy và đang theo dõi" is in M8, which the update model
+            # had not tied to the item). "Done" still needs a sentence of the item's own messages.
+            quoted = _done_written(answer.get('cau_trang_thai'), list(readable), readable)
         if not _confirmed(answer, 'trang_thai') and said in REPORTED_STATUSES and quoted:
             # The status the messages report, with the sentence saying it: kept instead of the wrong one, and kept when
             # it is the proposed one (an answer saying "false" while quoting the sentence that reports exactly that
