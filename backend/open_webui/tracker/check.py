@@ -63,7 +63,7 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
   loại việc cho một lần khác (các tin đã ghi việc đang có cho thấy lần đó đã xong hay đã qua, hoặc tin giao lại từ
   đầu với người, yêu cầu riêng) là việc mới; chỉ khi tin nói thêm, sửa hay dời hạn cho chính lần đó mới là cùng việc.
   Tin báo tiến độ, trạng thái hay hạn mới của việc thì khác điều đã ghi trước đó; điều này không làm nó thành việc khác.
-- Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận / tự báo việc của mình); người được
+- Người phụ trách là người được giao làm chính việc này, người gửi tự nhận, hay người tin báo đang / đã làm việc đó; người được
   hỏi ý kiến, được báo cáo, người liên hệ phía khách hàng, khách hàng hay bên ngoài mà việc đang chờ ("chờ VTB lên
   lịch"), trợ lý AI không phải người phụ trách. Người và hạn phải gắn với chính việc
   này trong câu, không phải của một việc khác được nhắc trong cùng tin.
@@ -722,6 +722,19 @@ async def check_delta(
                       for n, s in enumerate(specs) if s['item'] is None]
         answered = await _ask_questions(channel, [*first, *new_values], readable)
         identity = {n: a for n, a in answered.items() if n < NEW_OFFSET}
+        if len(first) + len(new_values) > 1:
+            # "Is this new work one of these?" joins two pieces of work into one: asked once more alone, kept only when
+            # both answers name the same one, as the daily merge is (dedupe). In a batch of four, "Theo dõi tiến độ và
+            # cập nhật hàng ngày" (m13) was said to be "Theo dõi các máy được cài" and gave it its plan values (cahn26124).
+            def named(answer) -> str:
+                return str((answer or {}).get('trung_voi') or '').strip().lstrip('#')
+
+            twins_said = [q for q in first if q.keys == ['trung_voi'] and named(identity.get(q.n))]
+            seconds = await asyncio.gather(*(_ask(_single_prompt(channel, q, readable), q.keys) for q in twins_said))
+            for question, second in zip(twins_said, seconds):
+                if named(second) != named(identity[question.n]):
+                    identity[question.n] = {**identity[question.n], 'trung_voi': '', 'hoi_lai_rieng': second}
+                    counts['kiem_tra_trung_hoi_lai_bo'] = counts.get('kiem_tra_trung_hoi_lai_bo', 0) + 1
         found_new = {n - NEW_OFFSET: a for n, a in answered.items() if n >= NEW_OFFSET}
         second = []
         for n, spec in enumerate(specs):

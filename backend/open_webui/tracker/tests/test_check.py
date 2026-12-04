@@ -834,3 +834,43 @@ def test_a_change_said_to_be_other_work_is_split_off_only_when_asked_alone_says_
     kept = delta.cap_nhat[0]
     assert kept.ten is None and kept.han == '2026-11-30'  # the rename is not confirmed; the deadline is
     assert counts['kiem_tra_cung_viec_hoi_lai_giu'] == 1 and 'kiem_tra_tach_viec_moi' not in counts
+
+
+def test_a_new_item_said_to_be_an_open_item_in_a_batch_is_joined_only_when_asked_alone_agrees():
+    # cahn26124: "Theo dõi tiến độ và cập nhật hàng ngày" (m13) said in a batch to be "Theo dõi các máy được cài".
+    readable = _one_message('Kế hoạch: Việt Anh theo dõi tiến độ và cập nhật hàng ngày; Duy cài SIEM cho PH01')
+    machines = WorkItem(id='s1', ten='Theo dõi các máy được cài')
+    siem = WorkItem(id='s2', ten='Triển khai SIEM PH01')
+    daily = NewItem(ten='Theo dõi tiến độ và cập nhật hàng ngày', nguon=['m1'])
+    install = NewItem(ten='Cài SIEM cho PH01', nguon=['m1'])
+
+    async def neighbours(news):
+        return {id(daily): [machines], id(install): [siem]}
+
+    async def fake(messages, **kwargs):
+        prompt = messages[-1]['content']
+        if '=== P1' in prompt:  # the batch: both said to be the listed item
+            body = prompt.split('</du_lieu>', 1)[1]
+            out = {}
+            for block in body.split('=== P')[1:]:
+                label = 'P' + block.split(' ', 1)[0]
+                text = block.split('Đối chiếu từng mục', 1)[0]
+                out[label] = ({'ly_do': '', 'trung_voi': 's1' if '[s1]' in text else 's2'} if '→ trung_voi' in text
+                              else {'ly_do': '', 'la_viec': True})
+            return json.dumps(out)
+        if '[s1]' in prompt:  # alone: not the same work
+            return json.dumps({'ly_do': 'khác việc', 'trung_voi': ''})
+        if '[s2]' in prompt:
+            return json.dumps({'ly_do': 'cùng việc', 'trung_voi': 's2'})
+        return json.dumps({'ly_do': '', 'la_viec': True})
+
+    real = llm.generate_text
+    llm.generate_text = fake
+    try:
+        counts = {}
+        asyncio.run(check.check_delta('cahn', StateDelta(hang_muc_moi=[daily, install]), readable, {'m1': 'msg:a'},
+                                      {'s1': machines, 's2': siem}, '2026-12-01', counts, [], neighbours=neighbours))
+    finally:
+        llm.generate_text = real
+    assert daily.viec_cu is None and install.viec_cu == 's2'
+    assert counts['kiem_tra_trung_hoi_lai_bo'] == 1 and counts['kiem_tra_trung_viec'] == 1
