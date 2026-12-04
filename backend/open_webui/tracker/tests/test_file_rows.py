@@ -764,3 +764,19 @@ def test_a_newer_version_of_the_table_renames_its_item_and_a_daily_report_does_n
     report = {'ten': 'Tiếp tục làm việc với Tech', 'chi_tiet': ['Đã họp'], 'key': 'table:02.12:7#1', 'file_id': 'bc'}
     filerows._update_from_row(item, report, 'msg3', '2026-12-03')
     assert item.ten == row['ten'] and item.chi_tiet[-1] == 'Đã họp'
+
+
+def test_the_kind_of_file_is_asked_without_the_word_template(monkeypatch):
+    # "template" reads as "mẫu": a plan sent as a sample for another plan was answered "template" (SOC Quảng Ninh)
+    import asyncio
+
+    seen = []
+
+    async def fake_ask(prompt, max_tokens):
+        seen.append(prompt)
+        return {'type': 'step_grid', 'reason': 'bộ bước lặp lại cho nhiều tỉnh'}
+
+    monkeypatch.setattr(filerows, '_ask', fake_ask)
+    rows = [{'ten': 'Khảo sát', 'noi': 'sheet "S" dòng 2'}]
+    kind = asyncio.run(filerows.classify_file('kênh', 'kh.xlsx', rows, 'A', 'gửi kế hoạch'))
+    assert kind['type'] == 'template' and 'template' not in seen[0]
