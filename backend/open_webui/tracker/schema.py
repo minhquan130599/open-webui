@@ -954,6 +954,21 @@ def _map_refs(refs: list[str], ref_map: dict[str, str]) -> list[str]:
     return [ref_map[ref] for ref in refs if ref in ref_map]
 
 
+def table_places(item: WorkItem) -> list[str]:
+    """The table entries the item was read from, as its source keys say ("table:<sheet>:<row or code>#n"):
+    'mục 3 của bảng "Masterplan"' — shown to the model so it can see two items are two entries of one table, or an
+    item and a row are the same entry of a newer version."""
+    places = []
+    for source in item.nguon:
+        if not source.startswith('table:'):
+            continue
+        sheet, _, place = source[len('table:'):].split('#')[0].rpartition(':')
+        text = f'mục {place} của bảng "{sheet}"'
+        if text not in places:
+            places.append(text)
+    return places
+
+
 def _add_sources(existing: list[str], new: list[str]) -> list[str]:
     return list(dict.fromkeys(existing + new))[-MAX_SOURCES:]
 

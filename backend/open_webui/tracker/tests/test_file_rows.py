@@ -749,7 +749,7 @@ def test_the_second_look_at_a_matched_row_shows_where_the_item_came_from():
                     chi_tiet=['Phối hợp: PA05'], nguon=['msg:todo'])
     line = filerows._item_detail_line(item)
     assert 'ghi từ tin nhắn ngày 2026-11-30' in line and 'Phối hợp: PA05' in line
-    assert 'ghi từ tệp' in filerows._item_detail_line(item.model_copy(update={'nguon': ['table:S:5#1']}))
+    assert 'ghi từ mục 5 của bảng "S"' in filerows._item_detail_line(item.model_copy(update={'nguon': ['table:S:5#1']}))
 
 
 def test_a_newer_version_of_the_table_renames_its_item_and_a_daily_report_does_not():

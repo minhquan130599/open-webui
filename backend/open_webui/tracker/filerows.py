@@ -17,7 +17,7 @@ import logging
 from typing import Optional
 
 from open_webui.tracker import assign, llm
-from open_webui.tracker.schema import WorkItem, item_text, new_item_id, normalize_key
+from open_webui.tracker.schema import WorkItem, item_text, new_item_id, normalize_key, table_places
 
 log = logging.getLogger(__name__)
 
@@ -530,7 +530,10 @@ SAME_MAX = 24  # pairs asked, BLOCKS_PER_CALL per call
 
 def _item_detail_line(item: WorkItem) -> str:
     details = '; '.join(_clip(d, 120) for d in item.chi_tiet[:3])
-    origin = 'ghi từ tin nhắn' if _from_messages(item) else 'ghi từ tệp'
+    # The entries of the table it was read from: a row of a newer version of the same table is that entry (cahn_ttanm
+    # "chỉnh sửa lại người phụ trách": the same row with a new owner was taken for other work)
+    places = table_places(item)
+    origin = 'ghi từ ' + ', '.join(places) if places else 'ghi từ tin nhắn'
     return ' | '.join([_clip(item.ten, 160), 'phụ trách: ' + (', '.join(item.phu_trach) or '-'), 'hạn: ' + (item.han or '-'),
                        item.trang_thai, origin + (f' ngày {item.tao_luc}' if item.tao_luc else ''),
                        *(['chi tiết: ' + details] if details else [])])

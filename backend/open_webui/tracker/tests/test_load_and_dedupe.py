@@ -150,5 +150,5 @@ def test_the_pair_shows_each_item_s_rows_and_deadline():
                     nguon=['table:Masterplan khao sat:8#1', 'table:Masterplan khao sat:8#2', 'table:KHCV:PX-01#1', 'msg:1'])
     text = dedupe._identity(step)
     assert 'hạn: 2026-12-10' in text
-    assert 'dòng 8 của bảng "Masterplan khao sat", mã PX-01 của bảng "KHCV"' in text
+    assert 'ghi từ mục 8 của bảng "Masterplan khao sat", mục PX-01 của bảng "KHCV"' in text
     assert 'ghi từ tin nhắn' in dedupe._identity(WorkItem(id='b', ten='Gửi công văn', nguon=['msg:2']))
