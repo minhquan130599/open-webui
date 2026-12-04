@@ -61,7 +61,7 @@ def test_without_a_reading_of_the_columns_the_row_checks_stand():
 
 
 STRUCTURE = {'dong_du_lieu_dau': 3, **ROLES}
-VALUES = {'phu_trach': {'1': ['Chu Thị Thanh Thủy']}, 'tien_do': {'1': 40}, 'han': {'1': '2026-11-30'}}
+VALUES = {'phu_trach': {'1': ['Chu Thị Thanh Thủy']}, 'tien_do': {'2': 40}, 'han': {'3': '2026-11-30'}}  # numbered across groups
 
 
 def test_a_sheet_is_read_from_its_cells_the_model_saying_what_columns_and_rows_are():
@@ -92,7 +92,7 @@ def test_rows_giving_parts_to_different_people_are_read_the_full_way():
 
 
 def test_a_value_the_model_gives_that_the_cell_does_not_write_is_not_kept():
-    values = {'phu_trach': {'1': ['Nguyễn Văn A']}, 'tien_do': {'1': 40}, 'han': {'1': '2026-11-30'}}
+    values = {'phu_trach': {'1': ['Nguyễn Văn A']}, 'tien_do': {'2': 40}, 'han': {'3': '2026-11-30'}}
     result = _read({'"dong_du_lieu_dau"': STRUCTURE, 'Mặc định mỗi dòng trên là MỘT việc': {'khong_phai_viec': []},
                     'Các giá trị khác nhau trong các cột': values}, fast=True)
     sieu_viet = next(i for i in result['items'] if i['ten'] == 'Công ty Siêu Việt')
