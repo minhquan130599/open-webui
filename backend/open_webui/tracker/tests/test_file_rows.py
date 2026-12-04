@@ -710,6 +710,8 @@ def test_a_file_date_without_a_year_takes_the_year_nearest_the_reading_day():
     folded = ' ' + ' '.join(['16', '11', 'in', 'ban', 'cung']) + ' '
     assert extract._checked_date('2025-11-16', '16/11', folded) == ('2026-11-16', False)
     assert extract._checked_date('2025-11-16', '16/11/2025', ' 16 11 2025 ') == ('2025-11-16', False)
+    # cahn_ttanm: "D+269" (days from the plan's start) gives no day or month: the model's year stays.
+    assert extract._checked_date('2027-07-19', 'D+269', ' d 269 ') == ('2027-07-19', False)
 
 
 def test_a_row_of_other_people_never_takes_over_work_written_from_messages():

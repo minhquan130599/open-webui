@@ -773,10 +773,15 @@ _READ_DAY: contextvars.ContextVar = contextvars.ContextVar('tracker_extract_day'
 def _year_near(date: Optional[str], written) -> Optional[str]:
     day = _READ_DAY.get()
     text = str(written or '')
-    if not date or not day or any(len(part) == 4 for part in re.findall(r'\d+', text)):
+    numbers = re.findall(r'\d+', text)
+    if not date or not day or any(len(part) == 4 for part in numbers):
         return date
     try:
         read, ref = datetime.date.fromisoformat(date), datetime.date.fromisoformat(day[:10])
+        if not {read.day, read.month} <= {int(n) for n in numbers}:
+            # The words give no day and month ("D+269" days from the start of a plan): the year is part of the model's
+            # count, not a year left out (cahn_ttanm: plan dates of 2027 moved to 2026).
+            return date
         options = []
         for year in (ref.year - 1, ref.year, ref.year + 1):
             try:
