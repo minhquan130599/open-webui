@@ -194,7 +194,8 @@ def _candidate(entry: dict, result: dict) -> dict:
         'phu_trach': [str(o) for o in entry.get('phu_trach') or [] if str(o).strip()],
         'ben_ngoai': [str(o) for o in entry.get('ben_ngoai') or [] if str(o).strip()],
         'han': entry.get('han'),
-        'trang_thai': entry.get('trang_thai'),
+        # A status the file does not write (fastrows: no status cell, no progress) is not the file's word.
+        'trang_thai': entry.get('trang_thai') if entry.get('trang_thai_tu_tep', True) else None,
         'tien_do': entry.get('tien_do'),
         'vuong_mac': entry.get('vuong_mac'),
         'chi_tiet': [str(d) for d in entry.get('chi_tiet') or [] if str(d).strip()],

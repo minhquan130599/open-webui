@@ -1439,6 +1439,7 @@ def _items_from(tasks: list[dict], gaps: list[dict], report: dict) -> list[dict]
             'ten': task['ten'], 'chi_tiet': task['chi_tiet'], 'phu_trach': task['phu_trach'], 'doi_nhom': task['doi_nhom'],
             'ben_ngoai': task.get('ben_ngoai') or [],
             'han': task['han'], 'trang_thai': task['trang_thai'], 'tien_do': task['tien_do'],
+            'trang_thai_tu_tep': task.get('trang_thai_tu_tep', True),
             'hoan_thanh_luc': task['hoan_thanh_luc'], 'vuong_mac': task['vuong_mac'], 'chua_giao': not task['phu_trach'],
             'trich_dan': task['trich_dan'], 'dong': task['dong'], 'khoa': f'{base}#{index_of[base]}', 'xac_minh': True,
         })

@@ -381,6 +381,10 @@ async def read_sheet(
             if value in STATUSES:
                 status = value
                 break
+        # A status the sheet writes, in a status cell or as a progress number; otherwise "not started" stands in for
+        # a new item only, and is never shown or applied as what the file says (khcv BC Ngày has no status column:
+        # every row shown "trạng thái: chua_bat_dau", and the Vietbank renewal under way was read as a planned step).
+        written = bool(status) or progress is not None
         if not status:
             status = (('hoan_thanh' if progress >= 100 else 'dang_lam' if progress > 0 else 'chua_bat_dau')
                       if progress is not None else 'chua_bat_dau')
@@ -389,6 +393,7 @@ async def read_sheet(
             'sheet': sheet, 'dong': number, 'cac_dong': [], 'ma': ' '.join(codes[0].split())[:80] if codes else None,
             'ten': title, 'chi_tiet': [d for d in details if d][:8],
             'phu_trach': owners, 'doi_nhom': [], 'chua_khop': [], 'han': due, 'trang_thai': status, 'tien_do': progress,
+            'trang_thai_tu_tep': written,
             'hoan_thanh_luc': None,
             'vuong_mac': clip(' | '.join(_cells(row, roles, 'vuong_mac')), 300) or blockers.get(number),
             'trich_dan': clip(source.replace('\n', ' | '), QUOTE_CHARS),

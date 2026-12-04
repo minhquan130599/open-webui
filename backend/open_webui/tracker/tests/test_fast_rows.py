@@ -76,3 +76,16 @@ def test_the_values_are_numbered_across_groups_and_a_group_answered_with_other_n
                                          'trang_thai': {'1': 'dang_lam', '2': 'dang_lam', '3': 'chua_bat_dau'}})
     assert [t['trang_thai'] for t in out['tasks']] == ['chua_bat_dau', 'chua_bat_dau']  # no status read: none given
     assert report['fast_values_misnumbered'] == 1
+
+
+def test_a_sheet_without_a_status_column_gives_no_status_to_the_rows():
+    # khcv "BC Ngày" has no status column: its rows were shown "trạng thái: chua_bat_dau" and the Vietbank renewal under
+    # way was read as a planned step. The row says no status; a new item from it starts as not started (filerows).
+    from open_webui.tracker.service import _candidate
+
+    rows = [(1, ['Việc', 'Người']), (2, ['Trình ký báo giá gia hạn SOC', 'Nhan.Le'])]
+    out, _, _ = _read(rows, {'A': 'ten_viec', 'B': 'phu_trach'}, {'phu_trach': {'1': ['Nhan.Le']}})
+    task = out['tasks'][0]
+    assert task['trang_thai_tu_tep'] is False
+    assert _candidate({'ten': task['ten'], 'trang_thai': task['trang_thai'], 'trang_thai_tu_tep': False}, {})['trang_thai'] is None
+    assert _candidate({'ten': 'X', 'trang_thai': 'dang_lam'}, {})['trang_thai'] == 'dang_lam'  # older readings as before
