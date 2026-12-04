@@ -36,3 +36,43 @@ def test_an_answer_naming_no_listed_column_leaves_the_roles():
     ask = _ask_with([{'dong_du_lieu_dau': 2, 'cot': roles}, {'ly_do': '', 'cot': ''}], seen)
     out = asyncio.run(fastrows.structure('t.xlsx', 'S', ROWS, None, ask, need_doc=False))
     assert out['roles'] == roles
+
+
+def test_owner_columns_the_model_says_are_not_people_given_the_work_become_helpers():
+    # bd2-sibca: J "Đơn vị chủ trì/phối hợp" (Chủ đầu tư; tư vấn) read as owners next to N "Người phụ trách nội bộ".
+    rows = [(1, ['Việc', 'Đơn vị chủ trì/phối hợp', 'Người phụ trách nội bộ']),
+            (2, ['Lập thiết kế', 'Chủ đầu tư; tư vấn thiết kế', 'Chu Thị Thanh Thuỷ'])]
+    seen = []
+    roles = {'A': 'ten_viec', 'B': 'phu_trach', 'C': 'phu_trach'}
+    ask = _ask_with([{'dong_du_lieu_dau': 2, 'cot': roles}, {'ly_do': 'C là người nội bộ', 'cot': ['C']}], seen)
+    out = asyncio.run(fastrows.structure('t.xlsx', 'S', rows, None, ask, need_doc=False))
+    assert out['roles'] == {'A': 'ten_viec', 'B': 'phoi_hop', 'C': 'phu_trach'}
+    assert 'cột B: tiêu đề "Đơn vị chủ trì/phối hợp"' in seen[1]
+
+
+def _read(rows, roles, values_answer):
+    seen = []
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        seen.append(prompt)
+        return values_answer if 'Các giá trị khác nhau' in prompt else {'khong_phai_viec': []}
+
+    report = {}
+    out = asyncio.run(fastrows.read_sheet('t.xlsx', 'S', rows, 2, roles, ask, '2026-12-04', report))
+    return out, report, next(p for p in seen if 'Các giá trị khác nhau' in p)
+
+
+def test_the_values_are_numbered_across_groups_and_a_group_answered_with_other_numbers_is_not_used():
+    # khcv: statuses answered with the owners' numbers 1-8 for a list of 5: "5. Chưa thực hiện" became under way.
+    rows = [(1, ['Việc', 'Người', 'Trạng thái']), (2, ['Rà soát HĐ', 'Long', 'Chưa thực hiện']),
+            (3, ['Gửi báo giá', 'Hà', 'Đang thực hiện'])]
+    roles = {'A': 'ten_viec', 'B': 'phu_trach', 'C': 'trang_thai'}
+    out, _, asked = _read(rows, roles, {'phu_trach': {'1': ['Long'], '2': ['Hà']},
+                                        'trang_thai': {'3': 'chua_bat_dau', '4': 'dang_lam'}})
+    assert '3. Chưa thực hiện' in asked and '4. Đang thực hiện' in asked
+    assert [(t['ten'], t['phu_trach'], t['trang_thai']) for t in out['tasks']] == [
+        ('Rà soát HĐ', ['Long'], 'chua_bat_dau'), ('Gửi báo giá', ['Hà'], 'dang_lam')]
+    out, report, _ = _read(rows, roles, {'phu_trach': {'1': ['Long'], '2': ['Hà']},
+                                         'trang_thai': {'1': 'dang_lam', '2': 'dang_lam', '3': 'chua_bat_dau'}})
+    assert [t['trang_thai'] for t in out['tasks']] == ['chua_bat_dau', 'chua_bat_dau']  # no status read: none given
+    assert report['fast_values_misnumbered'] == 1

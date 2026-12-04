@@ -93,8 +93,8 @@ của sheet, đánh số:
 - "tien_do": số phần trăm 0-100 của chính việc (ô 0.6 trong cột % là 60), hoặc null.
 - "han": ngày dạng YYYY-MM-DD; ô không phải một ngày ("Hàng tháng", "Khi đóng dự án") -> null; ô là một khoảng ngày
   thì lấy ngày cuối.
-Chỉ trả về các nhóm và số có ở trên. Trả về đúng một JSON:
-{{"phu_trach": {{"1": ["..."]}}, "trang_thai": {{"1": "dang_lam"}}, "tien_do": {{"1": 60}}, "han": {{"1": "2026-12-05"}}}}"""
+Chỉ trả về các nhóm có ở trên, mỗi giá trị với đúng số của nó trong danh sách. Trả về đúng một JSON:
+{{"phu_trach": {{"1": ["..."]}}, "trang_thai": {{"4": "dang_lam"}}, "tien_do": {{"7": 60}}, "han": {{"9": "2026-12-05"}}}}"""
 
 
 ONE_COLUMN_PROMPT = """File bảng tính "{name}", sheet "{sheet}"; mỗi dòng dữ liệu là một việc. Các cột sau đều được
@@ -106,6 +106,12 @@ ONE_COLUMN_ROLES = {  # roles a row has one value of: with several columns, the 
     'trang_thai': 'trạng thái thực hiện', 'han': 'hạn phải xong', 'tien_do': 'mức hoàn thành',
 }
 ONE_COLUMN_SAMPLES = 4
+OWNER_COLUMNS_PROMPT = """File bảng tính "{name}", sheet "{sheet}"; mỗi dòng dữ liệu là một việc. Các cột sau đều được
+đọc là cột ghi người phụ trách (tiêu đề cột và vài giá trị):
+{columns}
+Cột nào ghi người hoặc nhóm TRONG CÔNG TY được giao làm việc của dòng (có thể nhiều cột)? Cột ghi đơn vị chủ trì, phối
+hợp, chủ đầu tư, khách hàng, đối tác, nhà thầu thì không.
+Trả về đúng một JSON: {{"ly_do": "một câu", "cot": ["chữ cái của cột"]}}"""
 
 
 Ask = Callable[[str, int], Awaitable[dict]]
@@ -161,37 +167,56 @@ async def structure(name: str, sheet: str, rows: list[tuple[int, list[str]]], fi
             'why': str(answer.get('ly_do') or '')[:200]}
 
 
+def _column_blocks(rows: list[tuple[int, list[str]]], start: int, letters: list[str]) -> str:
+    """Each column: its header (the rows above the data) and its first distinct values."""
+    from open_webui.file_pipeline.tables import column_letter
+
+    blocks = []
+    for letter in letters:
+        header = [' '.join((r[i] or '').split()) for n, r in rows if n < start
+                  for i in range(len(r)) if column_letter(i) == letter and (r[i] or '').strip()][-2:]
+        values: list[str] = []
+        for n, r in rows:
+            for i in range(len(r)):
+                text = ' '.join((r[i] or '').split())[:80]
+                if n >= start and column_letter(i) == letter and text and text not in values:
+                    values.append(text)
+        blocks.append(f'- cột {letter}: tiêu đề "{" / ".join(header) or "(không có)"}"; giá trị: '
+                      + ', '.join(f'"{v}"' for v in values[:ONE_COLUMN_SAMPLES]))
+    return '\n'.join(blocks)
+
+
 async def _one_column_each(name: str, sheet: str, rows: list[tuple[int, list[str]]], first: Optional[int], roles: dict,
                            ask: Ask) -> None:
     """A row has one status, one deadline, one percent. When the structure gives a role to several columns (bd2-sibca:
     "Stage hiện tại" = "Opp", "Trạng thái", "Cảnh báo tiến độ" all trang_thai, and "Opp" read as under way won on
     every row), the model is shown those columns (header and a few values) and says which one holds it; the others
     are left out (khac). An answer naming none of them leaves the roles as they were."""
-    from open_webui.file_pipeline.tables import column_letter
-
     start = first or 1
     for kind, what in ONE_COLUMN_ROLES.items():
         letters = sorted((k for k, v in roles.items() if v == kind), key=lambda k: (len(k), k))
         if len(letters) < 2:
             continue
-        blocks = []
-        for letter in letters:
-            header = [' '.join((r[i] or '').split()) for n, r in rows if n < start
-                      for i in range(len(r)) if column_letter(i) == letter and (r[i] or '').strip()][-2:]
-            values: list[str] = []
-            for n, r in rows:
-                for i in range(len(r)):
-                    text = ' '.join((r[i] or '').split())[:80]
-                    if n >= start and column_letter(i) == letter and text and text not in values:
-                        values.append(text)
-            blocks.append(f'- cột {letter}: tiêu đề "{" / ".join(header) or "(không có)"}"; giá trị: '
-                          + ', '.join(f'"{v}"' for v in values[:ONE_COLUMN_SAMPLES]))
-        answer = await ask(ONE_COLUMN_PROMPT.format(name=name, sheet=sheet, what=what, columns='\n'.join(blocks)), 300)
+        answer = await ask(ONE_COLUMN_PROMPT.format(name=name, sheet=sheet, what=what,
+                                                    columns=_column_blocks(rows, start, letters)), 300)
         chosen = str((answer or {}).get('cot') or '').strip().upper()
         if chosen in letters:
             for letter in letters:
                 if letter != chosen:
                     roles[letter] = 'khac'
+    # Owners can be in several columns (AM and presale), but a column of the units leading or helping (bd2-sibca J
+    # "Đơn vị chủ trì/phối hợp": "Chủ đầu tư; tư vấn thiết kế") made outsiders owners of every row: with several owner
+    # columns, the model says which hold the people given the work; the others are read as helpers.
+    letters = sorted((k for k, v in roles.items() if v == 'phu_trach'), key=lambda k: (len(k), k))
+    if len(letters) >= 2:
+        answer = await ask(OWNER_COLUMNS_PROMPT.format(name=name, sheet=sheet, columns=_column_blocks(rows, start, letters)),
+                           300)
+        given = (answer or {}).get('cot')
+        chosen = {str(c).strip().upper() for c in (given if isinstance(given, list) else [given]) if c}
+        if chosen & set(letters):
+            for letter in letters:
+                if letter not in chosen:
+                    roles[letter] = 'phoi_hop'
 
 
 async def read_sheet(
@@ -225,6 +250,8 @@ async def read_sheet(
         return await ask(ROWS_PROMPT.format(name=name, sheet=sheet, today=today, roles=roles_line, head=head_text,
                                             rows='\n'.join(lines), blocker_rule=rule), 3000)
 
+    offsets: dict = {}  # kind -> the number before its first value in the values call
+
     async def values_call():
         columns = {kind: [] for kind in ('phu_trach', 'trang_thai', 'tien_do', 'han')}
         for _, r in body:
@@ -235,10 +262,15 @@ async def read_sheet(
                         columns[kind].append(value)
         if not any(columns.values()):
             return columns, {}
-        blocks = []
+        # One numbering over all the groups: numbered 1… in each group, the model once answered the statuses with the
+        # owners' numbers 1-8 for 5 statuses and "5. Chưa thực hiện" became under way (khcv). A group answered with
+        # numbers that are not its own is not used (read(): numbers outside the group).
+        blocks, number = [], 0
         for kind, values in columns.items():
             if values:
-                blocks.append(f'"{kind}":\n' + '\n'.join(f'  {i}. {v}' for i, v in enumerate(values, 1)))
+                blocks.append(f'"{kind}":\n' + '\n'.join(f'  {number + i}. {v}' for i, v in enumerate(values, 1)))
+                offsets[kind] = number
+                number += len(values)
         answer = await ask(VALUES_PROMPT.format(name=name, sheet=sheet, today=today, blocks='\n'.join(blocks)), 3000)
         return columns, answer
 
@@ -248,11 +280,12 @@ async def read_sheet(
 
     def read(kind: str) -> dict:
         given = values.get(kind) if isinstance(values, dict) else None
-        out = {}
-        for key, value in (given.items() if isinstance(given, dict) else []):
-            if str(key).strip().isdigit() and 1 <= int(str(key).strip()) <= len(columns[kind]):
-                out[columns[kind][int(str(key).strip()) - 1]] = value
-        return out
+        low, count = offsets.get(kind, 0), len(columns[kind])
+        pairs = [(str(key).strip(), value) for key, value in (given.items() if isinstance(given, dict) else [])]
+        if any(not key.isdigit() or not low < int(key) <= low + count for key, value in pairs if value is not None):
+            report['fast_values_misnumbered'] = report.get('fast_values_misnumbered', 0) + 1
+            return {}  # answered with another group's numbers: none of it can be tied to a value
+        return {columns[kind][int(key) - low - 1]: value for key, value in pairs if key.isdigit() and low < int(key) <= low + count}
 
     owners_of, status_of, percent_of, due_of = read('phu_trach'), read('trang_thai'), read('tien_do'), read('han')
     numbers = {n for n, _ in body}
