@@ -138,3 +138,18 @@ def test_a_key_reference_without_a_key_folds_into_the_new_task_of_the_same_title
     assert delta['cap_nhat'] == [] and len(delta['hang_muc_moi']) == 1
     task = delta['hang_muc_moi'][0]
     assert (task['trang_thai'], task['tien_do'], task['vuong_mac'], task['nguon']) == ('blocked', 70, 'Chờ sơ đồ DMZ', ['m1', 'm4', 'm9'])
+
+
+def test_new_work_cancelled_later_in_the_same_answer_is_not_tracked():
+    # test-k9-meo: M6 gives "Viết tài liệu SOAR" (key n6), M11 "Trạng thái: Hủy" -> {"id": "n6", "status": "cancelled"}.
+    # Folded as is, "cancelled" read as an open status and the item stayed open.
+    from open_webui.tracker.schema import from_answer
+
+    data = {'tasks': [
+        {'key': 'n6', 'title': 'Viết tài liệu SOAR', 'status': 'todo', 'source': ['m6']},
+        {'key': 'n7', 'title': 'Viết tài liệu K9', 'status': 'doing', 'source': ['m7']},
+        {'id': 'n6', 'status': 'cancelled', 'cancel_reason': 'KH dùng tài liệu của hãng', 'source': ['m11']},
+        {'id': 'n6', 'progress': 10, 'source': ['m12']},
+    ], 'summary': ''}
+    delta = from_answer(data)
+    assert [t['ten'] for t in delta['hang_muc_moi']] == ['Viết tài liệu K9'] and delta['cap_nhat'] == []
