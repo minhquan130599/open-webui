@@ -140,16 +140,24 @@ def test_a_key_reference_without_a_key_folds_into_the_new_task_of_the_same_title
     assert (task['trang_thai'], task['tien_do'], task['vuong_mac'], task['nguon']) == ('blocked', 70, 'Chờ sơ đồ DMZ', ['m1', 'm4', 'm9'])
 
 
-def test_new_work_cancelled_later_in_the_same_answer_is_not_tracked():
+def test_new_work_cancelled_later_in_the_same_answer_waits_as_a_cancel_request():
     # test-k9-meo: M6 gives "Viết tài liệu SOAR" (key n6), M11 "Trạng thái: Hủy" -> {"id": "n6", "status": "cancelled"}.
-    # Folded as is, "cancelled" read as an open status and the item stayed open.
-    from open_webui.tracker.schema import from_answer
+    # Folded as a status, "cancelled" was read as open and the item stayed open. It is a cancel request: the work keeps
+    # its own status and waits for a manager like an item already in the progress asked to be cancelled.
+    from open_webui.tracker.schema import ProjectState, StateDelta, apply_delta, from_answer
 
     data = {'tasks': [
         {'key': 'n6', 'title': 'Viết tài liệu SOAR', 'status': 'todo', 'source': ['m6']},
         {'key': 'n7', 'title': 'Viết tài liệu K9', 'status': 'doing', 'source': ['m7']},
         {'id': 'n6', 'status': 'cancelled', 'cancel_reason': 'KH dùng tài liệu của hãng', 'source': ['m11']},
-        {'id': 'n6', 'progress': 10, 'source': ['m12']},
     ], 'summary': ''}
-    delta = from_answer(data)
-    assert [t['ten'] for t in delta['hang_muc_moi']] == ['Viết tài liệu K9'] and delta['cap_nhat'] == []
+    raw = from_answer(data)
+    assert raw['cap_nhat'] == [] and [t['ten'] for t in raw['hang_muc_moi']] == ['Viết tài liệu SOAR', 'Viết tài liệu K9']
+    delta = StateDelta.model_validate(raw)
+    soar = delta.hang_muc_moi[0]
+    assert soar.de_nghi_huy == 'KH dùng tài liệu của hãng' and soar.nguon == ['m6', 'm11']
+    assert delta.hang_muc_moi[1].de_nghi_huy is None
+    state, _ = apply_delta(ProjectState(), delta, {'m6': 'msg:a', 'm7': 'msg:b', 'm11': 'msg:c'}, '2026-12-03')
+    made = {i.ten: i for i in state.hang_muc}
+    assert delta.huy == [{'id': made['Viết tài liệu SOAR'].id, 'ly_do': 'KH dùng tài liệu của hãng', 'nguon': ['m6', 'm11']}]
+    assert made['Viết tài liệu SOAR'].trang_thai == 'chua_bat_dau'

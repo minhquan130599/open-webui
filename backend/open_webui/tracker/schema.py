@@ -435,6 +435,8 @@ class NewItem(WorkItem):
     tiep_theo: Optional[str] = Field(default=None, exclude=True)
     dau_ra: Optional[str] = Field(default=None, exclude=True)
     phoi_hop: list[str] = Field(default_factory=list, exclude=True)
+    # A later message of the same answer asks to cancel this new work, on these grounds (None: no such request).
+    de_nghi_huy: Optional[str] = Field(default=None, exclude=True)
 
     @field_validator('ket_qua', 'tiep_theo', 'dau_ra', mode='before')
     @classmethod
@@ -655,11 +657,13 @@ def from_answer(data):
         if task_id and task_id in by_key:
             # A later message of the batch changes work a message before it gave (both in this answer): the change
             # goes into that new task, later values over earlier ones, every source kept.
+            if str(entry.get('trang_thai') or '').strip().lower() in CANCELLED:
+                # Work given and asked to be cancelled within the same answer (test-k9-meo M6, then M11 "Trạng thái:
+                # Hủy"): a cancel request, as for an item already in the progress (apply_delta -> delta.huy), not a
+                # status ("cancelled" is not one and was read as open). The new work keeps its own status.
+                entry.pop('trang_thai')
+                entry['de_nghi_huy'] = str(task.get('cancel_reason') or '').strip()
             _fold_into(by_key[task_id], entry)
-            if str(task.get('status') or '').strip().lower() in CANCELLED:
-                # Work given and cancelled within the same answer (test-k9-meo M6 then M11 "Trạng thái: Hủy"): like a
-                # new task cancelled at once, nothing to track. Kept as a key, so later changes to it go nowhere.
-                new[:] = [e for e in new if e is not by_key[task_id]]
             continue
         if task_id:
             changes.append({**entry, 'id': task_id, 'quan_he': _RELATIONS.get(str(task.get('relation') or '').lower()),
@@ -1175,35 +1179,44 @@ def apply_delta(
         # Messages read again (a rebuild, an edited old message) never bring back what was closed after them.
         return sent_ns is None or sent_ns > (entry.get('archived_at') or 0)
 
-    for new in delta.hang_muc_moi:
+    def place(new: 'NewItem') -> Optional[WorkItem]:
+        """The item this new work became or went into (None: the closed work itself, nothing changes)."""
         key = normalize_key(new.ten)
         sources = _map_refs(new.nguon, ref_map)
         # 1. The item the model says this work is (it saw the open items and the closed ones close to the messages).
         if new.viec_cu and new.viec_cu in by_id:
             update(by_id[new.viec_cu], new, sources)
-            continue
+            return by_id[new.viec_cu]
         if new.viec_cu and new.viec_cu in archive:
             entry = archive[new.viec_cu]
             # Work closed in the channel stays closed: a message after the closing that says it is not finished
             # ("mo_lai") or asks for it again ("lap_lai") makes a new item, noted with the closed one; the closed item
             # keeps its history in the archive. A message from before the closing changes nothing.
             if new.quan_he == 'mo_lai' and after_closing(entry):
-                create(new.model_copy(update={'ten': new.ten or entry.get('ten') or ''}), sources, closed_note(entry, 'Mở lại'))
-            elif new.quan_he == 'lap_lai' and after_closing(entry):
-                create(new, sources, closed_note(entry, 'Lặp lại'))
-            continue  # the closed work itself, or a message from before it was closed
+                return create(new.model_copy(update={'ten': new.ten or entry.get('ten') or ''}), sources,
+                              closed_note(entry, 'Mở lại'))
+            if new.quan_he == 'lap_lai' and after_closing(entry):
+                return create(new, sources, closed_note(entry, 'Lặp lại'))
+            return None  # the closed work itself, or a message from before it was closed
         # 2. Same name as an open item.
         if key in by_key:
-            update(by_key[key], new, sources)
-            continue
+            existing = by_key[key]
+            update(existing, new, sources)
+            return existing
         # 3. Same name as a closed item the model did not relate it to: new work when asked after the closing,
         #    noted so the managers see it; the closed work itself when read again from before.
         entry = archived_by_name.get(key)
         if entry is not None or key in archived_keys:
             if entry is not None and after_closing(entry) and sent_ns is not None:
-                create(new, sources, closed_note(entry, 'Trùng tên'))
-            continue
-        create(new, sources)
+                return create(new, sources, closed_note(entry, 'Trùng tên'))
+            return None
+        return create(new, sources)
+
+    for new in delta.hang_muc_moi:
+        item = place(new)
+        if item is not None and new.de_nghi_huy is not None:
+            # Asked to be cancelled by a later message of the batch: waits for a manager like any cancel (service).
+            delta.huy.append({'id': item.id, 'ly_do': new.de_nghi_huy, 'nguon': list(new.nguon)})
 
     state.hang_muc = [item for item in state.hang_muc if item.id not in merged_away]
     if delta.tong_quan:
