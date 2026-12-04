@@ -46,12 +46,12 @@ Một số dòng:
 </du_lieu>
 Trả về JSON: {{"type": "task_list|template|kpi|test_cases|log|reference", "reason": "một câu", "ngay_goc": "chép đúng chữ ghi ngày, hoặc null", "ngay_bao_cao": "YYYY-MM-DD hoặc null"}}
 "ngay_goc" / "ngay_bao_cao": ngày mà tệp báo cáo hay cập nhật tình hình (ngày báo cáo, ngày cập nhật, "BC ngày 02/12", ngày của bản kế hoạch), ghi trong tên tệp, các dòng hay tin gửi kèm; không phải hạn hay ngày làm của một việc. Không ghi ngày nào như vậy thì null.
-Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, để tham khảo, nhờ trợ lý đọc) cho biết tệp có phải để theo dõi việc hay không, và được theo trước hình thức các dòng: tin nói tệp là dữ liệu tra cứu, tài liệu tham khảo, quy tắc cho trợ lý, hay chỉ nhờ trợ lý đọc / phân tích thì là reference, dù các dòng trông như danh sách việc; còn task_list hay template thì xét theo các dòng của tệp (một bảng tiến độ được cập nhật vẫn là template nếu phần lớn dòng là bộ bước lặp lại chưa triển khai).
+Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, để tham khảo) cho biết tệp có phải để theo dõi việc hay không, và được theo trước hình thức các dòng: tin nói tệp là dữ liệu tra cứu, tài liệu tham khảo hay quy tắc cho trợ lý thì là reference, dù các dòng trông như danh sách việc; nhờ trợ lý đọc, phân tích hay tóm tắt tệp không nói gì về tệp là gì; còn task_list hay template thì xét theo các dòng của tệp (một bảng tiến độ được cập nhật vẫn là template nếu phần lớn dòng là bộ bước lặp lại chưa triển khai).
 - task_list: danh sách việc dự án cần làm / đang theo dõi (kế hoạch, tiến độ, phân công), phần lớn dòng là việc thật.
 - template: khung dựng sẵn cùng một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP, nhiều tỉnh), phần lớn dòng chưa
   triển khai (chưa bắt đầu, chưa có ngày); chỉ một phần là việc thật.
 - kpi: chỉ tiêu, tiêu chí đánh giá. test_cases: kịch bản kiểm thử. log: nhật ký việc đã làm xong (phiếu hỗ trợ, sự cố đã xử lý).
-- reference: tài liệu, tệp mẫu, dữ liệu tra cứu, hoặc tệp chỉ gửi để trợ lý AI đọc / phân tích."""
+- reference: tài liệu, tệp mẫu, dữ liệu tra cứu."""
 
 CHOOSE_PROMPT = """Tệp "{name}" trong kênh dự án "{channel}" là {kind}: {reason}
 <du_lieu>
