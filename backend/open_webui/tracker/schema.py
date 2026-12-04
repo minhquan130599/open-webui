@@ -656,6 +656,10 @@ def from_answer(data):
             # A later message of the batch changes work a message before it gave (both in this answer): the change
             # goes into that new task, later values over earlier ones, every source kept.
             _fold_into(by_key[task_id], entry)
+            if str(task.get('status') or '').strip().lower() in CANCELLED:
+                # Work given and cancelled within the same answer (test-k9-meo M6 then M11 "Trạng thái: Hủy"): like a
+                # new task cancelled at once, nothing to track. Kept as a key, so later changes to it go nowhere.
+                new[:] = [e for e in new if e is not by_key[task_id]]
             continue
         if task_id:
             changes.append({**entry, 'id': task_id, 'quan_he': _RELATIONS.get(str(task.get('relation') or '').lower()),
