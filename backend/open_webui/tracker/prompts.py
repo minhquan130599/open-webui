@@ -50,6 +50,9 @@ class PromptMessage:
     edited: bool = False
     deleted: bool = False
     files: list[str] = field(default_factory=list)
+    # When an edited message was edited (time_ns): what it says now holds from then, not from the day it was first
+    # sent, nor from the day the edit happens to be read.
+    edited_at: Optional[int] = None
     # "name: summary" lines for attachments that were summarized
     attachments: list[str] = field(default_factory=list)
     # "2/5" when a long message is read in parts over several updates

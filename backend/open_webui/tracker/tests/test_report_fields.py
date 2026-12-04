@@ -112,3 +112,14 @@ def test_an_older_message_read_later_never_takes_back_newer_values():
     # The same message on the day of the values (or later) changes them as before.
     new, _ = apply_delta(state, delta, {'m1': 'msg:a'}, '2026-12-04', ref_days={'m1': '2026-12-02'})
     assert (new.hang_muc[0].trang_thai, new.hang_muc[0].han) == ('chua_bat_dau', '2026-12-01')
+
+
+def test_an_edit_is_dated_when_it_was_made():
+    from open_webui.tracker.prompts import PromptMessage
+    from open_webui.tracker.service import _group_time
+
+    sent, edited = 1_764_576_000 * 10**9, 1_764_590_000 * 10**9  # 01/12, a few hours later
+    message = PromptMessage(id='a', created_at=sent, user_name='T', content='to-do 01/12', edited=True, edited_at=edited)
+    assert _group_time([message]) == edited
+    plain = PromptMessage(id='b', created_at=sent, user_name='T', content='x')
+    assert _group_time([plain]) == sent

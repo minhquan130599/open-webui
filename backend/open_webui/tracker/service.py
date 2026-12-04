@@ -119,6 +119,7 @@ async def _to_prompt_messages(messages: list[Message], edited_ids: set[str]) -> 
                 content=_readable(m.content or ''),
                 parent_id=m.parent_id,
                 edited=m.id in edited_ids,
+                edited_at=(getattr(m, 'updated_at', None) or None) if m.id in edited_ids else None,
                 files=_file_names(m),
                 asks_ai=bool(ai_mentions(m.content or '')),
             )
@@ -370,9 +371,11 @@ async def _closed_for_prompt(archive_by_id: dict[str, dict], texts: list[str]) -
 def _group_time(group: list[PromptMessage]) -> int:
     """When the messages of a call were sent (the latest). An edit or a deletion happens now, whatever the date of
     the message it changes."""
-    if any(m.edited or m.deleted for m in group):
+    if any(m.deleted or (m.edited and not m.edited_at) for m in group):
         return time.time_ns()
-    return min(max(m.created_at for m in group), time.time_ns())
+    # An edit is dated when it was made (a run reading old edits, a rebuild, dates them as they happened: khcv's to-do
+    # of 01/12 edited that day, read on 04/12, overwrote the 02/12 plan's deadlines as "news of 04/12").
+    return min(max((m.edited_at if m.edited else m.created_at) or m.created_at for m in group), time.time_ns())
 
 
 ANSWERS_MAX_CHARS = 20_000
@@ -1512,8 +1515,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     continue
                 original = raw.get(message.id)
                 sender_of[ref] = original.user_id if original else None
-                # Each change is dated by the message it comes from (an edit or a deletion: today).
-                ref_days[ref] = day if (message.edited or message.deleted) else format_time(message.created_at, TZ)[:10]
+                # Each change is dated by the message it comes from (an edit: when it was made; a deletion: today).
+                ref_days[ref] = (day if message.deleted or (message.edited and not message.edited_at)
+                                 else format_time(message.edited_at if message.edited else message.created_at, TZ)[:10])
                 ref_sources[ref] = assign.Source(
                     text='\n'.join([message.content or '', *message.attachments]),
                     sender_id=sender_of[ref],
