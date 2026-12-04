@@ -550,6 +550,12 @@ def _twins(state):
             ranked = await nearest(queries, queries, check.NEW_NEIGHBOURS + 1)
             for a, r in zip(news, ranked):
                 found[id(a)] += [news[i] for i in r if news[i] is not a][: check.NEW_NEIGHBOURS]
+            # Written from a message they share: always shown together (pentest M14 "đây là 1 việc" is a source of
+            # both "Hoàn thiện hồ sơ kỹ thuật" and "Bàn giao bản final hồ sơ thầu"; the closest by meaning were two
+            # other "gói Pentest BTC" milestones, so the pair was never asked).
+            for a in news:
+                found[id(a)] += [b for b in news if b is not a and set(a.nguon) & set(b.nguon)
+                                 and all(b is not x for x in found[id(a)])]
         return {k: v for k, v in found.items() if v}
 
     return twins
