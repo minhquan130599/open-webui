@@ -474,6 +474,10 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
                 answer['trang_thai_de_xuat'] = entry.trang_thai
                 entry.trang_thai = said
                 counts['kiem_tra_sua_trang_thai'] = counts.get('kiem_tra_sua_trang_thai', 0) + 1
+                if said == 'bi_chan' and not entry.vuong_mac and 'vuong_mac' not in keys:
+                    # Blocked, by the sentence the check copied (code found it in the messages): the item shows what it
+                    # waits on, not "blocked" with nothing (cahn26124 V4 "EDR của NCS đang không chạy real-time").
+                    entry.vuong_mac = ' '.join(str(answer.get('cau_trang_thai') or '').split())[:300]
             answer['trang_thai'] = True
     if 'nguoi' in keys and not _confirmed(answer, 'nguoi'):
         entry.giao_cho = None

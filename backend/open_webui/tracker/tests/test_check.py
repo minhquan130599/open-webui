@@ -978,3 +978,12 @@ def test_a_self_owner_joined_into_an_earlier_item_stays_the_later_sender():
     joined = check._join_same_new([first, later], {id(later): first}, set(), readable)
     assert joined == {id(later)} and first.nguon == ['m6', 'm8']
     assert (first.giao_cho.kieu, first.giao_cho.ten) == ('ten', ['Lê Thành Nhân'])
+
+
+def test_a_status_replaced_by_blocked_keeps_the_copied_sentence_as_the_blocker():
+    readable = _one_message('Đã cài thêm. Vướng mắc: EDR của NCS đang không chạy real-time, đang xin log')
+    entry = NewItem(ten='Cài đặt thử nghiệm', trang_thai='hoan_thanh', nguon=['m1'])
+    answer = {'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'bi_chan',
+              'cau_trang_thai': 'EDR của NCS đang không chạy real-time'}
+    check._drop_unconfirmed(entry, answer, ['la_viec', 'trang_thai', 'trang_thai_tin', 'cau_trang_thai'], {}, ['m1'], readable)
+    assert (entry.trang_thai, entry.vuong_mac) == ('bi_chan', 'EDR của NCS đang không chạy real-time')
