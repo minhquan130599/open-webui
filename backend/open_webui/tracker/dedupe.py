@@ -17,7 +17,8 @@ from open_webui.tracker.schema import VALUE_FIELDS, _add_sources, _has_value, it
 log = logging.getLogger(__name__)
 
 PAIRS_MAX = 24  # pairs asked per day and channel
-PAIRS_PER_CALL = 8
+PAIRS_PER_CALL = 4  # 8 at once: the last call of hcm-bd4-report-khcv said "cùng KH, cùng nội dung" to 4 pairs of 8,
+# PC06 Tây Ninh with PC06 An Giang among them (the same lesson as check.CHECK_BATCH)
 MIN_MEANING = 0.80  # bge-m3 cosine of two items worth asking about
 MIN_WORDS = 0.6  # without embeddings: share of the shorter item's words the other has
 DETAILS_KEPT = 8
@@ -74,13 +75,13 @@ async def candidate_pairs(items: list) -> list[tuple]:
     return [(items[a], items[b]) for a, b in ranked]
 
 
-async def _ask(channel: str, pairs: list[tuple]) -> list[Optional[dict]]:
+async def _ask(channel: str, pairs: list[tuple], per_call: int = PAIRS_PER_CALL) -> list[Optional[dict]]:
     import asyncio
 
     answers: list[Optional[dict]] = [None] * len(pairs)
 
     async def run(start: int) -> None:
-        chunk = pairs[start : start + PAIRS_PER_CALL]
+        chunk = pairs[start : start + per_call]
         blocks = '\n'.join(f'=== Q{k} ===\nViệc A: {_identity(a)}\nViệc B: {_identity(b)}' for k, (a, b) in enumerate(chunk, 1))
         shape = '{' + ', '.join(f'"Q{k}": {{"ly_do": "dưới 15 từ", "cung_viec": true|false}}' for k in range(1, len(chunk) + 1)) + '}'
         one = {'type': 'object', 'properties': {'ly_do': {'type': 'string'}, 'cung_viec': {'type': 'boolean'}},
@@ -99,8 +100,12 @@ async def _ask(channel: str, pairs: list[tuple]) -> list[Optional[dict]]:
             given = answer.get(f'Q{k + 1}') if isinstance(answer, dict) else None
             answers[start + k] = given if isinstance(given, dict) else None
 
-    await asyncio.gather(*(run(s) for s in range(0, len(pairs), PAIRS_PER_CALL)))
+    await asyncio.gather(*(run(s) for s in range(0, len(pairs), per_call)))
     return answers
+
+
+def _same(answer: Optional[dict]) -> bool:
+    return bool(answer) and (answer.get('cung_viec') is True or str(answer.get('cung_viec')).lower() == 'true')
 
 
 def merge(keep, drop) -> None:
@@ -149,11 +154,19 @@ async def review(channel: str, state, counts: dict, answers: list, today: Option
     if not pairs:
         return set()
     replies = await _ask(channel, pairs)
+    # A merge drops an item: each pair said to be one work is asked once more alone, the two items the other way
+    # round, and merged only when that answer agrees (a batched "same" alone merged two provinces' work, khcv).
+    said_same = [k for k, answer in enumerate(replies) if _same(answer)]
+    again = await _ask(channel, [(pairs[k][1], pairs[k][0]) for k in said_same], per_call=1) if said_same else []
+    confirmed = {k: answer for k, answer in zip(said_same, again)}
     merged: dict[str, str] = {}
     record = []
-    for (a, b), answer in zip(pairs, replies):
-        record.append({'a': a.id, 'b': b.id, 'tra_loi': answer})
-        if not answer or not (answer.get('cung_viec') is True or str(answer.get('cung_viec')).lower() == 'true'):
+    for k, ((a, b), answer) in enumerate(zip(pairs, replies)):
+        record.append({'a': a.id, 'b': b.id, 'tra_loi': answer, **({'hoi_lai': confirmed[k]} if k in confirmed else {})})
+        if not _same(answer):
+            continue
+        if not _same(confirmed.get(k)):
+            counts['ra_trung_bac'] = counts.get('ra_trung_bac', 0) + 1
             continue
         if a.id in merged or b.id in merged:  # each item merged once a day: A like B and B like C is not A like C
             continue

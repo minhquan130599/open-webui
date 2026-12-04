@@ -95,11 +95,33 @@ def test_items_the_model_says_are_one_piece_of_work_are_merged(monkeypatch):
     counts, answers = {}, []
     merged = asyncio.run(dedupe.review('vn', state, counts, answers))
     assert merged == {'b'} and [i.id for i in state.hang_muc] == ['a', 'c']
-    assert len(seen) == 1 and '=== Q2 ===' in seen[0]  # the pairs asked in one call
+    assert '=== Q2 ===' in seen[0]  # the pairs asked in one call
+    assert len(seen) == 2 and '=== Q2 ===' not in seen[1] and seen[1].index('Cài SIEM') < seen[1].index('Triển khai SIEM')
     kept = state.hang_muc[0]
     assert kept.nguon == ['msg:1', 'file:f', 'table:KH:4#1'] and kept.chi_tiet == ['cài 3 máy']
     assert (kept.trang_thai, kept.han, kept.vuong_mac) == ('bi_chan', '2026-12-10', 'chờ license')  # the later values
     assert counts == {'ra_trung_cap': 2, 'ra_trung_gop': 1} and answers[0]['gop'] == {'b': 'a'}
+
+
+def test_a_pair_said_to_be_one_work_is_merged_only_when_asked_alone_it_is_again(monkeypatch):
+    # hcm-bd4-report-khcv: a batch of 8 pairs said "PC06 Tây Ninh" and "PC06 An Giang" were one work.
+    a = WorkItem(id='a', ten='Liên hệ KH chuyển sang license NCS EDR – PC06 Tây Ninh', tao_luc='2026-11-20')
+    b = WorkItem(id='b', ten='Liên hệ KH chuyển sang license NCS EDR – PC06 An Giang', tao_luc='2026-11-20')
+    state = ProjectState(hang_muc=[a, b])
+
+    async def pairs(items):
+        return [(a, b)]
+
+    async def fake(messages, **kwargs):
+        alone = 'Việc A: Liên hệ KH chuyển sang license NCS EDR – PC06 An Giang' in messages[-1]['content']
+        return json.dumps({'Q1': {'ly_do': 'khác tỉnh' if alone else 'cùng KH', 'cung_viec': not alone}})
+
+    monkeypatch.setattr(dedupe, 'candidate_pairs', pairs)
+    monkeypatch.setattr(llm, 'generate_text', fake)
+    counts, answers = {}, []
+    assert asyncio.run(dedupe.review('vn', state, counts, answers)) == set()
+    assert [i.id for i in state.hang_muc] == ['a', 'b'] and counts['ra_trung_bac'] == 1
+    assert answers[0]['ra_trung'][0]['hoi_lai']['cung_viec'] is False
 
 
 def test_without_embeddings_pairs_come_from_shared_words(monkeypatch):
