@@ -37,6 +37,8 @@ from open_webui.tracker import assign, channel_config, check, dedupe
 from open_webui.tracker.people import channel_people, channel_roles, link_owners
 from open_webui.tracker.schema import (
     SCHEMA_VERSION,
+    Assignment,
+    NewItem,
     PendingItem,
     WorkItem,
     apply_delta,
@@ -653,8 +655,11 @@ async def _reread_rejected(
 
 # A message the update put in "no_task" is asked about once more, alone (no item list): a short question is read more
 # closely than one message among many. Only messages that tag a person (<@U:…> markup the interface writes) are
-# asked, a markup check, not a reading of the words; what the message means stays the model's call. Work found
-# this way waits for a manager (the waiting list), it never goes into the progress by itself.
+# asked, a markup check, not a reading of the words; what the message means stays the model's call. Work found this
+# way is proposed as new work of that message and goes through the same check as the update's own new work (is it
+# work, the owner and deadline the message gives, is it an open item already). It used to wait for a manager only:
+# requests to people the update read as "no change of a listed item" ("đề nghị phòng 2 update CRM … trước 12g 27/11",
+# bd2-si-ent&sme; "@Long @Thủy update báo cáo tuần", bd2-sibca) were found with their people and left unassigned.
 SECOND_LOOK_PROMPT = """Tin nhắn trong kênh dự án "{channel}", gửi bởi {sender} ngày {day}:
 <du_lieu>
 {text}
@@ -675,17 +680,18 @@ def _worth_second_look(original, text: str = '') -> bool:
 
 async def _second_look(
     channel_name: str, delta, readable: dict, raw: dict, counts: dict, answers: list[dict], day: str,
-) -> list[dict]:
-    """Waiting entries for the work found in messages the update said had none (see SECOND_LOOK_PROMPT)."""
+) -> None:
+    """Asks again about the messages the update said had no work (see SECOND_LOOK_PROMPT); the work found is added
+    to delta.hang_muc_moi as new work of that message (second_look_items), and the message leaves "no_task"."""
     import asyncio
 
     asked = [ref for ref in delta.khong_viec if ref in readable
              and _worth_second_look(raw.get(readable[ref].id), readable[ref].content)][:SECOND_LOOK_MAX]
     if not asked:
-        return []
+        return
     semaphore = asyncio.Semaphore(SECOND_LOOK_PARALLEL)
 
-    async def one(ref: str) -> list[dict]:
+    async def one(ref: str) -> list:
         message = readable[ref]
         text = '\n'.join([message.content or '', *message.attachments])[:4000]
         prompt = SECOND_LOOK_PROMPT.format(channel=channel_name, sender=message.user_name, text=text,
@@ -702,30 +708,31 @@ async def _second_look(
         if not isinstance(answer, dict):
             return []
         answers.append({'xem_lai_tin': ref, 'tra_loi': answer})
-        folded = f' {normalize_key(text)} '
-        out = []
-        for work in answer.get('viec') or []:
-            if not isinstance(work, dict) or not str(work.get('ten') or '').strip():
-                continue
-            # Names kept only when written in the message (the manager assigns; nobody is assigned here).
-            # The sender counts as written: a report of the sender's own work names nobody (cahn_ttanm M7 "khắc phục
-            # lỗi ổ cứng SIEM" by Nguyễn Huy Hoàng).
-            written = folded + f' {normalize_key(message.user_name)} '
-            people = [str(n).strip() for n in work.get('nguoi') or []
-                      if str(n).strip() and f' {normalize_key(str(n))} ' in written]
-            due = str(work.get('han') or '').strip()
-            out.append(PendingItem(
-                id=new_item_id(), ten=_clip_text(str(work['ten']), 160), chua_giao=True,
-                han=due if len(due) == 10 and due[4] == '-' and due[7] == '-' else None,
-                tao_luc=day, cap_nhat_luc=day, tin_lien_quan=[f'msg:{message.id}'], phu_trach_doc_duoc=people,
-                ly_do=f'Tin bị xếp "không có việc", xem lại thấy có thể là việc: {_clip_text(answer.get("ly_do"), 200)}',
-            ).model_dump())
-        return out
+        return second_look_items(answer, ref)
 
-    found = [entry for entries in await asyncio.gather(*(one(ref) for ref in asked)) for entry in entries]
+    found = {ref: items for ref, items in zip(asked, await asyncio.gather(*(one(ref) for ref in asked))) if items}
+    for ref, items in found.items():
+        delta.hang_muc_moi += items
+        delta.khong_viec.pop(ref, None)
     counts['tin_xem_lai'] = counts.get('tin_xem_lai', 0) + len(asked)
-    counts['viec_cho_tu_xem_lai'] = counts.get('viec_cho_tu_xem_lai', 0) + len(found)
-    return found
+    counts['viec_tu_xem_lai'] = counts.get('viec_tu_xem_lai', 0) + sum(len(items) for items in found.values())
+
+
+def second_look_items(answer: dict, ref: str) -> list[NewItem]:
+    """The work a second look found in message `ref`, as new work of that message for the check (check.check_delta):
+    the people as the model wrote them (the check asks whether the message gives them; assign.py resolves them)."""
+    out = []
+    for work in answer.get('viec') or []:
+        if not isinstance(work, dict) or not str(work.get('ten') or '').strip():
+            continue
+        people = [str(n).strip() for n in work.get('nguoi') or [] if str(n).strip()]
+        due = str(work.get('han') or '').strip()
+        out.append(NewItem(
+            ten=_clip_text(str(work['ten']), 160), nguon=[ref],
+            han=due if len(due) == 10 and due[4] == '-' and due[7] == '-' else None,
+            giao_cho=Assignment(kieu='ten', ten=people) if people else None,
+        ))
+    return out
 
 
 def _clip_text(text: Optional[str], limit: int) -> str:
@@ -1508,7 +1515,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     ly_do='AI chưa ghi nhận kết quả cho tin này',
                 ).model_dump())
             looking = time.monotonic()
-            pending += await _second_look(channel.name, delta, readable, raw, counts, answers, day)
+            await _second_look(channel.name, delta, readable, raw, counts, answers, day)
             llm.note_time('xem_lai_tin', time.monotonic() - looking)
             promoted |= _promote_waiting(state, delta)
             ref_sources, ref_days, sender_of = {}, {}, {}
