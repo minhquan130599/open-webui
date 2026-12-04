@@ -615,6 +615,46 @@ def test_a_new_item_the_check_finds_is_an_open_item_becomes_a_change_of_it():
     assert stray.viec_cu is None
 
 
+def test_a_step_of_a_plan_sent_again_in_the_same_batch_joins_the_step_of_the_first_plan():
+    # cahn26124: M6 "23/11: PH04 phát hành công văn gửi 160 đơn vị" and M15 "05/12: Khách hàng hành công văn gửi 160
+    # đơn vị" were two new items of one answer; nothing asked whether they were one work.
+    readable = {
+        'm6': PromptMessage(id='a', created_at=NS, user_name='Việt Anh', content='Kế hoạch 23/11: PH04 phát hành công văn gửi 160 đơn vị'),
+        'm7': PromptMessage(id='b', created_at=NS + 10**9, user_name='Việt Anh', content='Kế hoạch 22/11: Theo dõi các máy được cài'),
+        'm15': PromptMessage(id='c', created_at=NS + 2 * 10**9, user_name='Việt Anh',
+                             content='Kế hoạch mới 05/12: Khách hàng hành công văn gửi 160 đơn vị. Đang trình ký'),
+    }
+    first = NewItem(ten='PH04 phát hành công văn gửi 160 đơn vị', han='2026-11-23', nguon=['m6'])
+    other = NewItem(ten='Theo dõi các máy được cài', han='2026-11-22', nguon=['m7'])
+    again = NewItem(ten='Khách hàng hành công văn gửi 160 đơn vị', han='2026-12-05', trang_thai='dang_lam', nguon=['m15'])
+    delta = StateDelta(hang_muc_moi=[first, other, again])
+    shown_to = {}
+
+    async def neighbours(news):
+        shown_to.update({n.ten: [i.ten for i in news if i is not n] for n in news})
+        return {id(n): [i for i in news if i is not n] for n in news}
+
+    seen = []
+    real = llm.generate_text
+    llm.generate_text = _batch_fake({'Việc mới: Khách hàng hành': {'ly_do': 'kế hoạch gửi lại', 'trung_voi': 'moi1'},
+                                     '→ trung_voi': {'ly_do': '', 'trung_voi': ''},
+                                     '- Việc:': {'ly_do': '', 'la_viec': True, 'han': True, 'trang_thai': True,
+                                                 'cau_trang_thai': 'Đang trình ký'}}, seen)
+    try:
+        counts = {}
+        asyncio.run(check.check_delta('cahn', delta, readable, {'m6': 'msg:a', 'm7': 'msg:b', 'm15': 'msg:c'}, {},
+                                      '2026-12-03', counts, [], neighbours=neighbours))
+    finally:
+        llm.generate_text = real
+    twin_prompts = [p for p in seen if '→ trung_voi' in p]
+    # Only work of earlier messages is offered, with the message that wrote it; the first step is asked about nothing.
+    assert any('[moi1] PH04 phát hành' in p and 'Kế hoạch 23/11' in p for p in twin_prompts)
+    assert not any('Việc mới: PH04' in p for p in twin_prompts)
+    assert [n.ten for n in delta.hang_muc_moi] == ['PH04 phát hành công văn gửi 160 đơn vị', 'Theo dõi các máy được cài']
+    assert (first.nguon, first.han, first.trang_thai) == (['m6', 'm15'], '2026-12-05', 'dang_lam')
+    assert other.han == '2026-11-22' and counts['kiem_tra_trung_viec_moi'] == 1
+
+
 def test_done_is_kept_only_with_a_sentence_of_the_messages_saying_so():
     # cahn26124: "Theo dõi các máy được cài" confirmed done ("PM báo đã theo dõi xong") though no message says it.
     readable = _one_message('Sau khi cài thử EDR agent thì đội kỹ thuật báo EDR không chạy được')

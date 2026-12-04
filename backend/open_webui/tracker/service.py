@@ -517,24 +517,39 @@ TWIN_MIN_WORDS = 2  # without embeddings: words a new item shares with an open i
 
 def _twins(state):
     """For the check: the open items closest in meaning to each proposed new item (relevance.nearest, else shared
-    words), shown so the model can say a new item is one of them (check.trung_voi). Only chooses what is shown."""
-    async def twins(news: list) -> dict:
+    words), shown so the model can say a new item is one of them (check.trung_voi), and the other new items of the same
+    answer closest to it: a plan sent again later in the same batch wrote its steps as new work beside the steps of the
+    first plan, and with no listed item to match, nothing asked whether they were one work (cahn26124: "PH04 phát hành
+    công văn…" of M6 and "Khách hàng hành công văn…" of M15, two items). Only chooses what is shown."""
+    async def nearest(queries: list[str], texts: list[str], k: int) -> list[list[int]]:
         from open_webui.tracker.schema import _words
 
-        open_items = [i for i in state.hang_muc if i.trang_thai != 'hoan_thanh']
-        if not news or not open_items:
+        ranked = await relevance.nearest(queries, texts, k)
+        if ranked is not None:
+            return ranked
+        words = [_words(t) for t in texts]
+        ranked = []
+        for query in queries:
+            asked = _words(query)
+            scored = sorted(range(len(texts)), key=lambda i: len(words[i] & asked), reverse=True)
+            ranked.append([i for i in scored[:k] if len(words[i] & asked) >= TWIN_MIN_WORDS])
+        return ranked
+
+    async def twins(news: list) -> dict:
+        if not news:
             return {}
-        texts = [item_text(i) for i in open_items]
+        open_items = [i for i in state.hang_muc if i.trang_thai != 'hoan_thanh']
         queries = [' '.join([n.ten, *n.chi_tiet[:2]]) for n in news]
-        ranked = await relevance.nearest(queries, texts, check.NEIGHBOURS)
-        if ranked is None:
-            words = [_words(t) for t in texts]
-            ranked = []
-            for query in queries:
-                asked = _words(query)
-                scored = sorted(range(len(texts)), key=lambda i: len(words[i] & asked), reverse=True)
-                ranked.append([i for i in scored[: check.NEIGHBOURS] if len(words[i] & asked) >= TWIN_MIN_WORDS])
-        return {id(n): [open_items[i] for i in r] for n, r in zip(news, ranked) if r}
+        found: dict = {id(n): [] for n in news}
+        if open_items:
+            ranked = await nearest(queries, [item_text(i) for i in open_items], check.NEIGHBOURS)
+            for n, r in zip(news, ranked):
+                found[id(n)] += [open_items[i] for i in r]
+        if len(news) > 1:  # the closest other new items (the check keeps those from earlier messages)
+            ranked = await nearest(queries, queries, check.NEW_NEIGHBOURS + 1)
+            for a, r in zip(news, ranked):
+                found[id(a)] += [news[i] for i in r if news[i] is not a][: check.NEW_NEIGHBOURS]
+        return {k: v for k, v in found.items() if v}
 
     return twins
 

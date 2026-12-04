@@ -131,6 +131,7 @@ OPTIONAL_KEYS = ('trang_thai_tin', 'cau_trang_thai')  # a batched answer without
 REPORTED_STATUSES = ('chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung', 'hoan_thanh')
 CHECK_BATCH = 4  # proposals asked in one call (8 at once confirmed nearly everything: cahn26124 "theo dõi" done)
 NEIGHBOURS = 3  # open items closest to a new item, shown to ask whether it is one of them
+NEW_NEIGHBOURS = 2  # other new items of the same answer closest to a new item, shown when written from earlier messages
 NEW_OFFSET = 100_000  # question numbers of the values of new work, asked beside round 1
 
 
@@ -482,6 +483,43 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
         counts[f'kiem_tra_bo_{key}'] = counts.get(f'kiem_tra_bo_{key}', 0) + 1
 
 
+def _first_time(entry, readable: dict):
+    """When the first message that wrote this new work was sent (None when none was read in this call)."""
+    times = [readable[r].created_at for r in entry.nguon if r in readable]
+    return min(times) if times else None
+
+
+JOINED_VALUES = ('han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'giao_cho', 'ket_qua', 'tiep_theo', 'dau_ra')
+
+
+def _join_same_new(news: list, same_new: dict, dropped: set, readable: dict) -> set:
+    """Join each new item into the new item of an earlier message the check said it is: sources and details add up,
+    and each value the later one kept after its check wins (it is the later message's). The earlier item keeps its
+    name. Returns the ids of the items joined away. An item the check sent to the waiting list is not joined."""
+    joined: dict = {}  # id(item joined away) -> the item it went into
+
+    def root(item):
+        while id(item) in joined:
+            item = joined[id(item)]
+        return item
+
+    order = sorted((n for n in news if id(n) in same_new), key=lambda n: _first_time(n, readable) or 0)
+    for later in order:
+        into = root(same_new[id(later)])
+        if into is later or id(later) in dropped or id(into) in dropped:
+            continue
+        into.nguon = list(dict.fromkeys([*into.nguon, *later.nguon]))
+        into.chi_tiet = list(dict.fromkeys([*into.chi_tiet, *later.chi_tiet]))
+        into.phoi_hop = list(dict.fromkeys([*into.phoi_hop, *later.phoi_hop]))
+        for field in JOINED_VALUES:
+            if getattr(later, field) is not None:
+                setattr(into, field, getattr(later, field))
+        if later.giao_cho is not None and later.phu_trach:
+            into.phu_trach = list(later.phu_trach)
+        joined[id(later)] = into
+    return set(joined)
+
+
 def _senders_open_items(sender: str, items_by_id: dict) -> list:
     """The open items the sender is in charge of: the possible items a manager is shown for a message that changes
     some listed work without saying which (the sender reports on their own work)."""
@@ -560,6 +598,8 @@ async def check_delta(
         except Exception:
             log.warning('Tracker check: sources of items not read', exc_info=True)
 
+    same_new: dict = {}  # id(new item) -> the new item of an earlier message the check says it is
+
     async def ask_all(pairs: list, look_for_twins: bool = False) -> list[tuple]:
         """(entry, item, refs, keys, answer) for each proposal, asked in two rounds of batched calls.
 
@@ -577,7 +617,9 @@ async def check_delta(
             sender = readable[refs[0]].user_name if refs else ''
             lines, keys = _questions(entry, item, sender)
             specs.append({'entry': entry, 'item': item, 'refs': refs, 'lines': lines, 'keys': keys})
-        twins = await neighbours([s['entry'] for s in specs if s['item'] is None]) if look_for_twins and neighbours else {}
+        news = [s['entry'] for s in specs if s['item'] is None]
+        twins = await neighbours(news) if look_for_twins and neighbours else {}
+        label_of = {id(e): f'moi{k}' for k, e in enumerate(news, 1)}  # new work has no id yet
         first = []
         for n, spec in enumerate(specs):
             entry, item = spec['entry'], spec['item']
@@ -586,11 +628,21 @@ async def check_delta(
                 lines = [l for l, k in zip(spec['lines'], spec['keys']) if k in IDENTITY_KEYS]
                 first.append(_Question(n, spec['refs'], target, lines, [k for k in spec['keys'] if k in IDENTITY_KEYS],
                                        context=True))
-            elif twins.get(id(entry)):
-                shown = twins[id(entry)]
+                continue
+            shown = [i for i in twins.get(id(entry)) or [] if id(i) not in label_of]
+            # New work of this answer written from earlier messages, shown with those messages: a plan sent again
+            # writes its steps beside the first plan's (only the earlier one is offered, so a pair is asked once).
+            started = _first_time(entry, readable)
+            earlier = [i for i in twins.get(id(entry)) or [] if id(i) in label_of and i is not entry
+                       and started is not None and (_first_time(i, readable) or started) < started]
+            if shown or earlier:
                 spec['twins'] = {i.id for i in shown}
+                spec['new_twins'] = {label_of[id(i)]: i for i in earlier}
+                asked = {readable[r].id for r in spec['refs']}
                 target = 'Các việc đang có gần giống việc mới (mã trong ngoặc vuông):\n' + ''.join(
-                    _item_identity(i, [], set()).replace('Việc đang có:', f'[{i.id}]', 1) for i in shown)
+                    _item_identity(i, [], set()).replace('Việc đang có:', f'[{i.id}]', 1) for i in shown) + ''.join(
+                    _item_identity(i, [readable[r] for r in i.nguon if r in readable], asked)
+                    .replace('Việc đang có:', f'[{label_of[id(i)]}]', 1) for i in earlier)
                 first.append(_Question(n, spec['refs'], target, [f'- Việc mới: {entry.ten}  → trung_voi'], ['trung_voi'],
                                        context=True))
         # The values of new work do not wait for round 1: asked in the same calls (no item is shown with them).
@@ -610,6 +662,8 @@ async def check_delta(
                 if twin and twin in spec.get('twins', ()):
                     entry.viec_cu, entry.quan_he = twin, 'cung_viec'
                     counts['kiem_tra_trung_viec'] = counts.get('kiem_tra_trung_viec', 0) + 1
+                elif twin and twin in spec.get('new_twins', {}):
+                    same_new[id(entry)] = spec['new_twins'][twin]
                 continue
             values = [k for k in spec['keys'] if k not in IDENTITY_KEYS]
             answer = identity.get(n)
@@ -702,6 +756,12 @@ async def check_delta(
     for entry, item, refs, keys, answer in await ask_all([(new, None) for new in become_new]):
         if note(entry, item, refs, answer):
             settle_new(entry, refs, keys, answer)
+
+    # New work the check says is new work of an earlier message (a plan sent again): one item, its checked values.
+    folded = _join_same_new(delta.hang_muc_moi, same_new, drop_new, readable)
+    if folded:
+        counts['kiem_tra_trung_viec_moi'] = counts.get('kiem_tra_trung_viec_moi', 0) + len(folded)
+        drop_new |= folded
 
     # Changes not about their item are dropped. A message left with no confirmed outcome at all waits for a manager:
     # one entry per message, named after the items it might change, the message in the details.
