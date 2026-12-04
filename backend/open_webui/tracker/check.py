@@ -73,8 +73,8 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
 - Vướng mắc chỉ đúng khi tin nói việc bị chặn hoặc phải chờ điều đó; lời nhắc hay đề nghị ai đó xem lại, cập nhật,
   bổ sung là việc phải làm, không phải vướng mắc.
 - Trạng thái và tiến độ chỉ đúng khi tin báo như vậy. Việc vừa được giao hay đề nghị mà tin không nói đã bắt đầu là
-  "chưa bắt đầu", không phải "đang làm". Bước trong kế hoạch mà ngày làm còn sau ngày gửi tin là
-  "chưa bắt đầu". Tin ghi trạng thái và % mâu thuẫn nhau ("Chưa bắt đầu - 100%") thì theo con số: 100% là hoàn
+  "chưa bắt đầu", không phải "đang làm". Trạng thái là theo tin mới nhất nói về việc: bước trong kế hoạch mà ngày làm
+  còn sau ngày gửi tin đó là "chưa bắt đầu". Tin ghi trạng thái và % mâu thuẫn nhau ("Chưa bắt đầu - 100%") thì theo con số: 100% là hoàn
   thành, 0% là chưa bắt đầu, ở giữa là đang làm. Trạng thái, tiến độ tin báo cho một phần của việc (một bước, một
   hạng mục con tin gọi tên riêng) không phải trạng thái, tiến độ của cả việc.
 - Hoàn thành chỉ đúng khi trong các tin nguồn có câu báo chính việc này đã xong (hoặc báo một kết quả chỉ có khi việc
@@ -391,7 +391,7 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
         # the sentence is in the messages (_done_written). A "done" is kept only with such a sentence too. Asked too
         # when no status is proposed for new work or a change of progress: "đang thực hiện 50%" written as progress
         # alone left the work "not started" at 50% (pentest M9).
-        lines.append('- Trạng thái của chính việc này theo các tin nguồn (chua_bat_dau / dang_lam / bi_chan / tam_dung / '
+        lines.append('- Trạng thái của chính việc này theo tin nguồn mới nhất nói về nó (chua_bat_dau / dang_lam / bi_chan / tam_dung / '
                      'hoan_thanh; rỗng nếu tin không nói)  → trang_thai_tin')
         lines.append('- Câu trong tin nguồn báo trạng thái đó của chính việc này, chép nguyên văn (rỗng nếu không có)  '
                      '→ cau_trang_thai')
