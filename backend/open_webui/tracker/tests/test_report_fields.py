@@ -93,3 +93,22 @@ def test_work_asked_again_after_it_was_cancelled_is_a_new_item_noted_with_the_ca
     # Read again from before the cancelling (a rebuild): the cancelled work stays cancelled.
     state, _ = apply_delta(empty, same, {'m1': 'msg:x'}, '2026-12-10', keys, archive, sent_ns=cancelled_at - 1)
     assert state.hang_muc == []
+
+
+def test_an_older_message_read_later_never_takes_back_newer_values():
+    # khcv: the to-do of 01/12 (edited, read again) after the plan file of 02/12 set KIS to "đang làm 40%, hạn 15/12".
+    from open_webui.tracker.schema import ItemChange
+
+    state = ProjectState(hang_muc=[WorkItem(id='k1', ten='Pentest KIS', trang_thai='dang_lam', tien_do=40,
+                                            han='2026-12-15', moc={'trang_thai': '2026-12-02', 'tien_do': '2026-12-02',
+                                                                    'han': '2026-12-02'}, nguon=['table:x'])])
+    delta = StateDelta()
+    delta.cap_nhat = [ItemChange(id='k1', han='2026-12-01', trang_thai='chua_bat_dau', ket_qua='Làm việc nội dung pentest',
+                                 nguon=['m1'])]
+    new, _ = apply_delta(state, delta, {'m1': 'msg:a'}, '2026-12-04', ref_days={'m1': '2026-12-01'})
+    item = new.hang_muc[0]
+    assert (item.trang_thai, item.tien_do, item.han) == ('dang_lam', 40, '2026-12-15')
+    assert 'msg:a' in item.nguon
+    # The same message on the day of the values (or later) changes them as before.
+    new, _ = apply_delta(state, delta, {'m1': 'msg:a'}, '2026-12-04', ref_days={'m1': '2026-12-02'})
+    assert (new.hang_muc[0].trang_thai, new.hang_muc[0].han) == ('chua_bat_dau', '2026-12-01')

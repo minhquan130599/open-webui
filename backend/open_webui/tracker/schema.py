@@ -1026,6 +1026,13 @@ def apply_delta(
         days = [ref_days[r] for r in refs if ref_days and r in ref_days]
         return max(days) if days else today
 
+    def fresh(item: WorkItem, field: str, day: str) -> bool:
+        # A value the item got on a later day (a newer version of its table, a later message) is not overwritten by
+        # an older message read after it (an edited to-do of 01/12 read again after the 02/12 plan file took KIS back
+        # from "đang làm 40%, hạn 15/12" to "chưa bắt đầu, hạn 01/12"); filerows does the same for files.
+        linked = ('trang_thai', 'tien_do') if field in ('trang_thai', 'tien_do') else (field,)
+        return not any(newer_than(item, f, day) for f in linked)
+
     for change in delta.cap_nhat:
         item = by_id.get(change.id)
         if not item:
@@ -1042,18 +1049,20 @@ def apply_delta(
         if (change.trang_thai or '').lower() in CANCELLED:
             # A message asks to cancel the work: never done by the model; the item waits for a manager (service).
             delta.huy.append({'id': item.id, 'ly_do': change.ly_do_huy or '', 'nguon': list(change.nguon)})
-        elif change.trang_thai:
+        elif change.trang_thai and fresh(item, 'trang_thai', day):
             _set_status(item, change.trang_thai, day)
             _mark(item, day, 'trang_thai')
-        if change.tien_do is not None:
+        if change.tien_do is not None and fresh(item, 'tien_do', day):
             item.tien_do = change.tien_do
             _mark(item, day, 'tien_do')
-        if change.han:
+        if change.han and fresh(item, 'han', day):
             item.han = due_date(change.han, day) or item.han
             _mark(item, day, 'han')
-        if change.han_gio:
+        if change.han_gio and fresh(item, 'han', day):
             item.han_gio = change.han_gio
-        if change.vuong_mac is not None:
+        if not fresh(item, 'vuong_mac', day):
+            pass
+        elif change.vuong_mac is not None:
             item.vuong_mac = change.vuong_mac or None
             _mark(item, day, 'vuong_mac')
         elif change.go_vuong_mac:
@@ -1089,17 +1098,18 @@ def apply_delta(
             existing.nhom = new.nhom
             existing.ben_ngoai = new.ben_ngoai
             _mark(existing, day, 'phu_trach')
-        if new.trang_thai:
+        if new.trang_thai and fresh(existing, 'trang_thai', day):
             _set_status(existing, new.trang_thai, day)
             _mark(existing, day, 'trang_thai')
-        if new.tien_do is not None:
+        if new.tien_do is not None and fresh(existing, 'tien_do', day):
             existing.tien_do = new.tien_do
             _mark(existing, day, 'tien_do')
-        if due_date(new.han, day):
+        if due_date(new.han, day) and fresh(existing, 'han', day):
             existing.han = due_date(new.han, day)
             _mark(existing, day, 'han')
-        existing.han_gio = new.han_gio or existing.han_gio
-        if new.vuong_mac:
+        if fresh(existing, 'han', day):
+            existing.han_gio = new.han_gio or existing.han_gio
+        if new.vuong_mac and fresh(existing, 'vuong_mac', day):
             existing.vuong_mac = new.vuong_mac
             _mark(existing, day, 'vuong_mac')
         existing.chi_tiet = report_details(existing.chi_tiet, day, new.ket_qua, new.tiep_theo, new.phoi_hop, new.dau_ra)
