@@ -261,7 +261,7 @@ def test_the_values_of_a_change_are_judged_on_the_message_alone():
 
     async def fake(messages, **kwargs):
         prompts.append(messages[-1]['content'])
-        if 'chi tiết:' in messages[-1]['content']:
+        if 'Việc đang có:' in messages[-1]['content']:
             return json.dumps({'ly_do': 'cùng việc', 'cung_viec': True})
         return json.dumps({'ly_do': '100% là xong', 'trang_thai': True, 'tien_do': True})
 
@@ -440,3 +440,51 @@ def test_edited_text_message_does_not_retract_items_from_another_messages_file()
     assert state.hang_muc[0].nguon == ['file:f1', 'table:KHCV:5#1', 'msg:m5']
     assert [r['ten'] for r in review] == ['Việc trong tệp của tin sửa']
 
+
+
+def test_which_item_a_message_is_about_is_asked_with_the_messages_that_wrote_it_not_its_status():
+    # cahn26124 M3: "máy vật lý đã cài lại Ubuntu" judged not about "Cài lại OS sang Ubuntu" because the item was still
+    # "chưa bắt đầu". The identity question shows what the work is and the messages that wrote it, not its values.
+    readable = {
+        'm1': PromptMessage(id='a', created_at=NS, user_name='Bình', content='Phương án: cài lại OS sang Ubuntu'),
+        'm2': PromptMessage(id='b', created_at=NS + 10**9, user_name='Bình', content='Máy vật lý đã cài lại Ubuntu'),
+    }
+    item = WorkItem(id='p1', ten='Cài lại OS máy chủ sang Ubuntu', trang_thai='chua_bat_dau', tien_do=0,
+                    han='2026-11-20', phu_trach=['System'], chi_tiet=['Máy chủ đang cài OS trial'],
+                    vuong_mac='Chờ backup VM', nguon=['msg:z'])
+    source = PromptMessage(id='z', created_at=NS - 10**12, user_name='Minh', content='Giao System cài lại OS sang Ubuntu')
+    change = ItemChange(id='p1', trang_thai='hoan_thanh', nguon=['m2'])
+    delta = StateDelta()
+    delta.cap_nhat = [change]
+    asked_ids = []
+
+    async def sources(ids):
+        asked_ids.append(set(ids))
+        return {'p1': [source]}
+
+    seen = []
+    real = llm.generate_text
+    llm.generate_text = _fake_check({'Việc đang có:': {'ly_do': '', 'cung_viec': True},
+                                     'Tin này cập nhật việc đang có': {'ly_do': '', 'trang_thai': True}}, seen)
+    try:
+        asyncio.run(check.check_delta('vn', delta, readable, {'m1': 'msg:a', 'm2': 'msg:b'}, {'p1': item},
+                                      '2026-11-16', {}, [], item_sources=sources))
+    finally:
+        llm.generate_text = real
+    identity = next(p for p in seen if 'Việc đang có: Cài lại OS' in p)
+    assert asked_ids == [{'p1'}]
+    assert 'Giao System cài lại OS sang Ubuntu' in identity and 'Các tin đã ghi việc này' in identity
+    assert 'Máy chủ đang cài OS trial' in identity and 'vướng mắc: Chờ backup VM' in identity
+    for value in ('chưa bắt đầu', 'tiến độ', '20/11/2026', 'phụ trách: System'):
+        assert value not in identity.split('Một trợ lý đã đọc')[0].split('</du_lieu>')[1]
+    # The sender's earlier message of the call is shown before it, as context.
+    assert '(Tin trước đó, chỉ để hiểu ngữ cảnh:)' in identity and 'Phương án: cài lại OS' in identity
+    assert delta.cap_nhat[0].trang_thai == 'hoan_thanh'
+
+
+def test_item_identity_keeps_the_first_and_latest_sources():
+    item = WorkItem(id='p1', ten='Việc', nguon=['table:S:3#1'], tao_luc='2026-11-30')
+    msgs = [PromptMessage(id=str(i), created_at=NS + i * 10**9, user_name='A', content=f'tin {i}') for i in range(5)]
+    text = check._item_identity(item, msgs, shown={'4'})
+    assert 'tin 0' in text and 'tin 2' in text and 'tin 3' in text and 'tin 1' not in text and 'tin 4' not in text
+    assert 'ghi nhận từ ngày 30/11/2026' in text and 'ghi từ một dòng của tệp' in text

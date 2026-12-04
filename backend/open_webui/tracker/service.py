@@ -508,10 +508,34 @@ một việc đang có khác), không có việc nào ("no_task"), hoặc thay �
 cùng mẫu JSON."""
 
 
+def _item_sources(channel_id: str, items_by_id: dict, readable: dict):
+    """For the check: the messages that wrote each item (its "msg:" sources), the ones read in this call taken from
+    it, the others from the database. Used to ask whether a new message is about that item."""
+
+    async def sources(item_ids: set[str]) -> dict:
+        in_call = {m.id: m for m in readable.values()}
+        wanted = {
+            item_id: [s[4:] for s in items_by_id[item_id].nguon if s.startswith('msg:')]
+            for item_id in item_ids if item_id in items_by_id
+        }
+        missing = {i for ids in wanted.values() for i in ids if i not in in_call}
+        found = {}
+        if missing:
+            rows = await Trackers.get_messages_by_ids(channel_id, missing)
+            found = {p.id: p for p in await _to_prompt_messages(rows, set())}
+        known = {**found, **in_call}
+        return {
+            item_id: sorted((known[i] for i in ids if i in known), key=lambda m: m.created_at)
+            for item_id, ids in wanted.items()
+        }
+
+    return sources
+
+
 async def _reread_rejected(
     chat_messages: list[dict], delta, rejected: dict, readable: dict, ref_map: dict, refs: list[str],
     item_ids: list[str], state, archive_by_id: dict, channel_name: str, day: str, counts: dict, answers: list[dict],
-    screen=None,
+    screen=None, item_sources=None,
 ) -> list[dict]:
     """Messages whose only outcome was a change the check judged not about its item are read once more by the update
     model, told which reading was wrong: the message may give other work (a new task, another listed item), no work,
@@ -557,7 +581,7 @@ async def _reread_rejected(
         _unknown_ids_as_new(again, {i.id for i in state.hang_muc}, counts)
         pending += await check.check_delta(
             channel_name, again, {r: readable[r] for r in wanted if r in readable}, ref_map,
-            {i.id: i for i in state.hang_muc}, day, counts, answers, recorded_out=recorded,
+            {i.id: i for i in state.hang_muc}, day, counts, answers, recorded_out=recorded, item_sources=item_sources,
         )
         covered = recorded | set(again.chua_ro)  # a message the second answer calls unclear has its waiting entry
         delta.hang_muc_moi += again.hang_muc_moi
@@ -1439,14 +1463,16 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             # owner, deadline, status, progress and target item the model confirms are kept (check.py).
             checking = time.monotonic()
             rejected: dict = {}
+            items_by_id = {i.id: i for i in state.hang_muc}
+            sources = _item_sources(channel_id, items_by_id, readable)
             pending += await check.check_delta(
-                channel.name, delta, readable, ref_map, {i.id: i for i in state.hang_muc}, day, counts, answers,
-                reread=rejected,
+                channel.name, delta, readable, ref_map, items_by_id, day, counts, answers,
+                reread=rejected, item_sources=sources,
             )
             if rejected:
                 pending += await _reread_rejected(
                     chat_messages, delta, rejected, readable, ref_map, refs, shown_ids, state, archive_by_id,
-                    channel.name, day, counts, answers, screen,
+                    channel.name, day, counts, answers, screen, item_sources=sources,
                 )
             llm.note_time('kiem_tra', time.monotonic() - checking)
             roles_now = assign.learned_roles(delta.vai_tro_moi, ref_sources, ref_map, ctx)

@@ -32,6 +32,9 @@ CHECK_PARALLEL = 4
 CHECK_MAX = 30  # per update call; more than this is left as proposed (logged)
 MESSAGE_CHARS = 2500
 DETAIL_LINES = 4  # of the item a change is written on, so the model sees what the item covers, not only its name
+ITEM_SOURCES = 3  # messages that wrote the item, shown when asking whether a message is about it
+SOURCE_CHARS = 600
+CONTEXT_BEFORE = 2  # earlier messages of the same sender in the call, shown with the message asked about
 
 STATUS_WORDS = {
     'chua_bat_dau': 'chưa bắt đầu', 'dang_lam': 'đang làm', 'bi_chan': 'bị chặn', 'tam_dung': 'tạm dừng',
@@ -57,8 +60,9 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
 - Cùng việc: cùng một việc của cùng đối tượng, dù tin viết tên khác (viết gọn, gọi theo nội dung, theo mã của chính
   việc đó hay một phần của nó); so cả với chi tiết và vướng mắc của việc đang có (tin báo điều vướng mắc đang chờ đã xảy ra là tin về việc đó). Cùng loại việc nhưng khác đối tượng (khách hàng,
   mã, dự án, tỉnh, đợt khác: "phỏng vấn PH01" và "phỏng vấn PH02") là hai việc khác nhau. Một yêu cầu mới giao cùng
-  loại việc cho một lần khác (việc đang có đã qua hạn hay đã xong, hoặc tin giao lại từ đầu với người, yêu cầu riêng)
-  là việc mới; chỉ khi tin nói thêm, sửa hay dời hạn cho chính lần đó mới là cùng việc.
+  loại việc cho một lần khác (các tin đã ghi việc đang có cho thấy lần đó đã xong hay đã qua, hoặc tin giao lại từ
+  đầu với người, yêu cầu riêng) là việc mới; chỉ khi tin nói thêm, sửa hay dời hạn cho chính lần đó mới là cùng việc.
+  Tin báo tiến độ, trạng thái hay hạn mới của việc thì khác điều đã ghi trước đó; điều này không làm nó thành việc khác.
 - Người phụ trách là người được giao làm chính việc này (hoặc người gửi tự nhận / tự báo việc của mình); người được
   hỏi ý kiến, được báo cáo, người liên hệ phía khách hàng, khách hàng hay bên ngoài mà việc đang chờ ("chờ VTB lên
   lịch"), trợ lý AI không phải người phụ trách. Người và hạn phải gắn với chính việc
@@ -124,6 +128,57 @@ def _day_text(day: Optional[str]) -> str:
         return datetime.date.fromisoformat(day).strftime('%d/%m/%Y')
     except (TypeError, ValueError):
         return str(day or '')
+
+
+def _line(m, tz, limit: int) -> str:
+    from open_webui.tracker.prompts import format_time
+
+    text = '\n'.join([m.content or '', *m.attachments])
+    text = text[:limit] + ('…' if len(text) > limit else '')
+    return f'{format_time(m.created_at, tz)} {m.user_name}: {text}'
+
+
+def _item_identity(item, sources: list, shown: set) -> str:
+    """The item as asked about in "is this message about it": what the work is and the messages that wrote it."""
+    from open_webui.tracker.config import TRACKER_TIMEZONE
+    from open_webui.tracker.prompts import get_tz
+
+    tz = get_tz(TRACKER_TIMEZONE)
+    lines = [f'Việc đang có: {item.ten}']
+    lines += [f'  · {d}' for d in (item.chi_tiet or [])[:DETAIL_LINES]]
+    if item.vuong_mac:
+        lines.append(f'  · vướng mắc: {item.vuong_mac}')
+    if any(s.startswith('table:') for s in item.nguon):
+        lines.append('  · ghi từ một dòng của tệp')
+    if item.tao_luc:  # when the work was first recorded: a new round of the same kind of work comes after it
+        lines.append(f'  · ghi nhận từ ngày {_day_text(item.tao_luc)}')
+    earlier = [m for m in sources if m.id not in shown]
+    if earlier:
+        if len(earlier) > ITEM_SOURCES:
+            earlier = [earlier[0], *earlier[-(ITEM_SOURCES - 1):]]
+        lines.append('  Các tin đã ghi việc này (cũ trước):')
+        lines += [f'  - {_line(m, tz, SOURCE_CHARS)}' for m in earlier]
+    return '\n'.join(lines) + '\n'
+
+
+def _context_block(refs: list[str], readable: dict) -> str:
+    """Earlier messages of the same sender in this call (and the message replied to), to read the asked one in."""
+    from open_webui.tracker.config import TRACKER_TIMEZONE
+    from open_webui.tracker.prompts import get_tz
+
+    if not refs:
+        return ''
+    tz = get_tz(TRACKER_TIMEZONE)
+    first = min((readable[r] for r in refs), key=lambda m: m.created_at)
+    asked = {readable[r].id for r in refs}
+    parent = [m for m in readable.values() if m.id == first.parent_id and m.id not in asked]
+    same_sender = sorted((m for m in readable.values() if m.id not in asked and m.user_name == first.user_name
+                          and m.created_at < first.created_at and m not in parent), key=lambda m: m.created_at)
+    before = sorted([*parent, *same_sender[-CONTEXT_BEFORE:]], key=lambda m: m.created_at)
+    if not before:
+        return ''
+    return ('(Tin trước đó, chỉ để hiểu ngữ cảnh:)\n' + '\n'.join(f'  {_line(m, tz, SOURCE_CHARS)}' for m in before)
+            + '\n(Tin được hỏi:)\n')
 
 
 def _message_block(refs: list[str], readable: dict) -> str:
@@ -284,10 +339,12 @@ def _waiting(title: str, refs: list[str], ref_map: dict, day: str, reason: str, 
 
 async def check_delta(
     channel: str, delta, readable: dict, ref_map: dict, items_by_id: dict, day: str, counts: dict, answers: list,
-    reread: Optional[dict] = None, recorded_out: Optional[set] = None,
+    reread: Optional[dict] = None, recorded_out: Optional[set] = None, item_sources=None,
 ) -> list[dict]:
     """Ask about each proposed new item and change (see the module doc) and keep only what is confirmed.
     readable: ref -> PromptMessage of the messages read in this call. Returns waiting-list entries.
+    item_sources: async (item ids) -> {item id: [PromptMessage]}, the messages that wrote each item, shown when asking
+    whether a message is about that item.
 
     reread: when given, a message whose only outcome was a change judged not about its item is not put on the waiting
     list here but returned in it ({refs: [(item name, why, owners, item id)]}), for the update model to read it again
@@ -331,6 +388,13 @@ async def check_delta(
         return []
     semaphore = asyncio.Semaphore(CHECK_PARALLEL)
     record: list[dict] = []
+    changed_ids = {item.id for _, item in todo if item is not None}
+    sources_by_item: dict = {}
+    if changed_ids and item_sources is not None:
+        try:
+            sources_by_item = await item_sources(changed_ids) or {}
+        except Exception:
+            log.warning('Tracker check: sources of items not read', exc_info=True)
 
     async def one(entry, item):
         refs = [r for r in entry.nguon if r in readable] or list(readable)
@@ -338,8 +402,8 @@ async def check_delta(
         lines, keys = _questions(entry, item, sender)
         messages = _message_block(refs, readable)
 
-        async def ask(target: str, asked_lines: list[str], asked_keys: list[str]) -> Optional[dict]:
-            prompt = CHECK_PROMPT.format(channel=channel, messages=messages, target=target,
+        async def ask(target: str, asked_lines: list[str], asked_keys: list[str], before: str = '') -> Optional[dict]:
+            prompt = CHECK_PROMPT.format(channel=channel, messages=before + messages, target=target,
                                          proposal='\n'.join(asked_lines), keys=', '.join(KEY_HELP[k] for k in asked_keys))
             async with semaphore:
                 return await _ask(prompt, asked_keys)
@@ -352,14 +416,13 @@ async def check_delta(
         # "12/40 máy chủ" (test-k9-meo M11), and kept a finished step "doing" (cahn26124 M3).
         identity = [k for k in keys if k in IDENTITY_KEYS]
         values = [k for k in keys if k not in IDENTITY_KEYS]
-        details = ''.join(f'\n  · {d}' for d in (item.chi_tiet or [])[:DETAIL_LINES])
-        target = (f'Việc đang có: {item.ten} | phụ trách: {", ".join(item.phu_trach) or "-"} | hạn: '
-                  f'{_due_text(item.han, item.han_gio) or "-"} | trạng thái: {STATUS_WORDS.get(item.trang_thai, item.trang_thai)}'
-                  f' | tiến độ: {item.tien_do if item.tien_do is not None else "-"}'
-                  f'{" | ghi nhận từ ngày " + _day_text(item.tao_luc) if item.tao_luc else ""}'
-                  f'{" | vướng mắc: " + item.vuong_mac if item.vuong_mac else ""}'
-                  f'{" | chi tiết:" + details if details else ""}\n')
-        answer = await ask(target, [l for l, k in zip(lines, keys) if k in IDENTITY_KEYS], identity)
+        # Which item the message is about is judged from what the work is (name, details, blocker) and the messages
+        # that wrote it, not from its status, progress, deadline or owners: those are what a new message changes, and
+        # shown them the check called a report of the item done "another work" because the item was still "chưa bắt
+        # đầu" (cahn26124 M3), or a step of it "new work" because the deadline differed (hcm-bd4-report-khcv).
+        target = _item_identity(item, sources_by_item.get(item.id) or [], {readable[r].id for r in refs})
+        context = _context_block(refs, readable)
+        answer = await ask(target, [l for l, k in zip(lines, keys) if k in IDENTITY_KEYS], identity, context)
         if answer is None or not values or not _confirmed(answer, 'cung_viec'):
             return entry, item, refs, identity, answer
         found = await ask(f'Tin này cập nhật việc đang có: {item.ten}. Chỉ đối chiếu các mục dưới đây với nội dung tin, '
