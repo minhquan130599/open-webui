@@ -614,6 +614,23 @@ def _senders_open_items(sender: str, items_by_id: dict) -> list:
             and any(normalize_key(owner) == key for owner in item.phu_trach)]
 
 
+def _written(entry, item_name: str = '') -> str:
+    """What the update wrote with a change, in a few words, for reading its message again (service._reread_rejected)."""
+    parts = []
+    if getattr(entry, 'ten', None) and entry.ten.strip() != item_name.strip():
+        parts.append(f'tên "{entry.ten}"')
+    if getattr(entry, 'giao_cho', None) is not None and entry.giao_cho.ten:
+        parts.append('người ' + ', '.join(entry.giao_cho.ten))
+    due = _due_text(entry.han, entry.han_gio) if getattr(entry, 'han', None) else ''
+    if due:
+        parts.append(f'hạn {due}')
+    if getattr(entry, 'trang_thai', None):
+        parts.append(f'trạng thái {STATUS_WORDS.get(entry.trang_thai, entry.trang_thai)}')
+    if getattr(entry, 'tien_do', None) is not None:
+        parts.append(f'tiến độ {entry.tien_do}%')
+    return ('; đã ghi: ' + ', '.join(parts)) if parts else ''
+
+
 def _waiting(title: str, refs: list[str], ref_map: dict, day: str, reason: str, owners: list[str],
              due: Optional[str] = None, details: Optional[list[str]] = None) -> dict:
     return PendingItem(
@@ -886,7 +903,7 @@ async def check_delta(
                 split.append((entry, item))
             else:
                 owners = list(entry.giao_cho.ten) if entry.giao_cho else []
-                rejected.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners, item.id))
+                rejected.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160] + _written(entry, item.ten), owners, item.id))
                 counts['kiem_tra_khong_ro_viec'] = counts.get('kiem_tra_khong_ro_viec', 0) + 1
             continue
         _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
@@ -897,12 +914,15 @@ async def check_delta(
     # thiện Báo cáo NCKT, hạn 20/12" written on the closed "Hỗ trợ PA05 hoàn thiện hồ sơ gửi thẩm định"; m1 lists them as
     # two steps. Nothing asked, the message was from before the closing and the work was lost.) Not about it: the
     # message is read again knowing that reading was wrong, like a change on the wrong open item.
-    for entry, item, refs, keys, answer in await ask_all(on_closed, values=False):
+    # Each asked alone: in one call of two, the second was judged against the first one's closed item (pentest m2
+    # "Trao đổi với khách hàng" called "not the renewal") and closed work was written again as new.
+    alone = await asyncio.gather(*(ask_all([pair], values=False) for pair in on_closed))
+    for entry, item, refs, keys, answer in [one for result in alone for one in result]:
         if not note(entry, item, refs, answer) or not _denied(answer, 'cung_viec'):
             continue
         drop_new.add(id(entry))
         owners = list(entry.giao_cho.ten) if entry.giao_cho else []
-        rejected.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners, item.id))
+        rejected.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160] + _written(entry, item.ten), owners, item.id))
         counts['kiem_tra_khong_phai_viec_da_dong'] = counts.get('kiem_tra_khong_phai_viec_da_dong', 0) + 1
 
     # "Another work" splits the change off its item as new work, beside it: asked once more alone first, as "not
@@ -926,7 +946,7 @@ async def check_delta(
             # be nobody's (khcv M5 to-do lines under "2. Trinh.Nguyen" became ownerless twins). The message is read
             # again knowing that reading was wrong, so the work is written with what the message says of it.
             owners = list(item.phu_trach)
-            rejected.setdefault(tuple(refs), []).append((item.ten, str((answer or {}).get('ly_do') or '')[:160], owners,
+            rejected.setdefault(tuple(refs), []).append((item.ten, str((answer or {}).get('ly_do') or '')[:160] + _written(entry, item.ten), owners,
                                                          item.id))
             counts['kiem_tra_tach_viec_doc_lai'] = counts.get('kiem_tra_tach_viec_doc_lai', 0) + 1
             continue

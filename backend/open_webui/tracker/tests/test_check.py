@@ -895,8 +895,9 @@ def test_a_change_written_on_a_closed_item_is_asked_and_read_again_when_not_abou
                                       closed={'c1': 'Gửi dự thảo NCKT', 'c2': 'Hỗ trợ PA05 hoàn thiện hồ sơ gửi thẩm định'}))
     finally:
         llm.generate_text = real
-    assert len(seen) == 1  # which item only: nothing to apply on a closed item, so no values round
-    assert reread == {('m1',): [('Hỗ trợ PA05 hoàn thiện hồ sơ gửi thẩm định', 'bước khác', [], 'c2')]}
+    # Each asked alone, which item only (nothing is applied to a closed item, so no values round).
+    assert len(seen) == 2 and not any('=== P' in p for p in seen)
+    assert reread == {('m1',): [('Hỗ trợ PA05 hoàn thiện hồ sơ gửi thẩm định', 'bước khác; đã ghi: hạn 20/12/2026', [], 'c2')]}
     assert counts['kiem_tra_khong_phai_viec_da_dong'] == 1
 
 
@@ -945,7 +946,9 @@ def test_ownerless_work_split_off_its_item_is_read_again_not_made_ownerless_new_
     finally:
         llm.generate_text = real
     assert delta.hang_muc_moi == [] and delta.cap_nhat == []
-    assert reread == {('m2',): [('Note lại tiến độ các deal đang follow', 'việc khác', ['Hoàng Thị Thùy Dương'], 'i14')]}
+    assert reread == {('m2',): [('Note lại tiến độ các deal đang follow',
+                                   'việc khác; đã ghi: tên "Chủ động liên hệ anh Nghĩa trao đổi thông tin"',
+                                   ['Hoàng Thị Thùy Dương'], 'i14')]}
 
 
 def test_a_cancel_request_is_not_asked_as_a_status_and_a_written_100_percent_done_is_not_asked_again():

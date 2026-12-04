@@ -510,10 +510,10 @@ REREAD_NOTE = """
 
 Bước kiểm tra cho thấy cách đọc sau của bạn chưa đúng (tin không nói về việc đó):
 {wrong}
-Đọc lại riêng các tin này, biết rằng chúng không cập nhật việc đã nêu: mỗi tin có thể nói về việc khác (việc mới, hoặc
-một việc đang có khác), không có việc nào ("no_task"), hoặc thay đổi một việc đang có mà không rõ là việc nào
-("unclear"). Việc mới đã ghi từ các tin khác trong lô này, không ghi lại: {kept}. Chỉ trả về phần cho các tin này,
-cùng mẫu JSON."""
+Đọc lại riêng các tin này: phần tin bạn đã ghi vào việc nêu trên nói về việc nào? Một việc mới (ghi task mới với tên,
+người, hạn như tin viết), một việc đang có khác, không phải việc ("no_task"), hoặc một việc đang có mà không rõ là việc
+nào ("unclear"). Các phần khác của tin đã được ghi, không ghi lại; việc mới đã ghi trong lô này: {kept}. Chỉ trả về phần
+cho các tin này, cùng mẫu JSON."""
 
 
 TWIN_MIN_WORDS = 2  # without embeddings: words a new item shares with an open item for it to be shown
