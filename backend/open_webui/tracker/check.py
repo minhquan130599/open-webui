@@ -382,10 +382,16 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
     if due:
         lines.append(f'- Hạn: {due}  → han')
         keys.append('han')
-    if entry.trang_thai:
+    from open_webui.tracker.schema import CANCELLED
+
+    # A request to cancel is not a status to judge: it never cancels by itself, the item waits for a manager (apply_delta,
+    # service). Asked as a status, the check's list has no "cancelled" and the reported "tạm dừng" replaced the request
+    # (test-k9-meo M11 "Trạng thái: Hủy").
+    cancel = str(entry.trang_thai or '').lower() in CANCELLED
+    if entry.trang_thai and not cancel:
         lines.append(f'- Trạng thái: {STATUS_WORDS.get(entry.trang_thai, entry.trang_thai)}  → trang_thai')
         keys.append('trang_thai')
-    if entry.trang_thai or item is None or entry.tien_do is not None:
+    if not cancel and (entry.trang_thai or item is None or entry.tien_do is not None):
         # The status the messages do report for this work, with the sentence that says it, copied: used when the
         # proposed one is wrong (cahn26124: "done" rejected left a test install half done "not started"); code checks
         # the sentence is in the messages (_done_written). A "done" is kept only with such a sentence too. Asked too
@@ -835,7 +841,9 @@ async def check_delta(
     done_claims: list = []  # (entry, name, refs, sentence) of each "done" kept by the check
 
     def keep_done(entry, name, refs, answer) -> None:
-        if entry.trang_thai == 'hoan_thanh' and 'trang_thai' in (answer or {}):
+        # 100% written in the message (code checked the number, the check confirmed it) is done by definition: the
+        # focused re-ask read "Chưa bắt đầu - 100%" by the words (test-k9-meo M12), against the rule that the number wins.
+        if entry.trang_thai == 'hoan_thanh' and 'trang_thai' in (answer or {}) and entry.tien_do != 100:
             done_claims.append((entry, name, refs, str(answer.get('cau_trang_thai') or '')))
 
     denied: list = []  # (entry, refs, keys, answer) of new work judged not work, asked again alone

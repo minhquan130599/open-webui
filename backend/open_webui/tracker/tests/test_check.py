@@ -946,3 +946,23 @@ def test_ownerless_work_split_off_its_item_is_read_again_not_made_ownerless_new_
         llm.generate_text = real
     assert delta.hang_muc_moi == [] and delta.cap_nhat == []
     assert reread == {('m2',): [('Note lại tiến độ các deal đang follow', 'việc khác', ['Hoàng Thị Thùy Dương'], 'i14')]}
+
+
+def test_a_cancel_request_is_not_asked_as_a_status_and_a_written_100_percent_done_is_not_asked_again():
+    readable = _one_message('Viết tài liệu SOAR - Trạng thái: Hủy. Nâng cấp EDR HDBank - Trạng thái và tiến độ: Chưa bắt đầu - 100%')
+    item = WorkItem(id='s1', ten='Viết tài liệu hướng dẫn vận hành SOAR')
+    edr = NewItem(ten='Nâng cấp EDR HDBank', trang_thai='hoan_thanh', tien_do=100, nguon=['m1'])
+    delta = StateDelta(hang_muc_moi=[edr])
+    delta.cap_nhat = [ItemChange(id='s1', trang_thai='cancelled', nguon=['m1'])]
+    seen = []
+    real = llm.generate_text
+    llm.generate_text = _batch_fake({'Việc đang có: Viết tài liệu': {'ly_do': '', 'cung_viec': True},
+                                     '- Việc: Nâng cấp EDR': {'ly_do': '100%', 'la_viec': True, 'trang_thai': True,
+                                                              'tien_do': True, 'cau_trang_thai': 'Chưa bắt đầu - 100%'}}, seen)
+    try:
+        asyncio.run(check.check_delta('k9', delta, readable, {'m1': 'msg:a'}, {'s1': item}, '2026-12-03', {}, []))
+    finally:
+        llm.generate_text = real
+    assert not any('→ trang_thai' in p and 'Viết tài liệu' in p and 'Nâng cấp' not in p for p in seen)
+    assert [c.trang_thai for c in delta.cap_nhat] == ['cancelled']
+    assert edr.trang_thai == 'hoan_thanh' and not any('=== D1' in p for p in seen)
