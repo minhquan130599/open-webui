@@ -904,6 +904,15 @@ async def check_delta(
             keep_done(entry, entry.ten or item.ten, refs, answer)
             recorded.update(refs)
             continue
+        if entry.giao_cho is None:
+            # Written as a change, the work carries no owner of its own (the item's were meant): as new work it would
+            # be nobody's (khcv M5 to-do lines under "2. Trinh.Nguyen" became ownerless twins). The message is read
+            # again knowing that reading was wrong, so the work is written with what the message says of it.
+            owners = list(item.phu_trach)
+            rejected.setdefault(tuple(refs), []).append((item.ten, str((answer or {}).get('ly_do') or '')[:160], owners,
+                                                         item.id))
+            counts['kiem_tra_tach_viec_doc_lai'] = counts.get('kiem_tra_tach_viec_doc_lai', 0) + 1
+            continue
         # The update model named other work and wrote it on a listed item: that work, asked about as new work (its
         # values were judged against the wrong item).
         become_new.append(NewItem(

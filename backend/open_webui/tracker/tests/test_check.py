@@ -930,3 +930,19 @@ def test_a_status_rejected_in_a_batch_without_a_sentence_is_asked_again_alone():
     finally:
         llm.generate_text = real
     assert bid.trang_thai == 'hoan_thanh' and counts['kiem_tra_trang_thai_hoi_lai_giu'] == 1
+
+
+def test_ownerless_work_split_off_its_item_is_read_again_not_made_ownerless_new_work():
+    # khcv M5: a to-do line written on its project item (no owner of its own), "other work" twice: read again.
+    change = ItemChange(id='i14', ten='Chủ động liên hệ anh Nghĩa trao đổi thông tin', nguon=['m2'])
+    delta = _changes(change)
+    real = llm.generate_text
+    llm.generate_text = _fake_check({'đổi tên thành': {'ly_do': 'việc khác', 'cung_viec': False, 'ten': False}})
+    try:
+        counts, reread = {}, {}
+        asyncio.run(check.check_delta('khcv', delta, _readable(), {'m1': 'msg:a', 'm2': 'msg:b'}, {'i14': M14},
+                                      '2026-12-01', counts, [], reread=reread))
+    finally:
+        llm.generate_text = real
+    assert delta.hang_muc_moi == [] and delta.cap_nhat == []
+    assert reread == {('m2',): [('Note lại tiến độ các deal đang follow', 'việc khác', ['Hoàng Thị Thùy Dương'], 'i14')]}
