@@ -142,3 +142,13 @@ def test_work_done_in_the_last_week_is_looked_over_too():
     recent = WorkItem(id='b', ten='Phát hành công văn', trang_thai='hoan_thanh', hoan_thanh_luc='2026-12-01')
     old = WorkItem(id='c', ten='Phát hành công văn đợt 1', trang_thai='hoan_thanh', hoan_thanh_luc='2026-11-01')
     assert [dedupe._recent(i, '2026-12-04') for i in (open_item, recent, old)] == [True, True, False]
+
+
+def test_the_pair_shows_each_item_s_rows_and_deadline():
+    # Two steps of one plan read the same to the model when it sees only "a row of a file" (cahn_ttanm, khcv)
+    step = WorkItem(id='a', ten='Báo cáo kết quả khảo sát', han='2026-12-10',
+                    nguon=['table:Masterplan khao sat:8#1', 'table:Masterplan khao sat:8#2', 'table:KHCV:PX-01#1', 'msg:1'])
+    text = dedupe._identity(step)
+    assert 'hạn: 2026-12-10' in text
+    assert 'dòng 8 của bảng "Masterplan khao sat", mã PX-01 của bảng "KHCV"' in text
+    assert 'ghi từ tin nhắn' in dedupe._identity(WorkItem(id='b', ten='Gửi công văn', nguon=['msg:2']))

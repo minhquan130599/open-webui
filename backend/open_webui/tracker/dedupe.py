@@ -29,9 +29,9 @@ viết khác, báo cáo ngày và kế hoạch tháng gọi một việc bằng 
 {blocks}
 </du_lieu>
 Với từng cặp Q: hai việc A và B có phải CÙNG MỘT việc không: cùng việc của cùng đối tượng (khách hàng, mã, dự án, tỉnh,
-đợt), cùng một lần làm, dù tên viết khác, người hay hạn được ghi khác nhau? Cùng loại việc nhưng khác đối tượng, một
-lần khác (lần trước đã xong rồi mới giao lại), một bước khác hay một phần của việc kia, hay chỉ cùng dự án, cùng người
-thì không. Không chắc thì false. Xét riêng từng cặp.
+đợt), cùng một lần làm, dù tên viết khác hay người được ghi khác nhau? Cùng loại việc nhưng khác đối tượng, một
+lần khác (lần trước đã xong rồi mới giao lại), một bước khác hay một phần của việc kia (hai dòng khác nhau của một bảng
+gửi cùng ngày là hai việc người lập bảng ghi riêng), hay chỉ cùng dự án, cùng người thì không. Không chắc thì false. Xét riêng từng cặp.
 Trả về đúng một JSON có đủ các mục {labels}, trong mỗi mục viết lý do trước: {shape}"""
 
 
@@ -42,9 +42,25 @@ def _identity(item) -> str:
         lines.append(f'  · vướng mắc: {item.vuong_mac}')
     if item.phu_trach:
         lines.append(f'  · phụ trách: {", ".join(item.phu_trach)}')
-    origin = 'một dòng của tệp' if any(s.startswith('table:') for s in item.nguon) else 'tin nhắn'
+    if item.han:  # the steps of one plan are told apart by their dates and their rows
+        lines.append(f'  · hạn: {item.han}')
+    rows = _rows(item)
+    origin = ('dòng ' + ', '.join(rows)) if rows else 'tin nhắn'
     lines.append(f'  · ghi từ {origin}' + (f', từ ngày {item.tao_luc}' if item.tao_luc else ''))
     return '\n'.join(lines)
+
+
+def _rows(item) -> list[str]:
+    """The table rows the item was read from, as its source keys say ("table:<sheet>:<row or code>#n")."""
+    rows = []
+    for source in item.nguon:
+        if not source.startswith('table:'):
+            continue
+        sheet, _, place = source[len('table:'):].split('#')[0].rpartition(':')
+        text = f'{place} của bảng "{sheet}"' if place.isdigit() else f'mã {place} của bảng "{sheet}"'
+        if text not in rows:
+            rows.append(text)
+    return rows
 
 
 async def candidate_pairs(items: list) -> list[tuple]:
