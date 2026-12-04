@@ -286,6 +286,8 @@ def _log_call(purpose: Optional[str], payload: dict, result, seconds: float) -> 
         line = {'ts': time.time(), 'purpose': purpose or 'tracker_update', 'seconds': round(seconds, 2),
                 'in_tokens': usage.get('prompt_tokens'), 'out_tokens': usage.get('completion_tokens'),
                 'messages': payload.get('messages'), 'json_schema': bool(payload.get('response_format')),
+                # The rest of the request as sent (model, sampling, the JSON schema the answer is held to).
+                'params': {k: v for k, v in payload.items() if k != 'messages'},
                 'reply': reply}
         with open(CALL_LOG, 'a', encoding='utf-8') as out:
             out.write(json.dumps(line, ensure_ascii=False, default=str) + chr(10))

@@ -420,3 +420,23 @@ def test_a_message_still_unclear_after_reading_again_waits_with_the_item():
     finally:
         llm.generate_state_update = real_update
     assert [p['ten'] for p in pending] == ['Có thể cập nhật "Gia hạn gói dịch vụ"']
+
+
+def test_edited_text_message_does_not_retract_items_from_another_messages_file():
+    """An item read from a file sent with one message and updated by a text message: editing the text message does
+    not take the file away from the item (the file was never on it). A file really removed from it still does."""
+    from types import SimpleNamespace
+
+    from open_webui.tracker import service
+    from open_webui.tracker.schema import ProjectState
+
+    item = WorkItem(id='a1', ten='Lập kế hoạch Pentest', nguon=['file:f1', 'table:KHCV:5#1', 'msg:m5'])
+    own = WorkItem(id='a2', ten='Việc trong tệp của tin sửa', nguon=['file:f2', 'msg:m9'])
+    state = ProjectState(hang_muc=[item, own])
+    edited = [SimpleNamespace(id='m5', data={'files': []}), SimpleNamespace(id='m9', data={'files': []})]
+    review = []
+    removed = service._retract(state, set(), edited, review, attached={'file:f1'})
+    assert removed == ['Việc trong tệp của tin sửa'] and [i.id for i in state.hang_muc] == ['a1']
+    assert state.hang_muc[0].nguon == ['file:f1', 'table:KHCV:5#1', 'msg:m5']
+    assert [r['ten'] for r in review] == ['Việc trong tệp của tin sửa']
+

@@ -1000,18 +1000,25 @@ def _attached_file_ids(message: Message) -> set[str]:
     return ids
 
 
-def _retract(state, deleted: set[str], edited: list[Message], review: Optional[list] = None) -> list[str]:
+def _retract(
+    state, deleted: set[str], edited: list[Message], review: Optional[list] = None, attached: Optional[set[str]] = None
+) -> list[str]:
     """Items that only came from a deleted message, or from a file or image removed from an edited message, leave
     the progress for the waiting list (`review`): a manager deletes them or adds them back, nothing is lost without
     a person seeing it. An item other messages also back keeps them and only loses the source that is gone. Returns
-    the names of the items taken out."""
+    the names of the items taken out.
+
+    `attached`: the file sources still attached to a message of the channel. An item can cite an edited text message
+    and a file sent with another message; such a file was never on the edited message, so it is not removed from it."""
     gone_files: dict[str, set[str]] = {}  # message source -> file sources no longer attached to it
     current = {f'msg:{m.id}': {f'file:{i}' for i in _attached_file_ids(m)} for m in edited}
     removed, kept = [], []
     for item in state.hang_muc:
         messages = [s for s in item.nguon if s.startswith('msg:')]
         files = [s for s in item.nguon if s.startswith('file:')]
-        lost_files = {f for f in files for m in messages if m in current and f not in current[m]}
+        lost_files = {
+            f for f in files for m in messages if m in current and f not in current[m] and f not in (attached or set())
+        }
         if lost_files:
             gone_files.setdefault(item.id, set()).update(lost_files)
         # An item backed by a removed file and by no other message than the one the file was removed from.
@@ -1486,7 +1493,14 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         for removed in put_aside:
             name = next((m['ten'] for f, m in chat_marks.items() if f'file:{f}' in removed.nguon), 'tệp')
             pending.append(to_review(removed, f'Tin nhắn nói tệp "{name}" không cần theo dõi'))
-        retracted = withdrawn + _retract(state, {f'msg:{d.get("id")}' for d in deletions} | vanished, edited, pending)
+        attached = (
+            {f'file:{i}' for m in await Trackers.get_file_messages(channel_id, FILE_SEARCH_LIMIT) for i in _attached_file_ids(m)}
+            if edited
+            else set()
+        )
+        retracted = withdrawn + _retract(
+            state, {f'msg:{d.get("id")}' for d in deletions} | vanished, edited, pending, attached
+        )
         # Anything else that was open when the run started and is gone now, without being merged into another item
         # or removed by a manager's mark, waits for a manager too: code never drops work on its own.
         reviewed = {entry.get('id') for entry in pending}

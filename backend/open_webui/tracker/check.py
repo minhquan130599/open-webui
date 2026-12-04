@@ -71,7 +71,8 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
 - Trạng thái và tiến độ chỉ đúng khi tin báo như vậy. Việc vừa được giao hay đề nghị mà tin không nói đã bắt đầu là
   "chưa bắt đầu", không phải "đang làm". Bước trong kế hoạch mà ngày làm còn sau ngày gửi tin là
   "chưa bắt đầu". Tin ghi trạng thái và % mâu thuẫn nhau ("Chưa bắt đầu - 100%") thì theo con số: 100% là hoàn
-  thành, 0% là chưa bắt đầu, ở giữa là đang làm.
+  thành, 0% là chưa bắt đầu, ở giữa là đang làm. Trạng thái, tiến độ tin báo cho một phần của việc (một bước, một
+  hạng mục con tin gọi tên riêng) không phải trạng thái, tiến độ của cả việc.
 Trả về đúng một JSON chỉ với các mục có trong đề xuất, viết lý do trước rồi mới trả lời từng mục đúng theo lý do đó:
 {{"ly_do": "một câu", {keys}}}"""
 
