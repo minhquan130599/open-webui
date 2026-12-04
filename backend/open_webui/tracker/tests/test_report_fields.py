@@ -123,3 +123,18 @@ def test_an_edit_is_dated_when_it_was_made():
     assert _group_time([message]) == edited
     plain = PromptMessage(id='b', created_at=sent, user_name='T', content='x')
     assert _group_time([plain]) == sent
+
+
+def test_a_key_reference_without_a_key_folds_into_the_new_task_of_the_same_title():
+    # test-k9-meo: the new tasks had no "key"; later changes said "id": "n1" (first with the title, then without).
+    from open_webui.tracker.schema import from_answer
+
+    data = {'tasks': [
+        {'title': 'Hoàn thiện báo cáo HDBank', 'status': 'doing', 'progress': 20, 'source': ['m1']},
+        {'id': 'n1', 'title': 'Hoàn thiện báo cáo HDBank', 'progress': 50, 'source': ['m4']},
+        {'id': 'n1', 'status': 'blocked', 'progress': 70, 'blocker': 'Chờ sơ đồ DMZ', 'source': ['m9']},
+    ], 'summary': ''}
+    delta = from_answer(data)
+    assert delta['cap_nhat'] == [] and len(delta['hang_muc_moi']) == 1
+    task = delta['hang_muc_moi'][0]
+    assert (task['trang_thai'], task['tien_do'], task['vuong_mac'], task['nguon']) == ('blocked', 70, 'Chờ sơ đồ DMZ', ['m1', 'm4', 'm9'])

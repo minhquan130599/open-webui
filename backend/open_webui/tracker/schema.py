@@ -644,6 +644,14 @@ def from_answer(data):
         if task.get('blocker_cleared') in (True, 'true', 'True') and not entry.get('vuong_mac'):
             entry['go_vuong_mac'] = True
         task_id = str(task.get('id') or '').strip().lstrip('#')
+        if task_id[:1] == 'n' and task_id[1:].isdigit() and task_id not in by_key and task.get('title'):
+            # A key-shaped reference ("n1", the form the prompt gives keys) to new work of this answer that was given no
+            # "key" (test-k9-meo: "id": "n1" with the very title
+            # of a new task above): the key is that task when the title is the same, word for word; later changes
+            # with that id then go into it too, as with a key.
+            same = [e for e in new if normalize_key(e.get('ten') or '') == normalize_key(str(task.get('title') or ''))]
+            if len(same) == 1:
+                by_key[task_id] = same[0]
         if task_id and task_id in by_key:
             # A later message of the batch changes work a message before it gave (both in this answer): the change
             # goes into that new task, later values over earlier ones, every source kept.
