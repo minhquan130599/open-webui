@@ -15,7 +15,12 @@ value whether the message states exactly that. Code applies only what is confirm
   checked as new work;
 - new work the model says the messages do not give waits for a manager instead of entering the progress.
 
-What a message means stays the model's call; code only reads the yes / no answers. Nothing is matched by words.
+One value is given back, not only confirmed: the status. When the proposed status is wrong, the check says which one
+the messages report for that work, with the sentence that says it; code keeps it only when that sentence is in the
+messages (a rejected "done" otherwise left work half done as "not started"). A "done" is kept only with such a
+sentence too.
+
+What a message means stays the model's call; code only reads the answers and checks the sentences are written.
 """
 
 import asyncio
@@ -115,12 +120,15 @@ KEY_HELP = {
     'go_vuong': '"go_vuong": true|false',
     'vuong_mac': '"vuong_mac": true|false',
     'trung_voi': '"trung_voi": "mã việc đang có mà việc mới chính là, hoặc rỗng"',
-    'cau_xong': '"cau_xong": "câu chép nguyên văn hoặc rỗng"',
+    'trang_thai_tin': '"trang_thai_tin": "chua_bat_dau|dang_lam|bi_chan|tam_dung|hoan_thanh hoặc rỗng"',
+    'cau_trang_thai': '"cau_trang_thai": "câu chép nguyên văn hoặc rỗng"',
 }
 
 
 IDENTITY_KEYS = ('cung_viec', 'ten', 'trung_voi')  # asked with the item's stored details; the values with the message alone
-STRING_KEYS = ('trung_voi', 'cau_xong')  # answered with text, not true / false
+STRING_KEYS = ('trung_voi', 'trang_thai_tin', 'cau_trang_thai')  # answered with text, not true / false
+OPTIONAL_KEYS = ('trang_thai_tin', 'cau_trang_thai')  # a batched answer without them is not asked again
+REPORTED_STATUSES = ('chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung', 'hoan_thanh')
 CHECK_BATCH = 4  # proposals asked in one call (8 at once confirmed nearly everything: cahn26124 "theo dõi" done)
 NEIGHBOURS = 3  # open items closest to a new item, shown to ask whether it is one of them
 NEW_OFFSET = 100_000  # question numbers of the values of new work, asked beside round 1
@@ -242,6 +250,8 @@ def _answer_schema(keys: list[str]) -> dict:
     (vncert26105 M6)."""
     fields = {'ly_do': {'type': 'string'}}
     fields.update({k: {'type': 'string' if k in STRING_KEYS else 'boolean'} for k in keys})
+    if 'trang_thai_tin' in fields:
+        fields['trang_thai_tin'] = {'type': 'string', 'enum': ['', *REPORTED_STATUSES]}
     return {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
 
 
@@ -335,7 +345,7 @@ async def _ask_questions(channel: str, questions: list[_Question], readable: dic
         missing = []
         for i, question in enumerate(chunk, 1):
             given = (answer or {}).get(f'P{i}')
-            if isinstance(given, dict) and all(k in given for k in question.keys):
+            if isinstance(given, dict) and all(k in given for k in question.keys if k not in OPTIONAL_KEYS):
                 out[question.n] = given
             else:
                 missing.append(question)
@@ -372,10 +382,14 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
     if entry.trang_thai:
         lines.append(f'- Trạng thái: {STATUS_WORDS.get(entry.trang_thai, entry.trang_thai)}  → trang_thai')
         keys.append('trang_thai')
-        if entry.trang_thai == 'hoan_thanh':
-            # The sentence that says it is done, copied: code checks it is in the messages (_done_written).
-            lines.append('- Câu trong tin nguồn báo chính việc này đã xong, chép nguyên văn (rỗng nếu không có)  → cau_xong')
-            keys.append('cau_xong')
+        # The status the messages do report for this work, with the sentence that says it, copied: used when the
+        # proposed one is wrong (cahn26124: "done" rejected left a test install half done "not started"); code checks
+        # the sentence is in the messages (_done_written). A "done" is kept only with such a sentence too.
+        lines.append('- Trạng thái của chính việc này theo các tin nguồn (chua_bat_dau / dang_lam / bi_chan / tam_dung / '
+                     'hoan_thanh; rỗng nếu tin không nói)  → trang_thai_tin')
+        lines.append('- Câu trong tin nguồn báo trạng thái đó của chính việc này, chép nguyên văn (rỗng nếu không có)  '
+                     '→ cau_trang_thai')
+        keys += ['trang_thai_tin', 'cau_trang_thai']
     if entry.tien_do is not None:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
@@ -429,10 +443,18 @@ def _done_written(quote, refs: list[str], readable: dict) -> bool:
 
 def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=None, readable=None) -> None:
     dropped = []
-    if ('cau_xong' in keys and readable is not None and _confirmed(answer, 'trang_thai')
-            and not _done_written(answer.get('cau_xong'), refs or [], readable)):
-        answer['trang_thai'] = False  # "done" without a sentence of the messages saying so
-        counts['kiem_tra_xong_khong_co_cau'] = counts.get('kiem_tra_xong_khong_co_cau', 0) + 1
+    if 'trang_thai_tin' in keys and readable is not None:
+        quoted = _done_written(answer.get('cau_trang_thai'), refs or [], readable)
+        if _confirmed(answer, 'trang_thai') and entry.trang_thai == 'hoan_thanh' and not quoted:
+            answer['trang_thai'] = False  # "done" without a sentence of the messages saying so
+            counts['kiem_tra_xong_khong_co_cau'] = counts.get('kiem_tra_xong_khong_co_cau', 0) + 1
+        said = str(answer.get('trang_thai_tin') or '').strip().lower()
+        if not _confirmed(answer, 'trang_thai') and said in REPORTED_STATUSES and said != entry.trang_thai and quoted:
+            # The status the messages report, with the sentence saying it: kept instead of the wrong one.
+            answer['trang_thai_de_xuat'] = entry.trang_thai
+            entry.trang_thai = said
+            answer['trang_thai'] = True
+            counts['kiem_tra_sua_trang_thai'] = counts.get('kiem_tra_sua_trang_thai', 0) + 1
     if 'nguoi' in keys and not _confirmed(answer, 'nguoi'):
         entry.giao_cho = None
         if isinstance(entry, NewItem):
