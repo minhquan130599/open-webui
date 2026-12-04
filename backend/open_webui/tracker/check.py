@@ -786,7 +786,33 @@ async def check_delta(
             merged = {**answer, **{k: found.get(k) for k in wanted},
                       'ly_do': ' | '.join(str(a.get('ly_do') or '') for a in (answer, found) if a.get('ly_do'))}
             out.append((entry, item, refs, keys, merged))
+        if len(specs) > 1:
+            await status_alone(specs, out)
         return out
+
+    async def status_alone(specs: list, out: list) -> None:
+        """A proposed status a batched answer rejected without copying any sentence of the messages is asked once more
+        alone (pentest M12 "đã mở thầu từ 1/12": in a batch of four, "mở thầu" done was called a plan milestone, and the
+        milestone fell back to not started). The second answer's status is used when it confirms the proposal or copies
+        a sentence the code finds in the messages; otherwise the first stands."""
+        asked = []
+        for k, ((entry, item, refs, keys, answer), spec) in enumerate(zip(out, specs)):
+            if (answer is None or 'trang_thai' not in keys or not entry.trang_thai or _confirmed(answer, 'trang_thai')
+                    or _done_written(answer.get('cau_trang_thai'), list(readable), readable)):
+                continue
+            pairs = [(l, key) for l, key in zip(spec['lines'], spec['keys']) if item is None or key not in IDENTITY_KEYS]
+            target = '' if item is None else (f'Tin này cập nhật việc đang có: {item.ten}. Chỉ đối chiếu các mục dưới '
+                                               'đây với nội dung tin, không với thông tin cũ của việc.\n')
+            asked.append((k, _Question(k, refs, target, [l for l, _ in pairs], [key for _, key in pairs])))
+        seconds = await asyncio.gather(*(_ask(_single_prompt(channel, q, readable), q.keys) for _, q in asked))
+        for (k, _), second in zip(asked, seconds):
+            if second is None:
+                continue
+            if _confirmed(second, 'trang_thai') or _done_written(second.get('cau_trang_thai'), list(readable), readable):
+                entry, item, refs, keys, answer = out[k]
+                out[k] = (entry, item, refs, keys, {**answer, **{key: second.get(key) for key in
+                                                                 ('trang_thai', 'trang_thai_tin', 'cau_trang_thai')}})
+                counts['kiem_tra_trang_thai_hoi_lai_giu'] = counts.get('kiem_tra_trang_thai_hoi_lai_giu', 0) + 1
 
     def note(entry, item, refs, answer) -> bool:
         """Count the check and keep it in the record; False when its answer could not be read."""

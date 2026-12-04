@@ -760,10 +760,10 @@ def test_a_rejected_status_is_replaced_by_the_one_the_messages_report_with_its_s
     guess = NewItem(ten='Cài đặt thử nghiệm tại PH05', trang_thai='hoan_thanh', nguon=['m1'])
     real = llm.generate_text
     llm.generate_text = _batch_fake({
-        'PH04': {'ly_do': 'vẫn đang cài test', 'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'dang_lam',
+        'tại PH04  →': {'ly_do': 'vẫn đang cài test', 'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'dang_lam',
                  'cau_trang_thai': 'Đã cài đặt thử nghiệm tại PH04 1 máy và đang theo dõi'},
-        # A status without a sentence of the messages: not taken.
-        'PH05': {'ly_do': '', 'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'dang_lam', 'cau_trang_thai': 'đang cài PH05'},
+        # A status without a sentence of the messages: not taken (asked again alone, the same answer).
+        'tại PH05  →': {'ly_do': '', 'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'dang_lam', 'cau_trang_thai': 'đang cài PH05'},
     }, [])
     try:
         counts, record = {}, []
@@ -898,3 +898,35 @@ def test_a_change_written_on_a_closed_item_is_asked_and_read_again_when_not_abou
     assert len(seen) == 1  # which item only: nothing to apply on a closed item, so no values round
     assert reread == {('m1',): [('Hỗ trợ PA05 hoàn thiện hồ sơ gửi thẩm định', 'bước khác', [], 'c2')]}
     assert counts['kiem_tra_khong_phai_viec_da_dong'] == 1
+
+
+def test_a_status_rejected_in_a_batch_without_a_sentence_is_asked_again_alone():
+    # pentest M12 "đã mở thầu từ 1/12": in a batch the "done" was called a plan milestone with no sentence copied.
+    readable = _one_message('Điều chỉnh lại thời gian mở thầu, không phải là 20/12 mà đã mở thầu từ 1/12. Giao Long khảo sát PH01')
+    bid = NewItem(ten='Mở thầu gói Pentest', trang_thai='hoan_thanh', nguon=['m1'])
+    survey = NewItem(ten='Khảo sát PH01', nguon=['m1'], giao_cho=Assignment(ten=['Long']))
+
+    async def fake(messages, **kwargs):
+        prompt = messages[-1]['content']
+        if '=== P1' in prompt:
+            body = prompt.split('</du_lieu>', 1)[1]
+            out = {}
+            for block in body.split('=== P')[1:]:
+                label = 'P' + block.split(' ', 1)[0]
+                out[label] = ({'ly_do': 'mốc kế hoạch', 'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'chua_bat_dau',
+                               'cau_trang_thai': ''} if 'Mở thầu' in block else {'ly_do': '', 'la_viec': True, 'nguoi': True})
+            return json.dumps(out, ensure_ascii=False)
+        if '=== D1' in prompt:
+            return json.dumps({'D1': {'ly_do': 'đã mở', 'xong': True, 'con_lai': '', 'trang_thai': ''}})
+        return json.dumps({'ly_do': 'đã mở thầu', 'la_viec': True, 'trang_thai': True, 'trang_thai_tin': 'hoan_thanh',
+                           'cau_trang_thai': 'đã mở thầu từ 1/12'}, ensure_ascii=False)
+
+    real = llm.generate_text
+    llm.generate_text = fake
+    try:
+        counts = {}
+        asyncio.run(check.check_delta('pt', StateDelta(hang_muc_moi=[bid, survey]), readable, {'m1': 'msg:a'}, {},
+                                      '2026-12-03', counts, []))
+    finally:
+        llm.generate_text = real
+    assert bid.trang_thai == 'hoan_thanh' and counts['kiem_tra_trang_thai_hoi_lai_giu'] == 1
