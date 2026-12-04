@@ -89,3 +89,16 @@ def test_a_sheet_without_a_status_column_gives_no_status_to_the_rows():
     assert task['trang_thai_tu_tep'] is False
     assert _candidate({'ten': task['ten'], 'trang_thai': task['trang_thai'], 'trang_thai_tu_tep': False}, {})['trang_thai'] is None
     assert _candidate({'ten': 'X', 'trang_thai': 'dang_lam'}, {})['trang_thai'] == 'dang_lam'  # older readings as before
+
+
+def test_a_row_with_an_empty_task_cell_is_kept_when_the_model_names_it():
+    # bd2-si-ent&sme "Công ty follow": one customer per row, next-step column empty, named "Follow …" by the model.
+    rows = [(1, ['STT', 'Công ty', 'Bước tiếp theo']), (2, ['1', 'Ủy ban Chứng khoán Nhà nước', '']),
+            (3, ['2', 'Bảo hiểm xã hội', ''])]
+    roles = {'A': 'ma', 'B': 'doi_tuong', 'C': 'ten_viec'}
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        return {'khong_phai_viec': [3], 'ten': {'2': 'Follow Ủy ban Chứng khoán Nhà nước'}}
+
+    out = asyncio.run(fastrows.read_sheet('t.xlsx', 'S', rows, 2, roles, ask, '2026-12-04', {}))
+    assert [t['ten'] for t in out['tasks']] == ['Follow Ủy ban Chứng khoán Nhà nước']

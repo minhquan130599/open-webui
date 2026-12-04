@@ -323,12 +323,14 @@ async def read_sheet(
             continue
         if number in not_tasks or number in split or number not in numbers:
             continue
-        if not named[number]:
-            not_tasks.add(number)  # no name in the task column: nothing to follow
+        if not named[number] and not titles.get(number):
+            not_tasks.add(number)  # no name in the task column, none given by the model: nothing to follow
             continue
         source = '\n'.join(v for v in row if v)
         folded = f' {normalize_key(source)} '
-        name_cell = named[number]
+        # A row the model named although its task cell is empty (bd2-si-ent&sme "Công ty follow": one customer to follow
+        # per row, the next-step column empty; the model named them "Follow …" and said each is work).
+        name_cell = named[number] or titles[number]
         title = titles.get(number) if number in long_rows else None
         if number in long_rows and not title:
             title = _title(name_cell)
