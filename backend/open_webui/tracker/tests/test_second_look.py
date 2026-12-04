@@ -54,3 +54,20 @@ def test_only_messages_that_tag_someone_get_a_second_look():
     assert not service._worth_second_look(short, 'ok em')
     # A long message that tags nobody (often a request to the assistant) is not asked about again.
     assert not service._worth_second_look(SimpleNamespace(content=long_text), long_text)
+
+
+def test_work_found_by_the_second_look_becomes_new_work_of_that_message():
+    # bd2-sibca M8 "@Long @Thủy đề nghị team update báo cáo công việc tuần này": found again with its people, it is
+    # proposed as new work of m8 (the check then asks about owner and deadline), not left unassigned in the waiting list.
+    answer = {'viec': [
+        {'ten': 'Update báo cáo công việc tuần', 'nguoi': ['Long', ' Thủy ', ''], 'han': '2026-11-27'},
+        {'ten': 'Việc không hạn', 'han': '27/11'},
+        {'ten': '  '},
+        'không phải việc',
+    ]}
+    items = service.second_look_items(answer, 'm8')
+    assert [i.ten for i in items] == ['Update báo cáo công việc tuần', 'Việc không hạn']
+    assert all(i.nguon == ['m8'] for i in items)
+    assert items[0].han == '2026-11-27' and items[0].giao_cho.ten == ['Long', 'Thủy']
+    assert items[1].han is None and items[1].giao_cho is None
+    assert service.second_look_items({}, 'm1') == []
