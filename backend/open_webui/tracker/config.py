@@ -30,7 +30,12 @@ TRACKER_LLM_FAILOVER = _bool_env('TRACKER_LLM_FAILOVER', True)
 # A connection that failed is tried last for this many seconds.
 TRACKER_LLM_COOLDOWN = _int_env('TRACKER_LLM_COOLDOWN', 300)
 TRACKER_LLM_TIMEOUT = _int_env('TRACKER_LLM_TIMEOUT', 300)
-TRACKER_MAX_TOKENS = _int_env('TRACKER_MAX_TOKENS', 4096)
+# The longest answer of one update call: a cap, not a cost (the model stops when done). A group of 20-30 messages or a
+# few long plans can need 3-5k tokens; a cut answer is thrown away and the group read again in halves.
+TRACKER_MAX_TOKENS = _int_env('TRACKER_MAX_TOKENS', 8192)
+# A single message whose answer was cut is read once more with twice the room, at most this (input + answer stay
+# within the context).
+TRACKER_RETRY_MAX_TOKENS = _int_env('TRACKER_RETRY_MAX_TOKENS', 12_288)
 # Asks the server for a JSON object (response_format json_object, fields in any order). Falls back to plain text if rejected.
 TRACKER_GUIDED_JSON = _bool_env('TRACKER_GUIDED_JSON', True)
 # Sends chat_template_kwargs.enable_thinking=false (Qwen3 templates); ignored by other templates.
@@ -72,7 +77,7 @@ TRACKER_LEASE_SECONDS = _int_env('TRACKER_LEASE_SECONDS', 180)
 #   items shown   TRACKER_STATE_PROMPT_CHARS 48k chars  ~17k tokens
 #   closed / waiting items, replied messages             ~3k tokens
 #   messages      TRACKER_GROUP_MAX_CHARS    36k chars  ~13k tokens
-#   answer        TRACKER_MAX_TOKENS x 2 on a retry      ~8k tokens
+#   answer        TRACKER_MAX_TOKENS                     ~8k tokens (12k on a retry of one message)
 #   = ~44k tokens; ~53k if the text tokenizes like file text: room left in 64k.
 TRACKER_CONTEXT_TOKENS = _int_env('TRACKER_CONTEXT_TOKENS', 65_536)
 
@@ -82,15 +87,16 @@ TRACKER_IDLE_SECONDS = _int_env('TRACKER_IDLE_SECONDS', 90)
 TRACKER_BATCH_MAX_MESSAGES = _int_env('TRACKER_BATCH_MAX_MESSAGES', 120)
 # Messages taken in one run (then read in groups, below): about two full groups.
 TRACKER_BATCH_MAX_CHARS = _int_env('TRACKER_BATCH_MAX_CHARS', 72_000)
-# Messages read in one call to the update model: a group of one day, up to this many messages and characters. Each
-# call costs a model answer and a check of what it proposes, so a few big calls are much faster than many small ones
-# (a busy channel read 1-2 messages per call spent most of its time waiting for the model). A message no change was
-# recorded for is asked about again (service._cover_messages), so a long group does not lose a report in the crowd.
+# Messages read in one call to the update model, by their length: each message weighs its length / 1500 characters
+# (at least 1), a group holds up to TRACKER_GROUP_MAX_MESSAGES of weight and TRACKER_GROUP_MAX_CHARS of text: about 30
+# short messages, 20 of ~2000 characters, or a few long plans. What a call writes grows with what its messages report,
+# not with their number; the weight keeps long reports and plans to fewer per call so the answer fits. Each call costs
+# a model answer and a check of what it proposes, so a few big calls are much faster than many small ones. A message no
+# change was recorded for is asked about again (service._cover_messages). Messages of different days share a call:
+# each is shown with its time, and relative dates are read from the day of the message that writes them.
 TRACKER_GROUP_MAX_MESSAGES = _int_env('TRACKER_GROUP_MAX_MESSAGES', 30)
 TRACKER_GROUP_MAX_CHARS = _int_env('TRACKER_GROUP_MAX_CHARS', 36_000)
-# A message sent this long after the one before starts a new call, and so does a new day: the day of a call is the
-# "today" relative dates are read from ("mai", "thứ 6 này").
-TRACKER_GROUP_GAP_SECONDS = _int_env('TRACKER_GROUP_GAP_SECONDS', 21_600)
+TRACKER_GROUP_WEIGHT_CHARS = _int_env('TRACKER_GROUP_WEIGHT_CHARS', 1_500)
 # A longer message is not cut: it is read in parts of this size over consecutive updates.
 TRACKER_MESSAGE_MAX_CHARS = _int_env('TRACKER_MESSAGE_MAX_CHARS', 12_000)
 TRACKER_STATE_MAX_CHARS = _int_env('TRACKER_STATE_MAX_CHARS', 12_000)

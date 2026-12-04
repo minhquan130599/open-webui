@@ -12,10 +12,11 @@ from open_webui.tracker.config import (
     TRACKER_BATCH_MAX_CHARS,
     TRACKER_BATCH_MAX_MESSAGES,
     TRACKER_DEDUPE_DAILY,
-    TRACKER_GROUP_GAP_SECONDS,
     TRACKER_GROUP_MAX_CHARS,
     TRACKER_GROUP_MAX_MESSAGES,
+    TRACKER_GROUP_WEIGHT_CHARS,
     TRACKER_MAX_TOKENS,
+    TRACKER_RETRY_MAX_TOKENS,
     TRACKER_MESSAGE_MAX_CHARS,
     TRACKER_STATE_MAX_CHARS,
     TRACKER_TAIL_LIMIT,
@@ -268,23 +269,23 @@ def _split_long(messages: list[PromptMessage]) -> list[PromptMessage]:
 
 
 def _prompt_groups(messages: list[PromptMessage]) -> list[list[PromptMessage]]:
-    """Consecutive groups, in order, that each fit one call (TRACKER_GROUP_MAX_CHARS, TRACKER_GROUP_MAX_MESSAGES), of
-    messages of one day sent close together (TRACKER_GROUP_GAP_SECONDS). Two parts of one message never share a call
-    (a call names each message once)."""
-    groups, current, used = [], [], 0
+    """Consecutive groups, in order, that each fit one call: by length, each message weighing its length /
+    TRACKER_GROUP_WEIGHT_CHARS (at least 1), up to TRACKER_GROUP_MAX_MESSAGES of weight and TRACKER_GROUP_MAX_CHARS of
+    text (config). Two parts of one message never share a call (a call names each message once)."""
+    groups, current, used, weight = [], [], 0, 0.0
     for message in messages:
         size = len(message.content or '') + sum(len(a) for a in message.attachments) + 80
+        heavy = max(1.0, size / max(TRACKER_GROUP_WEIGHT_CHARS, 1))
         if current and (
             used + size > TRACKER_GROUP_MAX_CHARS
-            or len(current) >= TRACKER_GROUP_MAX_MESSAGES
+            or weight + heavy > TRACKER_GROUP_MAX_MESSAGES
             or any(m.id == message.id for m in current)
-            or message.created_at - current[-1].created_at > TRACKER_GROUP_GAP_SECONDS * 1_000_000_000
-            or format_time(message.created_at, TZ)[:10] != format_time(current[-1].created_at, TZ)[:10]
         ):
             groups.append(current)
-            current, used = [], 0
+            current, used, weight = [], 0, 0.0
         current.append(message)
         used += size
+        weight += heavy
     if current:
         groups.append(current)
     return groups
@@ -1419,7 +1420,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 # messages after it are still read (otherwise the channel would stop updating for good).
                 try:
                     delta = await llm.generate_state_update(
-                        chat_messages, max_tokens=TRACKER_MAX_TOKENS * 2, refs=refs, item_ids=shown_ids
+                        chat_messages, max_tokens=max(TRACKER_MAX_TOKENS, min(TRACKER_MAX_TOKENS * 2, TRACKER_RETRY_MAX_TOKENS)),
+                        refs=refs, item_ids=shown_ids,
                     )
                 except llm.TrackerOutputError as again:
                     log.error(

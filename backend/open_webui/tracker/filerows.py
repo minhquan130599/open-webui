@@ -66,7 +66,7 @@ Các việc đã đóng trong kênh (id | tên | đóng ngày):
 {closed}
 </du_lieu>
 Dòng nào là việc cần theo dõi? {note}
-- "reason": trước hết nêu ngắn bạn chọn thế nào và vì sao bỏ các dòng còn lại.
+- "reason": trước hết nêu trong một câu ngắn (dưới 30 từ) bạn chọn thế nào; không kể lại từng dòng.
 - "existing": dòng là một việc đang có -> id việc đó. Cùng bước / cùng việc của cùng đối tượng là việc đang có, kể cả
   khi bản mới của tệp đổi hạn, trạng thái hay cách viết tên. Mỗi việc đang có ứng với nhiều nhất một dòng.
 - "closed": dòng chính là một việc đã đóng và tệp không cho thấy gì mới (vẫn như lúc đóng, hoặc tệp gửi trước ngày
@@ -114,7 +114,7 @@ Dòng nào CHÍNH LÀ việc đang có này (cùng một việc, chỉ khác cá
 Trả về đúng một JSON: {{"chinh_la": "r1" hoặc null, "ly_do": "một câu"}}"""
 VERIFY_QUESTION_MANY = ('Với từng mục Q: dòng nào của mục đó CHÍNH LÀ việc đang có của mục đó (cùng một việc, chỉ khác '
                         'cách viết hoặc đã cập nhật thêm)? Xét riêng từng mục. ' + VERIFY_RULES.replace('\n', ' '))
-VERIFY_SHAPE = '{"chinh_la": "r1" hoặc null, "ly_do": "một câu"}'
+VERIFY_SHAPE = '{"chinh_la": "r1" hoặc null, "ly_do": "dưới 15 từ"}'
 VERIFY_PARALLEL = 4
 BLOCKS_PER_CALL = 12  # small questions (a row and an item) answered in one call
 
@@ -524,7 +524,7 @@ SAME_PROMPT = FILE_HEAD + """
 Dòng này có CHÍNH LÀ việc đang có không """ + SAME_RULES + """
 Trả về đúng một JSON: {{"chinh_la": true|false, "ly_do": "một câu"}}"""
 SAME_QUESTION_MANY = 'Với từng mục Q: dòng trong tệp có CHÍNH LÀ việc đang có của mục đó không ' + SAME_RULES + ' Xét riêng từng mục.'
-SAME_SHAPE = '{"chinh_la": true|false, "ly_do": "một câu"}'
+SAME_SHAPE = '{"chinh_la": true|false, "ly_do": "dưới 15 từ"}'
 SAME_MAX = 24  # pairs asked, BLOCKS_PER_CALL per call
 
 

@@ -29,7 +29,7 @@ from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, normalize
 
 log = logging.getLogger(__name__)
 
-EXTRACT_VERSION = 35
+EXTRACT_VERSION = 36
 SEGMENT_CHARS = 12_000
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
@@ -661,7 +661,7 @@ việc), ghi_chu (ghi chú, tình trạng, bước tiếp theo, kết quả), ma
 Bảng có thể không có dòng tiêu đề: xét cả nội dung các ô. Không chắc thì ghi khac.
 Trả về đúng một JSON: {{"cot": {{"A": "ma", "B": "ten_viec"}}, "ly_do": "một câu"}}"""
 ROLES = ('ten_viec', 'phu_trach', 'phoi_hop', 'lien_he', 'duyet', 'han', 'ngay_khac', 'trang_thai', 'tien_do', 'ghi_chu',
-         'ma', 'khac')
+         'ma', 'khac', 'doi_tuong', 'vuong_mac')
 ROLES_SAMPLE_ROWS = 12
 
 

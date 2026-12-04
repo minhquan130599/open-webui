@@ -84,7 +84,7 @@ CHECK_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
 {proposal}
 """ + CHECK_RULES + """
 Trả về đúng một JSON chỉ với các mục có trong đề xuất, viết lý do trước rồi mới trả lời từng mục đúng theo lý do đó:
-{{"ly_do": "một câu", {keys}}}"""
+{{"ly_do": "một câu ngắn, dưới 15 từ", {keys}}}"""
 
 # Several proposals of one update call asked in one call (CHECK_BATCH at a time): the messages once, then each
 # proposal with its own source messages and, for a change, the item it would change. The time of a check is its
@@ -118,6 +118,7 @@ IDENTITY_KEYS = ('cung_viec', 'ten', 'trung_voi')  # asked with the item's store
 STRING_KEYS = ('trung_voi',)  # answered with an item id, not true / false
 CHECK_BATCH = 8  # proposals asked in one call
 NEIGHBOURS = 3  # open items closest to a new item, shown to ask whether it is one of them
+NEW_OFFSET = 100_000  # question numbers of the values of new work, asked beside round 1
 
 
 def _owner_text(assignment, sender: str) -> Optional[str]:
@@ -297,7 +298,7 @@ def _batch_prompt(channel: str, chunk: list[_Question], readable: dict) -> tuple
     blocks, shapes = [], []
     for i, question in enumerate(chunk, 1):
         blocks.append(f'=== P{i} (tin nguồn: {", ".join(question.refs)}) ===\n{question.target}' + '\n'.join(question.lines))
-        shapes.append(f'"P{i}": {{"ly_do": "một câu", ' + ', '.join(KEY_HELP[k] for k in question.keys) + '}')
+        shapes.append(f'"P{i}": {{"ly_do": "dưới 15 từ", ' + ', '.join(KEY_HELP[k] for k in question.keys) + '}')
     prompt = BATCH_PROMPT.format(
         channel=channel, messages=_message_block(order, readable), count=len(chunk), proposals='\n\n'.join(blocks),
         labels=', '.join(f'P{i}' for i in range(1, len(chunk) + 1)), shape='{' + ', '.join(shapes) + '}',
@@ -544,10 +545,12 @@ async def check_delta(
                     _item_identity(i, [], set()).replace('Việc đang có:', f'[{i.id}]', 1) for i in shown)
                 first.append(_Question(n, spec['refs'], target, [f'- Việc mới: {entry.ten}  → trung_voi'], ['trung_voi'],
                                        context=True))
-        # The values of new work do not wait for round 1: asked at the same time, in calls of their own.
-        new_values = [_Question(n, s['refs'], '', s['lines'], s['keys']) for n, s in enumerate(specs) if s['item'] is None]
-        identity, found_new = await asyncio.gather(_ask_questions(channel, first, readable),
-                                                   _ask_questions(channel, new_values, readable))
+        # The values of new work do not wait for round 1: asked in the same calls (no item is shown with them).
+        new_values = [_Question(NEW_OFFSET + n, s['refs'], '', s['lines'], s['keys'])
+                      for n, s in enumerate(specs) if s['item'] is None]
+        answered = await _ask_questions(channel, [*first, *new_values], readable)
+        identity = {n: a for n, a in answered.items() if n < NEW_OFFSET}
+        found_new = {n - NEW_OFFSET: a for n, a in answered.items() if n >= NEW_OFFSET}
         second = []
         for n, spec in enumerate(specs):
             entry, item = spec['entry'], spec['item']

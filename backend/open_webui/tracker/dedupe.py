@@ -82,7 +82,7 @@ async def _ask(channel: str, pairs: list[tuple]) -> list[Optional[dict]]:
     async def run(start: int) -> None:
         chunk = pairs[start : start + PAIRS_PER_CALL]
         blocks = '\n'.join(f'=== Q{k} ===\nViệc A: {_identity(a)}\nViệc B: {_identity(b)}' for k, (a, b) in enumerate(chunk, 1))
-        shape = '{' + ', '.join(f'"Q{k}": {{"ly_do": "một câu", "cung_viec": true|false}}' for k in range(1, len(chunk) + 1)) + '}'
+        shape = '{' + ', '.join(f'"Q{k}": {{"ly_do": "dưới 15 từ", "cung_viec": true|false}}' for k in range(1, len(chunk) + 1)) + '}'
         one = {'type': 'object', 'properties': {'ly_do': {'type': 'string'}, 'cung_viec': {'type': 'boolean'}},
                'required': ['ly_do', 'cung_viec'], 'additionalProperties': False}
         labels = [f'Q{k}' for k in range(1, len(chunk) + 1)]

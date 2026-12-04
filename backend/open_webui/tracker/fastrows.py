@@ -26,6 +26,10 @@ from open_webui.tracker.schema import normalize_key
 log = logging.getLogger(__name__)
 
 ROWS_PER_CALL = 60
+BLOCKER_RULE = """- "vuong_mac": dòng có ô nói việc đang bị cản trở (thiếu nguồn lực, chờ bên khác, lỗi chưa có cách xử lý): chép ngắn
+  điều cản trở. Việc phải làm trước theo kế hoạch không phải vướng mắc.
+"""
+OBJECT_CHARS = 80
 ROW_CELL_CHARS = 300
 HEAD_ROWS = 25
 SAMPLE_ROWS = 12
@@ -43,7 +47,9 @@ Một số dòng phía sau:
 {rows}
 </dong>
 {doc_question}- "dong_du_lieu_dau": dòng dữ liệu đầu tiên (dòng sau tiêu đề; các dòng phía trên là tiêu đề và thông tin đầu trang).
-- "cot": mỗi cột (theo chữ cái) chứa gì? Chọn một: ten_viec (tên / nội dung việc), phu_trach (người hoặc nhóm trong
+- "cot": mỗi cột (theo chữ cái) chứa gì? Chọn một: ten_viec (tên / nội dung việc), doi_tuong (dự án, khách hàng, đơn
+  vị, tỉnh, sản phẩm mà việc của dòng thuộc về, khi cột tên việc không ghi), vuong_mac (khó khăn, vướng mắc, rủi ro
+  của việc), phu_trach (người hoặc nhóm trong
   công ty được giao làm), phoi_hop (người / đơn vị phối hợp, hỗ trợ), lien_he (người liên hệ, đầu mối phía khách hàng /
   đối tác, thường đi kèm số điện thoại, email, Zalo), duyet (người duyệt, người yêu cầu, người giao), han (hạn phải
   xong), ngay_khac (ngày bắt đầu, ngày gửi, ngày cập nhật, ngày sinh), trang_thai (trạng thái), tien_do (phần trăm /
@@ -70,9 +76,7 @@ Mặc định mỗi dòng trên là MỘT việc. Chỉ liệt kê các ngoại 
 - "tach": dòng giao các phần việc cho NGƯỜI KHÁC NHAU hoặc ghi HẠN KHÁC NHAU (sẽ được đọc lại kỹ, mỗi phần một việc).
 - "ten": với mỗi dòng đánh dấu (*) (ô tên việc dài): tên việc ngắn tối đa 15 từ, bắt đầu bằng động từ, giữ tên đơn
   vị, khách hàng, sản phẩm, viết cùng ngôn ngữ với dòng; không thêm thông tin không có trong dòng.
-- "vuong_mac": dòng có ô nói việc đang bị cản trở (thiếu nguồn lực, chờ bên khác, lỗi chưa có cách xử lý): chép ngắn
-  điều cản trở. Việc phải làm trước theo kế hoạch không phải vướng mắc.
-- "de_xuat": dòng có yêu cầu / phản hồi của người khác (khách hàng, người dùng, đơn vị) mà việc của dòng KHÔNG đáp
+{blocker_rule}- "de_xuat": dòng có yêu cầu / phản hồi của người khác (khách hàng, người dùng, đơn vị) mà việc của dòng KHÔNG đáp
   ứng: "ten" là việc cần làm (bắt đầu bằng động từ), "yeu_cau" chép đúng câu yêu cầu trong dòng; tối đa 3 mỗi dòng.
 Chỉ ghi số dòng, không chép lại nội dung các dòng. Trả về đúng một JSON:
 {{"khong_phai_viec": [12, 13], "nhom": [12], "tach": [], "ten": {{"19": "..."}}, "vuong_mac": {{"21": "..."}},
@@ -171,8 +175,10 @@ async def read_sheet(
 
     async def rows_call(chunk):
         lines = [_render(n, r) + (' (*)' if n in long_rows else '') for n, r in chunk]
+        # A blocker column is copied by code; the model is asked for blockers written elsewhere only without one.
+        rule = '' if 'vuong_mac' in roles.values() else BLOCKER_RULE
         return await ask(ROWS_PROMPT.format(name=name, sheet=sheet, today=today, roles=roles_line, head=head_text,
-                                            rows='\n'.join(lines)), 3000)
+                                            rows='\n'.join(lines), blocker_rule=rule), 3000)
 
     async def values_call():
         columns = {kind: [] for kind in ('phu_trach', 'trang_thai', 'tien_do', 'han')}
@@ -249,6 +255,12 @@ async def read_sheet(
         if number in long_rows and not title:
             title = _title(name_cell)
         title = title or name_cell
+        # The object the row's work is for (project, customer, province) when the task column does not name it: two
+        # rows "Theo dõi phương án xử lý" of two provinces are two pieces of work.
+        objects = [clip(' '.join(c.split()), OBJECT_CHARS) for c in _cells(row, roles, 'doi_tuong')]
+        objects = [o for o in dict.fromkeys(objects) if o and normalize_key(o) not in normalize_key(title)]
+        if objects:
+            title = f'{title} – {" / ".join(objects)}'
         details = []
         if number in long_rows and len(name_cell) > len(title):
             details.append(clip(name_cell, 300))
@@ -299,7 +311,8 @@ async def read_sheet(
             'sheet': sheet, 'dong': number, 'cac_dong': [], 'ma': ' '.join(codes[0].split())[:80] if codes else None,
             'ten': title, 'chi_tiet': [d for d in details if d][:8],
             'phu_trach': owners, 'doi_nhom': [], 'chua_khop': [], 'han': due, 'trang_thai': status, 'tien_do': progress,
-            'hoan_thanh_luc': None, 'vuong_mac': blockers.get(number),
+            'hoan_thanh_luc': None,
+            'vuong_mac': clip(' | '.join(_cells(row, roles, 'vuong_mac')), 300) or blockers.get(number),
             'trich_dan': clip(source.replace('\n', ' | '), QUOTE_CHARS),
             'han_goc': due_cell, 'tien_do_goc': None, 'nhanh': True,
         })

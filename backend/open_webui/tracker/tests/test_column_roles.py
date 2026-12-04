@@ -97,3 +97,33 @@ def test_a_value_the_model_gives_that_the_cell_does_not_write_is_not_kept():
                     'Các giá trị khác nhau trong các cột': values}, fast=True)
     sieu_viet = next(i for i in result['items'] if i['ten'] == 'Công ty Siêu Việt')
     assert sieu_viet['phu_trach'] == []
+
+
+def test_the_object_column_goes_into_the_name_and_a_blocker_column_is_copied():
+    sheet = {'name': 'KHCV', 'rows': [
+        ['Dự án', 'Việc', 'Vướng mắc'],
+        ['PC06 Khánh Hòa – EDR', 'Theo dõi phương án xử lý kỹ thuật', 'Vướng tương thích RAR-EP'],
+        ['PC06 Gia Lai – EDR', 'Theo dõi phương án xử lý kỹ thuật', ''],
+    ]}
+    seen = []
+
+    async def fake(prompt: str, max_tokens: int = 6000) -> dict:
+        seen.append(prompt)
+        if '"dong_du_lieu_dau"' in prompt:
+            return {'dong_du_lieu_dau': 2, 'cot': {'A': 'doi_tuong', 'B': 'ten_viec', 'C': 'vuong_mac'}}
+        if 'Mặc định mỗi dòng trên là MỘT việc' in prompt:
+            return {'khong_phai_viec': []}
+        return {}
+
+    real, real_fast = extract._ask_json, extract.TRACKER_FAST_TABLES
+    extract._ask_json, extract.TRACKER_FAST_TABLES = fake, True
+    try:
+        result = asyncio.run(extract.extract_table('KHCV.xlsx', [sheet], '2026-12-01'))
+    finally:
+        extract._ask_json, extract.TRACKER_FAST_TABLES = real, real_fast
+    items = {i['ten']: i for i in result['items']}
+    assert set(items) == {'Theo dõi phương án xử lý kỹ thuật – PC06 Khánh Hòa – EDR',
+                          'Theo dõi phương án xử lý kỹ thuật – PC06 Gia Lai – EDR'}
+    assert items['Theo dõi phương án xử lý kỹ thuật – PC06 Khánh Hòa – EDR']['vuong_mac'] == 'Vướng tương thích RAR-EP'
+    rows_prompt = next(p for p in seen if 'Mặc định mỗi dòng trên là MỘT việc' in p)
+    assert '"vuong_mac": dòng có ô' not in rows_prompt  # the blocker column is copied, not asked

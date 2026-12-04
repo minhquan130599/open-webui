@@ -626,13 +626,18 @@ def test_a_message_that_says_the_blocker_is_gone_clears_it():
     assert delta.hang_muc_moi[0].vuong_mac is None and delta.hang_muc_moi[0].nguon == ['m1', 'm2']
 
 
-def test_messages_sent_far_apart_are_read_in_separate_calls():
+def test_messages_are_grouped_by_their_length_not_their_day():
     from open_webui.tracker.prompts import PromptMessage
 
     day = 86_400 * 10**9
-    sent = [0, 60 * 10**9, 10 * day, 10 * day + 30 * 10**9, 13 * day]
-    messages = [PromptMessage(id=f'm{i}', created_at=t, user_name='A', content='x') for i, t in enumerate(sent)]
-    assert [[m.id for m in g] for g in service._prompt_groups(messages)] == [['m0', 'm1'], ['m2', 'm3'], ['m4']]
+    # Short messages of different days share one call (each is shown with its own time).
+    short = [PromptMessage(id=f's{i}', created_at=i * day, user_name='A', content='xong việc') for i in range(17)]
+    assert [len(g) for g in service._prompt_groups(short)] == [17]
+    # 40 short ones: 30 a call. Long reports (6000 characters: weight 4) go fewer per call.
+    many = [PromptMessage(id=f'm{i}', created_at=i, user_name='A', content='x') for i in range(40)]
+    assert [len(g) for g in service._prompt_groups(many)] == [30, 10]
+    long = [PromptMessage(id=f'l{i}', created_at=i, user_name='A', content='y' * 5920) for i in range(9)]
+    assert [len(g) for g in service._prompt_groups(long)] == [6, 3]  # 36k characters a call
 
 
 def test_work_done_again_keeps_the_time_of_its_deadline():
