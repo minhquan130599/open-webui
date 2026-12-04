@@ -511,7 +511,8 @@ DONE_PROMPT = """Kênh dự án "{channel}". Mỗi mục dưới đây là một
 <du_lieu>
 {blocks}
 </du_lieu>
-Với từng mục, xét riêng: câu đó có báo CHÍNH việc này đã xong không? Câu kế hoạch, câu nói việc đã chuẩn bị, đã có một
+Với từng mục, xét riêng: câu đó có báo CHÍNH việc này đã xong (hoặc là một kết quả chỉ có khi việc
+đã xong) không? Câu kế hoạch, câu nói việc đã chuẩn bị, đã có một
 bước trước, hay sẽ làm vào ngày sau, câu báo một việc khác xong thì không. "con_lai": câu trong tin nói một phần của
 chính việc này còn chưa làm hay sẽ làm sau, chép nguyên văn; rỗng nếu không có. Nếu chưa xong, "trang_thai" là trạng
 thái tin báo cho việc này (chua_bat_dau / dang_lam / bi_chan / tam_dung), rỗng nếu tin không nói.
