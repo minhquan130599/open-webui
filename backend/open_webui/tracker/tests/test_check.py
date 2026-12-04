@@ -525,7 +525,9 @@ def test_the_proposals_of_one_call_are_checked_together():
         pending = asyncio.run(check.check_delta('vn', delta, readable, {'m1': 'msg:a'}, {}, '2026-12-01', counts, []))
     finally:
         llm.generate_text = real
-    assert len(seen) == 1 and seen[0].count('=== P') == 3  # one call for the three proposals
+    assert seen[0].count('=== P') == 3  # one call for the three proposals
+    # "not work" asked again alone, with the same answer: it waits for a manager
+    assert len(seen) == 2 and '=== P' not in seen[1] and 'Thống kê việc tuần' in seen[1]
     assert [n.ten for n in delta.hang_muc_moi] == ['Khảo sát PH01', 'Báo giá PH02']
     assert a.han == '2026-12-05' and b.tien_do is None and b.giao_cho.ten == ['Hà']
     assert [p['ten'] for p in pending] == ['Thống kê việc tuần'] and counts['kiem_tra'] == 3
@@ -549,7 +551,49 @@ def test_a_proposal_left_out_of_the_batched_answer_is_asked_alone():
         asyncio.run(check.check_delta('vn', StateDelta(hang_muc_moi=[a, b]), readable, {'m1': 'msg:a'}, {}, '2026-12-01', {}, []))
     finally:
         llm.generate_text = real
-    assert len(seen) == 2 and '=== P' not in seen[1] and 'Báo giá PH02' in seen[1]
+    assert '=== P' not in seen[1] and 'Báo giá PH02' in seen[1]
+    assert len(seen) == 3 and 'Báo giá PH02' in seen[2]  # its "not work" asked once more
+
+
+def test_new_work_judged_not_work_is_kept_when_asked_again_alone_it_is_work():
+    # pentest M7: plan milestones "dự kiến 20/12 mở thầu, giữa tháng 1 ký hợp đồng" judged not work in a batch.
+    readable = _one_message('Update kế hoạch team Presale: dự kiến 20/12 mở thầu, giữa tháng 1/2027 ký hợp đồng')
+    sign = NewItem(ten='Ký hợp đồng gói Pentest', han='2027-01-15', nguon=['m1'])
+    seen = []
+
+    async def fake(messages, **kwargs):
+        prompt = messages[-1]['content']
+        seen.append(prompt)
+        if len(seen) == 1:
+            return json.dumps({'ly_do': 'mốc kế hoạch', 'la_viec': False, 'han': False})
+        return json.dumps({'ly_do': 'mốc trong kế hoạch là việc', 'la_viec': True, 'han': True})
+
+    real = llm.generate_text
+    llm.generate_text = fake
+    try:
+        counts = {}
+        pending = asyncio.run(check.check_delta('pt', StateDelta(hang_muc_moi=[sign]), readable, {'m1': 'msg:a'}, {},
+                                                '2026-12-01', counts, []))
+    finally:
+        llm.generate_text = real
+    assert pending == [] and len(seen) == 2 and sign.han == '2027-01-15'
+    assert counts['kiem_tra_viec_hoi_lai_giu'] == 1
+
+
+def test_a_change_of_progress_alone_gets_the_status_the_message_reports():
+    # pentest M9 "cập nhật trạng thái task đang thực hiện 50%" written as progress 50 only: left "not started".
+    readable = _one_message('cập nhật trạng thái task đang thực hiện 50%')
+    item = WorkItem(id='h1', ten='Hoàn thiện hồ sơ kỹ thuật', trang_thai='chua_bat_dau')
+    delta = _changes(ItemChange(id='h1', tien_do=50, nguon=['m1']))
+    real = llm.generate_text
+    llm.generate_text = _batch_fake({'Việc đang có: Hoàn thiện': {'ly_do': '', 'cung_viec': True},
+                                     'cập nhật việc đang có': {'ly_do': '', 'tien_do': True, 'trang_thai_tin': 'dang_lam',
+                                                               'cau_trang_thai': 'task đang thực hiện 50%'}}, [])
+    try:
+        asyncio.run(check.check_delta('pt', delta, readable, {'m1': 'msg:a'}, {'h1': item}, '2026-12-01', {}, []))
+    finally:
+        llm.generate_text = real
+    assert [(c.tien_do, c.trang_thai) for c in delta.cap_nhat] == [(50, 'dang_lam')]
 
 
 def test_changes_are_asked_which_item_together_then_their_values_together():
@@ -676,6 +720,19 @@ def test_a_done_is_asked_again_alone_with_its_sentence():
     again = seen[-1]
     assert '«Khách hàng đã được ký công văn' in again and 'Ngày 04/12 công văn sẽ được gửi' in again
     assert sent.trang_thai == 'dang_lam' and counts['kiem_tra_bac_xong'] == 1
+    # Said done, but with a part of the work the message leaves for later, copied from it: under way.
+    sent.trang_thai = 'hoan_thanh'
+    llm.generate_text = _batch_fake({'=== D1': {'D1': {'ly_do': 'đã ký', 'xong': True, 'trang_thai': '',
+                                                       'con_lai': 'Ngày 04/12 công văn sẽ được gửi'}},
+                                     '- Việc: Phát hành': {'ly_do': '', 'la_viec': True, 'trang_thai': True,
+                                                           'cau_trang_thai': 'Khách hàng đã được ký công văn triển khai 160 đơn vị'}},
+                                    [])
+    try:
+        asyncio.run(check.check_delta('cahn', StateDelta(hang_muc_moi=[sent]), readable, {'m1': 'msg:a'}, {},
+                                      '2026-12-03', {}, []))
+    finally:
+        llm.generate_text = real
+    assert sent.trang_thai == 'dang_lam'
 
 
 def test_done_is_kept_only_with_a_sentence_of_the_messages_saying_so():

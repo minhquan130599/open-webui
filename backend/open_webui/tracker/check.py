@@ -385,9 +385,12 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
     if entry.trang_thai:
         lines.append(f'- Trạng thái: {STATUS_WORDS.get(entry.trang_thai, entry.trang_thai)}  → trang_thai')
         keys.append('trang_thai')
+    if entry.trang_thai or item is None or entry.tien_do is not None:
         # The status the messages do report for this work, with the sentence that says it, copied: used when the
         # proposed one is wrong (cahn26124: "done" rejected left a test install half done "not started"); code checks
-        # the sentence is in the messages (_done_written). A "done" is kept only with such a sentence too.
+        # the sentence is in the messages (_done_written). A "done" is kept only with such a sentence too. Asked too
+        # when no status is proposed for new work or a change of progress: "đang thực hiện 50%" written as progress
+        # alone left the work "not started" at 50% (pentest M9).
         lines.append('- Trạng thái của chính việc này theo các tin nguồn (chua_bat_dau / dang_lam / bi_chan / tam_dung / '
                      'hoan_thanh; rỗng nếu tin không nói)  → trang_thai_tin')
         lines.append('- Câu trong tin nguồn báo trạng thái đó của chính việc này, chép nguyên văn (rỗng nếu không có)  '
@@ -491,8 +494,9 @@ DONE_PROMPT = """Kênh dự án "{channel}". Mỗi mục dưới đây là một
 {blocks}
 </du_lieu>
 Với từng mục, xét riêng: câu đó có báo CHÍNH việc này đã xong không? Câu kế hoạch, câu nói việc đã chuẩn bị, đã có một
-bước trước, hay sẽ làm vào ngày sau, câu báo một việc khác xong thì không. Nếu chưa xong, "trang_thai" là trạng thái tin
-báo cho việc này (chua_bat_dau / dang_lam / bi_chan / tam_dung), rỗng nếu tin không nói.
+bước trước, hay sẽ làm vào ngày sau, câu báo một việc khác xong thì không. "con_lai": câu trong tin nói một phần của
+chính việc này còn chưa làm hay sẽ làm sau, chép nguyên văn; rỗng nếu không có. Nếu chưa xong, "trang_thai" là trạng
+thái tin báo cho việc này (chua_bat_dau / dang_lam / bi_chan / tam_dung), rỗng nếu tin không nói.
 Trả về đúng một JSON có đủ các mục {labels}, viết lý do trước: {shape}"""
 DONE_PER_CALL = 6
 
@@ -516,20 +520,26 @@ async def _confirm_done(channel: str, claims: list, readable: dict, counts: dict
             blocks.append(f'=== {label} ===\nViệc: {name}\nCâu: «{sentence}»'
                           + (f'\nTin: {_line(message, tz, SOURCE_CHARS)}' if message is not None else ''))
         one = {'type': 'object', 'properties': {
-            'ly_do': {'type': 'string'}, 'xong': {'type': 'boolean'},
+            'ly_do': {'type': 'string'}, 'xong': {'type': 'boolean'}, 'con_lai': {'type': 'string'},
             'trang_thai': {'type': 'string', 'enum': ['', 'chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung']}},
-            'required': ['ly_do', 'xong', 'trang_thai'], 'additionalProperties': False}
+            'required': ['ly_do', 'xong', 'con_lai', 'trang_thai'], 'additionalProperties': False}
         schema = {'type': 'object', 'properties': {l: one for l in labels}, 'required': labels, 'additionalProperties': False}
-        shape = '{' + ', '.join(f'"{l}": {{"ly_do": "dưới 15 từ", "xong": true|false, "trang_thai": "... hoặc rỗng"}}'
-                                for l in labels) + '}'
+        shape = '{' + ', '.join(f'"{l}": {{"ly_do": "dưới 15 từ", "xong": true|false, "con_lai": "câu chép nguyên văn hoặc '
+                                f'rỗng", "trang_thai": "... hoặc rỗng"}}' for l in labels) + '}'
         answer = await _ask_json(DONE_PROMPT.format(channel=channel, blocks='\n'.join(blocks), labels=', '.join(labels),
                                                     shape=shape), schema, 120 * len(chunk) + 100)
         for label, (entry, name, refs, sentence) in zip(labels, chunk):
             given = (answer or {}).get(label)
-            if not isinstance(given, dict) or not _denied(given, 'xong'):
+            if not isinstance(given, dict):
+                continue
+            # A part of the work the message leaves for later, copied from it (cahn26124 M17: signed, "Ngày 04/12 công
+            # văn sẽ được gửi"): the work is under way, not done. Kept only when that sentence is in the messages.
+            left = _done_written(given.get('con_lai'), refs, readable)
+            if not _denied(given, 'xong') and not left:
                 continue
             said = str(given.get('trang_thai') or '').strip().lower()
-            entry.trang_thai = said if said in REPORTED_STATUSES and said != 'hoan_thanh' else None
+            entry.trang_thai = (said if said in REPORTED_STATUSES and said != 'hoan_thanh'
+                                else 'dang_lam' if left else None)
             counts['kiem_tra_bac_xong'] = counts.get('kiem_tra_bac_xong', 0) + 1
             record.append({'de_xuat': name, 'nguon': refs, 'xong': given})
 
@@ -776,7 +786,12 @@ async def check_delta(
         if entry.trang_thai == 'hoan_thanh' and 'trang_thai' in (answer or {}):
             done_claims.append((entry, name, refs, str(answer.get('cau_trang_thai') or '')))
 
-    def settle_new(entry, refs, keys, answer) -> None:
+    denied: list = []  # (entry, refs, keys, answer) of new work judged not work, asked again alone
+
+    def settle_new(entry, refs, keys, answer, again: bool = True) -> None:
+        if _denied(answer, 'la_viec') and again:
+            denied.append((entry, refs, keys, answer))
+            return
         if _denied(answer, 'la_viec'):
             drop_new.add(id(entry))
             owners = list(entry.giao_cho.ten) if entry.giao_cho else []
@@ -818,6 +833,23 @@ async def check_delta(
     for entry, item, refs, keys, answer in await ask_all([(new, None) for new in become_new]):
         if note(entry, item, refs, answer):
             settle_new(entry, refs, keys, answer)
+
+    # "Not work" takes work out of the progress: asked once more alone, with the sender's earlier messages (in a batch
+    # of four, plan milestones of pentest M7 "dự kiến 20/12 mở thầu, giữa tháng 1 ký hợp đồng" were judged not work
+    # against the rule). Kept out only when the second answer says so too.
+    async def ask_again(entry, refs) -> Optional[dict]:
+        sender = readable[refs[0]].user_name if refs else ''
+        lines, keys = _questions(entry, None, sender)
+        return await _ask(_single_prompt(channel, _Question(0, refs, '', lines, keys, context=True), readable), keys)
+
+    seconds = await asyncio.gather(*(ask_again(entry, refs) for entry, refs, _, _ in denied))
+    for (entry, refs, keys, answer), second in zip(denied, seconds):
+        if second is not None and _confirmed(second, 'la_viec'):
+            record.append({'de_xuat': entry.ten, 'nguon': refs, 'hoi_lai_la_viec': second})
+            counts['kiem_tra_viec_hoi_lai_giu'] = counts.get('kiem_tra_viec_hoi_lai_giu', 0) + 1
+            settle_new(entry, refs, [k for k in keys if k in second or k not in OPTIONAL_KEYS], second, again=False)
+        else:
+            settle_new(entry, refs, keys, answer, again=False)
 
     await _confirm_done(channel, [c for c in done_claims if id(c[0]) not in drop_new], readable, counts, record)
 
