@@ -273,7 +273,7 @@ def test_the_values_of_a_change_are_judged_on_the_message_alone():
         asyncio.run(check.check_delta('m', delta, readable, {'m1': 'msg:a'}, {'e1': item}, '2026-12-05', counts, record))
     finally:
         llm.generate_text = real
-    identity, values = prompts
+    identity, values = [p for p in prompts if "=== D1" not in p]  # the done asked again comes after
     assert '12/40' in identity and '→ cung_viec' in identity and '→ trang_thai' not in identity
     assert '12/40' not in values and '→ trang_thai' in values and '→ tien_do' in values
     assert (delta.cap_nhat[0].trang_thai, delta.cap_nhat[0].tien_do) == ('hoan_thanh', 100)
@@ -573,7 +573,7 @@ def test_changes_are_asked_which_item_together_then_their_values_together():
                                       '2026-12-01', {}, []))
     finally:
         llm.generate_text = real
-    identity, values = seen
+    identity, values = [p for p in seen if "=== D1" not in p]  # the done asked again comes after
     assert identity.count('=== P') == 2 and 'cài 3 máy' in identity
     assert '=== P' not in values and 'cài 3 máy' not in values  # one change left: asked alone, without the details
     assert [(c.id, c.trang_thai) for c in delta.cap_nhat] == [('s1', 'hoan_thanh')]
@@ -648,11 +648,34 @@ def test_a_step_of_a_plan_sent_again_in_the_same_batch_joins_the_step_of_the_fir
         llm.generate_text = real
     twin_prompts = [p for p in seen if '→ trung_voi' in p]
     # Only work of earlier messages is offered, with the message that wrote it; the first step is asked about nothing.
-    assert any('[moi1] PH04 phát hành' in p and 'Kế hoạch 23/11' in p for p in twin_prompts)
+    asked = next(p for p in twin_prompts if 'Việc mới: Khách hàng hành' in p)
+    assert '[moi1] PH04 phát hành' in asked and '· ghi từ tin m6' in asked and asked.count('Kế hoạch 23/11') == 1
     assert not any('Việc mới: PH04' in p for p in twin_prompts)
     assert [n.ten for n in delta.hang_muc_moi] == ['PH04 phát hành công văn gửi 160 đơn vị', 'Theo dõi các máy được cài']
     assert (first.nguon, first.han, first.trang_thai) == (['m6', 'm15'], '2026-12-05', 'dang_lam')
     assert other.han == '2026-11-22' and counts['kiem_tra_trung_viec_moi'] == 1
+
+
+def test_a_done_is_asked_again_alone_with_its_sentence():
+    # cahn26124 M17: "Khách hàng đã được ký công văn…" kept as the công văn sent, though it is sent on 04/12.
+    text = 'Khách hàng đã được ký công văn triển khai 160 đơn vị. Ngày 04/12 công văn sẽ được gửi'
+    readable = _one_message(text)
+    sent = NewItem(ten='Phát hành công văn gửi 160 đơn vị', trang_thai='hoan_thanh', nguon=['m1'])
+    seen = []
+    real = llm.generate_text
+    llm.generate_text = _batch_fake({'=== D1': {'D1': {'ly_do': 'mới ký, 04/12 mới gửi', 'xong': False, 'trang_thai': 'dang_lam'}},
+                                     '- Việc: Phát hành': {'ly_do': '', 'la_viec': True, 'trang_thai': True,
+                                                           'cau_trang_thai': 'Khách hàng đã được ký công văn triển khai 160 đơn vị'}},
+                                    seen)
+    try:
+        counts = {}
+        asyncio.run(check.check_delta('cahn', StateDelta(hang_muc_moi=[sent]), readable, {'m1': 'msg:a'}, {},
+                                      '2026-12-03', counts, []))
+    finally:
+        llm.generate_text = real
+    again = seen[-1]
+    assert '«Khách hàng đã được ký công văn' in again and 'Ngày 04/12 công văn sẽ được gửi' in again
+    assert sent.trang_thai == 'dang_lam' and counts['kiem_tra_bac_xong'] == 1
 
 
 def test_done_is_kept_only_with_a_sentence_of_the_messages_saying_so():

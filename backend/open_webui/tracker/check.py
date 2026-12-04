@@ -26,7 +26,7 @@ What a message means stays the model's call; code only reads the answers and che
 import asyncio
 import datetime
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 from open_webui.tracker import llm
@@ -282,6 +282,7 @@ class _Question:
     lines: list
     keys: list
     context: bool = False
+    shown: list = field(default_factory=list)  # other messages shown with the asked ones (the twins' messages)
 
 
 def _context_refs(refs: list[str], readable: dict) -> list[str]:
@@ -298,7 +299,8 @@ def _context_refs(refs: list[str], readable: dict) -> list[str]:
 
 def _single_prompt(channel: str, question: _Question, readable: dict) -> str:
     before = _context_block(question.refs, readable) if question.context else ''
-    return CHECK_PROMPT.format(channel=channel, messages=before + _message_block(question.refs, readable),
+    refs = sorted(set(question.refs) | set(question.shown), key=lambda r: (readable[r].created_at, r))
+    return CHECK_PROMPT.format(channel=channel, messages=before + _message_block(refs, readable),
                                target=question.target, proposal='\n'.join(question.lines),
                                keys=', '.join(KEY_HELP[k] for k in question.keys))
 
@@ -307,7 +309,7 @@ def _batch_prompt(channel: str, chunk: list[_Question], readable: dict) -> tuple
     """The prompt and the answer schema for several proposals: {"P1": {...}, "P2": {...}}."""
     shown: set = set()
     for question in chunk:
-        shown |= set(question.refs)
+        shown |= set(question.refs) | set(question.shown)
         if question.context:
             shown |= set(_context_refs(question.refs, readable))
     order = sorted(shown, key=lambda r: (readable[r].created_at, r))
@@ -483,6 +485,55 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
         counts[f'kiem_tra_bo_{key}'] = counts.get(f'kiem_tra_bo_{key}', 0) + 1
 
 
+DONE_PROMPT = """Kênh dự án "{channel}". Mỗi mục dưới đây là một việc, một câu trong tin nhắn được cho là báo việc đó
+đã xong, và tin chứa câu đó.
+<du_lieu>
+{blocks}
+</du_lieu>
+Với từng mục, xét riêng: câu đó có báo CHÍNH việc này đã xong không? Câu kế hoạch, câu nói việc đã chuẩn bị, đã có một
+bước trước, hay sẽ làm vào ngày sau, câu báo một việc khác xong thì không. Nếu chưa xong, "trang_thai" là trạng thái tin
+báo cho việc này (chua_bat_dau / dang_lam / bi_chan / tam_dung), rỗng nếu tin không nói.
+Trả về đúng một JSON có đủ các mục {labels}, viết lý do trước: {shape}"""
+DONE_PER_CALL = 6
+
+
+async def _confirm_done(channel: str, claims: list, readable: dict, counts: dict, record: list) -> None:
+    """Each "done" the check kept, asked once more alone with the sentence it quoted: in a batch of proposals the
+    check took "Khách hàng đã được ký công văn…; ngày 04/12 công văn sẽ được gửi" as the công văn sent (cahn26124).
+    Not confirmed: the status the answer gives instead (not done), else none (the item keeps its own / not started).
+    An answer that cannot be read leaves the done as it was."""
+    from open_webui.tracker.config import TRACKER_TIMEZONE
+    from open_webui.tracker.prompts import get_tz
+
+    tz = get_tz(TRACKER_TIMEZONE)
+    for start in range(0, len(claims), DONE_PER_CALL):
+        chunk = claims[start : start + DONE_PER_CALL]
+        blocks, labels = [], [f'D{k}' for k in range(1, len(chunk) + 1)]
+        for label, (entry, name, refs, sentence) in zip(labels, chunk):
+            message = next((readable[r] for r in refs if r in readable and sentence
+                            and ' '.join(sentence.split())[:40] in ' '.join((readable[r].content or '').split())),
+                           readable[refs[0]] if refs and refs[0] in readable else None)
+            blocks.append(f'=== {label} ===\nViệc: {name}\nCâu: «{sentence}»'
+                          + (f'\nTin: {_line(message, tz, SOURCE_CHARS)}' if message is not None else ''))
+        one = {'type': 'object', 'properties': {
+            'ly_do': {'type': 'string'}, 'xong': {'type': 'boolean'},
+            'trang_thai': {'type': 'string', 'enum': ['', 'chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung']}},
+            'required': ['ly_do', 'xong', 'trang_thai'], 'additionalProperties': False}
+        schema = {'type': 'object', 'properties': {l: one for l in labels}, 'required': labels, 'additionalProperties': False}
+        shape = '{' + ', '.join(f'"{l}": {{"ly_do": "dưới 15 từ", "xong": true|false, "trang_thai": "... hoặc rỗng"}}'
+                                for l in labels) + '}'
+        answer = await _ask_json(DONE_PROMPT.format(channel=channel, blocks='\n'.join(blocks), labels=', '.join(labels),
+                                                    shape=shape), schema, 120 * len(chunk) + 100)
+        for label, (entry, name, refs, sentence) in zip(labels, chunk):
+            given = (answer or {}).get(label)
+            if not isinstance(given, dict) or not _denied(given, 'xong'):
+                continue
+            said = str(given.get('trang_thai') or '').strip().lower()
+            entry.trang_thai = said if said in REPORTED_STATUSES and said != 'hoan_thanh' else None
+            counts['kiem_tra_bac_xong'] = counts.get('kiem_tra_bac_xong', 0) + 1
+            record.append({'de_xuat': name, 'nguon': refs, 'xong': given})
+
+
 def _first_time(entry, readable: dict):
     """When the first message that wrote this new work was sent (None when none was read in this call)."""
     times = [readable[r].created_at for r in entry.nguon if r in readable]
@@ -638,13 +689,16 @@ async def check_delta(
             if shown or earlier:
                 spec['twins'] = {i.id for i in shown}
                 spec['new_twins'] = {label_of[id(i)]: i for i in earlier}
-                asked = {readable[r].id for r in spec['refs']}
+                # Named with the messages that wrote them (shown once above, not copied under each one: a long plan
+                # copied twice under one proposal of four, the model answered about another proposal, cahn26124).
+                their_refs = [[r for r in i.nguon if r in readable] for i in earlier]
                 target = 'Các việc đang có gần giống việc mới (mã trong ngoặc vuông):\n' + ''.join(
                     _item_identity(i, [], set()).replace('Việc đang có:', f'[{i.id}]', 1) for i in shown) + ''.join(
-                    _item_identity(i, [readable[r] for r in i.nguon if r in readable], asked)
-                    .replace('Việc đang có:', f'[{label_of[id(i)]}]', 1) for i in earlier)
+                    _item_identity(i, [], set()).replace('Việc đang có:', f'[{label_of[id(i)]}]', 1)
+                    + f'  · ghi từ tin {", ".join(refs)}\n' for i, refs in zip(earlier, their_refs))
+                spec['shown'] = sorted({r for refs in their_refs for r in refs} - set(spec['refs']))
                 first.append(_Question(n, spec['refs'], target, [f'- Việc mới: {entry.ten}  → trung_voi'], ['trung_voi'],
-                                       context=True))
+                                       context=True, shown=spec.get('shown') or []))
         # The values of new work do not wait for round 1: asked in the same calls (no item is shown with them).
         new_values = [_Question(NEW_OFFSET + n, s['refs'], '', s['lines'], s['keys'])
                       for n, s in enumerate(specs) if s['item'] is None]
@@ -716,6 +770,12 @@ async def check_delta(
     unclear: dict[tuple, list] = {}  # source messages -> the items they might change
     rejected: dict[tuple, list] = {}  # source messages -> the changes judged not about their item
 
+    done_claims: list = []  # (entry, name, refs, sentence) of each "done" kept by the check
+
+    def keep_done(entry, name, refs, answer) -> None:
+        if entry.trang_thai == 'hoan_thanh' and 'trang_thai' in (answer or {}):
+            done_claims.append((entry, name, refs, str(answer.get('cau_trang_thai') or '')))
+
     def settle_new(entry, refs, keys, answer) -> None:
         if _denied(answer, 'la_viec'):
             drop_new.add(id(entry))
@@ -726,6 +786,7 @@ async def check_delta(
             counts['kiem_tra_khong_phai_viec'] = counts.get('kiem_tra_khong_phai_viec', 0) + 1
             return
         _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
+        keep_done(entry, entry.ten, refs, answer)
 
     for entry, item, refs, keys, answer in await ask_all(todo, look_for_twins=True):
         if not note(entry, item, refs, answer):
@@ -750,12 +811,15 @@ async def check_delta(
                 counts['kiem_tra_khong_ro_viec'] = counts.get('kiem_tra_khong_ro_viec', 0) + 1
             continue
         _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
+        keep_done(entry, entry.ten or item.ten, refs, answer)
         recorded.update(refs)
 
     # Work named on a wrong item, asked about as new work.
     for entry, item, refs, keys, answer in await ask_all([(new, None) for new in become_new]):
         if note(entry, item, refs, answer):
             settle_new(entry, refs, keys, answer)
+
+    await _confirm_done(channel, [c for c in done_claims if id(c[0]) not in drop_new], readable, counts, record)
 
     # New work the check says is new work of an earlier message (a plan sent again): one item, its checked values.
     folded = _join_same_new(delta.hang_muc_moi, same_new, drop_new, readable)
