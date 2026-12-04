@@ -97,6 +97,17 @@ Chỉ trả về các nhóm và số có ở trên. Trả về đúng một JSON
 {{"phu_trach": {{"1": ["..."]}}, "trang_thai": {{"1": "dang_lam"}}, "tien_do": {{"1": 60}}, "han": {{"1": "2026-12-05"}}}}"""
 
 
+ONE_COLUMN_PROMPT = """File bảng tính "{name}", sheet "{sheet}"; mỗi dòng dữ liệu là một việc. Các cột sau đều được
+đọc là cột ghi {what} của việc (tiêu đề cột và vài giá trị):
+{columns}
+Cột nào ghi {what} của chính việc trên dòng? Chọn đúng một cột; không cột nào ghi điều đó thì để rỗng.
+Trả về đúng một JSON: {{"ly_do": "một câu", "cot": "chữ cái của cột hoặc rỗng"}}"""
+ONE_COLUMN_ROLES = {  # roles a row has one value of: with several columns, the first filled cell used to win
+    'trang_thai': 'trạng thái thực hiện', 'han': 'hạn phải xong', 'tien_do': 'mức hoàn thành',
+}
+ONE_COLUMN_SAMPLES = 4
+
+
 Ask = Callable[[str, int], Awaitable[dict]]
 
 
@@ -144,9 +155,43 @@ async def structure(name: str, sheet: str, rows: list[tuple[int, list[str]]], fi
     first = first_data
     if not first and str(answer.get('dong_du_lieu_dau') or '').strip().isdigit():
         first = int(str(answer['dong_du_lieu_dau']).strip())
+    await _one_column_each(name, sheet, rows, first, roles, ask)
     doc = answer.get('doc') if need_doc else None
     return {'doc': doc if isinstance(doc, bool) else None, 'first': first, 'roles': roles,
             'why': str(answer.get('ly_do') or '')[:200]}
+
+
+async def _one_column_each(name: str, sheet: str, rows: list[tuple[int, list[str]]], first: Optional[int], roles: dict,
+                           ask: Ask) -> None:
+    """A row has one status, one deadline, one percent. When the structure gives a role to several columns (bd2-sibca:
+    "Stage hiện tại" = "Opp", "Trạng thái", "Cảnh báo tiến độ" all trang_thai, and "Opp" read as under way won on
+    every row), the model is shown those columns (header and a few values) and says which one holds it; the others
+    are left out (khac). An answer naming none of them leaves the roles as they were."""
+    from open_webui.file_pipeline.tables import column_letter
+
+    start = first or 1
+    for kind, what in ONE_COLUMN_ROLES.items():
+        letters = sorted((k for k, v in roles.items() if v == kind), key=lambda k: (len(k), k))
+        if len(letters) < 2:
+            continue
+        blocks = []
+        for letter in letters:
+            header = [' '.join((r[i] or '').split()) for n, r in rows if n < start
+                      for i in range(len(r)) if column_letter(i) == letter and (r[i] or '').strip()][-2:]
+            values: list[str] = []
+            for n, r in rows:
+                for i in range(len(r)):
+                    text = ' '.join((r[i] or '').split())[:80]
+                    if n >= start and column_letter(i) == letter and text and text not in values:
+                        values.append(text)
+            blocks.append(f'- cột {letter}: tiêu đề "{" / ".join(header) or "(không có)"}"; giá trị: '
+                          + ', '.join(f'"{v}"' for v in values[:ONE_COLUMN_SAMPLES]))
+        answer = await ask(ONE_COLUMN_PROMPT.format(name=name, sheet=sheet, what=what, columns='\n'.join(blocks)), 300)
+        chosen = str((answer or {}).get('cot') or '').strip().upper()
+        if chosen in letters:
+            for letter in letters:
+                if letter != chosen:
+                    roles[letter] = 'khac'
 
 
 async def read_sheet(
