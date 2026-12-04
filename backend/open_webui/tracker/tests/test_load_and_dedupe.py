@@ -113,3 +113,10 @@ def test_without_embeddings_pairs_come_from_shared_words(monkeypatch):
              WorkItem(id='c', ten='Báo giá license')]
     pairs = asyncio.run(dedupe.candidate_pairs(items))
     assert [(x.id, y.id) for x, y in pairs] == [('a', 'b')]
+
+
+def test_work_done_in_the_last_week_is_looked_over_too():
+    open_item = WorkItem(id='a', ten='Gửi công văn', trang_thai='dang_lam')
+    recent = WorkItem(id='b', ten='Phát hành công văn', trang_thai='hoan_thanh', hoan_thanh_luc='2026-12-01')
+    old = WorkItem(id='c', ten='Phát hành công văn đợt 1', trang_thai='hoan_thanh', hoan_thanh_luc='2026-11-01')
+    assert [dedupe._recent(i, '2026-12-04') for i in (open_item, recent, old)] == [True, True, False]

@@ -47,9 +47,9 @@ Một số dòng phía sau:
 {rows}
 </dong>
 {doc_question}- "dong_du_lieu_dau": dòng dữ liệu đầu tiên (dòng sau tiêu đề; các dòng phía trên là tiêu đề và thông tin đầu trang).
-- "cot": mỗi cột (theo chữ cái) chứa gì? Chọn một: ten_viec (tên / nội dung việc), doi_tuong (dự án, khách hàng, đơn
-  vị, tỉnh, sản phẩm mà việc của dòng thuộc về, khi cột tên việc không ghi), vuong_mac (khó khăn, vướng mắc, rủi ro
-  của việc), phu_trach (người hoặc nhóm trong
+- "cot": mỗi cột (theo chữ cái) chứa gì? Chọn một: ten_viec (nội dung việc phải làm hay đang làm, nêu hành động),
+  doi_tuong (dự án, khách hàng, gói thầu, đơn vị, tỉnh, sản phẩm mà việc của dòng thuộc về; cột chỉ ghi tên dự án hay
+  khách hàng là doi_tuong, không phải ten_viec), vuong_mac (khó khăn, vướng mắc, rủi ro của việc), phu_trach (người hoặc nhóm trong
   công ty được giao làm), phoi_hop (người / đơn vị phối hợp, hỗ trợ), lien_he (người liên hệ, đầu mối phía khách hàng /
   đối tác, thường đi kèm số điện thoại, email, Zalo), duyet (người duyệt, người yêu cầu, người giao), han (hạn phải
   xong), ngay_khac (ngày bắt đầu, ngày gửi, ngày cập nhật, ngày sinh), trang_thai (trạng thái), tien_do (phần trăm /

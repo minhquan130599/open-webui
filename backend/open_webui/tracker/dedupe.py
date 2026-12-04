@@ -1,6 +1,6 @@
 """Once a day, the open items of a channel are looked over for the same work written twice.
 
-The same work can come in as two items over days: a plan sent again in other words, a daily report and the monthly
+The same work can come in as two items over days (open, or done in the last week): a plan sent again in other words, a daily report and the monthly
 plan naming one task differently, a message and a file row read in different runs. Each update only sees the items
 close to its own messages; this pass looks at the whole list. Closeness (the embedding model, else shared words) only
 picks the pairs worth asking; the model says, pair by pair, whether the two are one piece of work, with what each item
@@ -124,9 +124,27 @@ def merge(keep, drop) -> None:
     keep.cap_nhat_luc = max(keep.cap_nhat_luc or '', drop.cap_nhat_luc or '') or None
 
 
-async def review(channel: str, state, counts: dict, answers: list) -> set[str]:
-    """Merge the open items the model says are one piece of work; returns the ids merged away."""
-    items = [i for i in state.hang_muc if i.trang_thai != 'hoan_thanh']
+DONE_DAYS = 7  # work done within this many days is looked over too: the same work recorded twice is often closed twice
+
+
+def _recent(item, today: Optional[str]) -> bool:
+    import datetime
+
+    if item.trang_thai != 'hoan_thanh':
+        return True
+    if not today or not item.hoan_thanh_luc:
+        return False
+    try:
+        done = datetime.date.fromisoformat(item.hoan_thanh_luc[:10])
+        return (datetime.date.fromisoformat(today[:10]) - done).days <= DONE_DAYS
+    except ValueError:
+        return False
+
+
+async def review(channel: str, state, counts: dict, answers: list, today: Optional[str] = None) -> set[str]:
+    """Merge the items the model says are one piece of work (open ones, and work done in the last DONE_DAYS days);
+    returns the ids merged away."""
+    items = [i for i in state.hang_muc if _recent(i, today)]
     pairs = await candidate_pairs(items)
     if not pairs:
         return set()

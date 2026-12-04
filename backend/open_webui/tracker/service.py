@@ -1547,7 +1547,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         # Once a day, the whole list is looked over for the same work written twice (dedupe.py).
         if TRACKER_DEDUPE_DAILY and (state.ra_trung_luc or '') < today and len(state.hang_muc) > 1:
             deduping = time.monotonic()
-            merged_away |= await dedupe.review(channel.name, state, counts, answers)
+            merged_away |= await dedupe.review(channel.name, state, counts, answers, today)
             state.ra_trung_luc = today
             llm.note_time('ra_trung', time.monotonic() - deduping)
         pending += _drop_ai_tasks(state, old_state, candidates, await _ai_names(candidates), today)

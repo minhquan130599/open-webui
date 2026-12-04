@@ -72,6 +72,10 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
   "chưa bắt đầu". Tin ghi trạng thái và % mâu thuẫn nhau ("Chưa bắt đầu - 100%") thì theo con số: 100% là hoàn
   thành, 0% là chưa bắt đầu, ở giữa là đang làm. Trạng thái, tiến độ tin báo cho một phần của việc (một bước, một
   hạng mục con tin gọi tên riêng) không phải trạng thái, tiến độ của cả việc.
+- Hoàn thành chỉ đúng khi trong các tin nguồn có câu báo chính việc này đã xong (hoặc báo một kết quả chỉ có khi việc
+  đã xong). Câu kế hoạch, câu nói việc đã chuẩn bị, đã ký hay sẽ làm vào ngày sau, câu báo một việc khác hay bước khác
+  xong, không làm việc này hoàn thành. Việc theo dõi, hỗ trợ kéo dài chỉ hoàn thành khi tin nói việc đó đã kết thúc;
+  tin báo vẫn còn lỗi, còn vướng thì việc chưa xong.
 - Trùng việc (trung_voi): việc mới đề xuất chính là một việc đang có được liệt kê (cùng việc theo quy tắc trên, chỉ khác
   cách gọi hay có thêm hạn, trạng thái mới) thì ghi mã việc đó; cùng loại nhưng khác đối tượng, một lần khác, hay chỉ
   cùng dự án, cùng người thì để rỗng."""
