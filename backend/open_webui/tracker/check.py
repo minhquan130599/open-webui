@@ -783,7 +783,7 @@ async def check_delta(
         return True
 
     pending: list[dict] = []
-    drop_new, drop_changes, become_new = set(), set(), []
+    drop_new, drop_changes, become_new, split = set(), set(), [], []
     recorded: set = set()  # messages with a confirmed outcome (a confirmed change or a kept new item)
     unclear: dict[tuple, list] = {}  # source messages -> the items they might change
     rejected: dict[tuple, list] = {}  # source messages -> the changes judged not about their item
@@ -820,14 +820,9 @@ async def check_delta(
         if not _confirmed(answer, 'cung_viec'):
             drop_changes.add(id(entry))
             if entry.ten and entry.ten.strip() != item.ten.strip() and _denied(answer, 'cung_viec'):
-                # The update model named other work and wrote it on a listed item: that work, asked about as new
-                # work (its values were judged against the wrong item).
-                become_new.append(NewItem(
-                    ten=entry.ten, han=entry.han, han_gio=entry.han_gio, trang_thai=entry.trang_thai, tien_do=entry.tien_do,
-                    vuong_mac=entry.vuong_mac, nguon=list(entry.nguon), giao_cho=entry.giao_cho,
-                    ket_qua=entry.ket_qua, tiep_theo=entry.tiep_theo, dau_ra=entry.dau_ra, phoi_hop=list(entry.phoi_hop),
-                ))
-                counts['kiem_tra_tach_viec_moi'] = counts.get('kiem_tra_tach_viec_moi', 0) + 1
+                # The update model named other work and wrote it on a listed item: asked once more alone (below)
+                # before it becomes new work beside that item.
+                split.append((entry, item))
             else:
                 owners = list(entry.giao_cho.ten) if entry.giao_cho else []
                 rejected.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160], owners, item.id))
@@ -836,6 +831,31 @@ async def check_delta(
         _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
         keep_done(entry, entry.ten or item.ten, refs, answer)
         recorded.update(refs)
+
+    # "Another work" splits the change off its item as new work, beside it: asked once more alone first, as "not
+    # work" is (hcm-bd4-report-khcv: the to-do lines of M5 written on their items, "Xin chủ trương của PA05 Cà Mau" on
+    # "PC06 Cà Mau – EDR", judged other work in a batch of four, made ownerless twins of six items). Split only when
+    # the second answer says so too; confirmed, the change is checked as any other.
+    agains = await asyncio.gather(*(ask_all([(entry, item)]) for entry, item in split))
+    for (entry, item), again in zip(split, agains):
+        entry2, item2, refs, keys, answer = again[0]
+        if answer is not None and _confirmed(answer, 'cung_viec'):
+            note(entry2, item2, refs, answer)
+            record[-1]['hoi_lai_cung_viec'] = True
+            drop_changes.discard(id(entry))
+            counts['kiem_tra_cung_viec_hoi_lai_giu'] = counts.get('kiem_tra_cung_viec_hoi_lai_giu', 0) + 1
+            _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
+            keep_done(entry, entry.ten or item.ten, refs, answer)
+            recorded.update(refs)
+            continue
+        # The update model named other work and wrote it on a listed item: that work, asked about as new work (its
+        # values were judged against the wrong item).
+        become_new.append(NewItem(
+            ten=entry.ten, han=entry.han, han_gio=entry.han_gio, trang_thai=entry.trang_thai, tien_do=entry.tien_do,
+            vuong_mac=entry.vuong_mac, nguon=list(entry.nguon), giao_cho=entry.giao_cho,
+            ket_qua=entry.ket_qua, tiep_theo=entry.tiep_theo, dau_ra=entry.dau_ra, phoi_hop=list(entry.phoi_hop),
+        ))
+        counts['kiem_tra_tach_viec_moi'] = counts.get('kiem_tra_tach_viec_moi', 0) + 1
 
     # Work named on a wrong item, asked about as new work.
     for entry, item, refs, keys, answer in await ask_all([(new, None) for new in become_new]):

@@ -803,3 +803,34 @@ def test_a_status_short_of_done_may_be_quoted_from_another_message_of_the_batch_
     answer = {'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'hoan_thanh', 'cau_trang_thai': 'Đã cài thử tại PH04 1 máy'}
     check._drop_unconfirmed(done, answer, keys, {}, ['m1'], readable)
     assert done.trang_thai is None
+
+
+def test_a_change_said_to_be_other_work_is_split_off_only_when_asked_alone_says_so_too():
+    # hcm-bd4-report-khcv M5: to-do lines written on their items with the line as name, judged "other work" in a batch
+    # of four, became ownerless twins of six items. Asked alone, the same work: the change stays on its item.
+    change = ItemChange(id='i14', ten='Note lại tiến độ các deal đang follow – gửi trước 30/11', han='2026-11-30',
+                        nguon=['m2'])
+    delta = _changes(change)
+    calls = []
+
+    async def fake(messages, **kwargs):
+        prompt = messages[-1]['content']
+        calls.append(prompt)
+        if 'đổi tên thành' in prompt and len([c for c in calls if 'đổi tên thành' in c]) == 1:
+            return json.dumps({'ly_do': 'việc khác', 'cung_viec': False, 'ten': False})
+        if 'đổi tên thành' in prompt:
+            return json.dumps({'ly_do': 'cùng việc', 'cung_viec': True, 'ten': False})
+        return json.dumps({'ly_do': 'đúng', 'han': True})
+
+    real = llm.generate_text
+    llm.generate_text = fake
+    try:
+        counts = {}
+        asyncio.run(check.check_delta('bd2', delta, _readable(), {'m1': 'msg:a', 'm2': 'msg:b'}, {'i14': M14},
+                                      '2026-12-01', counts, []))
+    finally:
+        llm.generate_text = real
+    assert delta.hang_muc_moi == [] and len(delta.cap_nhat) == 1
+    kept = delta.cap_nhat[0]
+    assert kept.ten is None and kept.han == '2026-11-30'  # the rename is not confirmed; the deadline is
+    assert counts['kiem_tra_cung_viec_hoi_lai_giu'] == 1 and 'kiem_tra_tach_viec_moi' not in counts
