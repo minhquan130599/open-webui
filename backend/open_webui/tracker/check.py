@@ -455,12 +455,15 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
             answer['trang_thai'] = False  # "done" without a sentence of the messages saying so
             counts['kiem_tra_xong_khong_co_cau'] = counts.get('kiem_tra_xong_khong_co_cau', 0) + 1
         said = str(answer.get('trang_thai_tin') or '').strip().lower()
-        if not _confirmed(answer, 'trang_thai') and said in REPORTED_STATUSES and said != entry.trang_thai and quoted:
-            # The status the messages report, with the sentence saying it: kept instead of the wrong one.
-            answer['trang_thai_de_xuat'] = entry.trang_thai
-            entry.trang_thai = said
+        if not _confirmed(answer, 'trang_thai') and said in REPORTED_STATUSES and quoted:
+            # The status the messages report, with the sentence saying it: kept instead of the wrong one, and kept when
+            # it is the proposed one (an answer saying "false" while quoting the sentence that reports exactly that
+            # status contradicts itself; a "done" kept this way is still asked alone, _confirm_done).
+            if said != entry.trang_thai:
+                answer['trang_thai_de_xuat'] = entry.trang_thai
+                entry.trang_thai = said
+                counts['kiem_tra_sua_trang_thai'] = counts.get('kiem_tra_sua_trang_thai', 0) + 1
             answer['trang_thai'] = True
-            counts['kiem_tra_sua_trang_thai'] = counts.get('kiem_tra_sua_trang_thai', 0) + 1
     if 'nguoi' in keys and not _confirmed(answer, 'nguoi'):
         entry.giao_cho = None
         if isinstance(entry, NewItem):
@@ -845,6 +848,12 @@ async def check_delta(
     seconds = await asyncio.gather(*(ask_again(entry, refs) for entry, refs, _, _ in denied))
     for (entry, refs, keys, answer), second in zip(denied, seconds):
         if second is not None and _confirmed(second, 'la_viec'):
+            if not _done_written(second.get('cau_trang_thai'), refs, readable) and _done_written(
+                answer.get('cau_trang_thai'), refs, readable
+            ):
+                # The status sentence the first answer copied from the messages (code found it there) is not lost
+                # because the second answer, asked about the work, left it empty (pentest "đã mở thầu từ 1/12").
+                second = {**second, 'trang_thai_tin': answer.get('trang_thai_tin'), 'cau_trang_thai': answer.get('cau_trang_thai')}
             record.append({'de_xuat': entry.ten, 'nguon': refs, 'hoi_lai_la_viec': second})
             counts['kiem_tra_viec_hoi_lai_giu'] = counts.get('kiem_tra_viec_hoi_lai_giu', 0) + 1
             settle_new(entry, refs, [k for k in keys if k in second or k not in OPTIONAL_KEYS], second, again=False)

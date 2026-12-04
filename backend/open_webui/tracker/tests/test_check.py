@@ -774,3 +774,17 @@ def test_a_rejected_status_is_replaced_by_the_one_the_messages_report_with_its_s
     assert test.trang_thai == 'dang_lam' and guess.trang_thai is None
     assert counts['kiem_tra_sua_trang_thai'] == 1
     assert record[0]['kiem_tra'][0]['tra_loi']['trang_thai_de_xuat'] == 'hoan_thanh'
+
+
+def test_a_status_said_false_but_quoted_as_reported_is_kept():
+    # pentest "Mở thầu": an answer said "false" for the proposed status while copying the sentence that reports it.
+    readable = _one_message('Điều chỉnh lại thời gian mở thầu, không phải là 20/12 mà đã mở thầu từ 1/12.')
+    entry = NewItem(ten='Mở thầu', trang_thai='dang_lam', nguon=['m1'])
+    answer = {'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'dang_lam', 'cau_trang_thai': 'đã mở thầu từ 1/12'}
+    check._drop_unconfirmed(entry, answer, ['la_viec', 'trang_thai', 'trang_thai_tin', 'cau_trang_thai'], {}, ['m1'], readable)
+    assert entry.trang_thai == 'dang_lam' and answer['trang_thai'] is True
+    # Without a sentence of the messages it is not kept.
+    other = NewItem(ten='Mở thầu', trang_thai='dang_lam', nguon=['m1'])
+    answer = {'la_viec': True, 'trang_thai': False, 'trang_thai_tin': 'dang_lam', 'cau_trang_thai': ''}
+    check._drop_unconfirmed(other, answer, ['la_viec', 'trang_thai', 'trang_thai_tin', 'cau_trang_thai'], {}, ['m1'], readable)
+    assert other.trang_thai is None
