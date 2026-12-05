@@ -71,3 +71,26 @@ def test_work_found_by_the_second_look_becomes_new_work_of_that_message():
     assert items[0].han == '2026-11-27' and items[0].giao_cho.ten == ['Long', 'Thủy']
     assert items[1].han is None and items[1].giao_cho is None
     assert service.second_look_items({}, 'm1') == []
+
+
+def test_messages_shown_after_it_that_complete_the_work_are_its_sources():
+    # bd2-sibca M8 request + M9 "deadline: 12g ngày 27/11/2026" from the same sender: the second look is shown M9 and
+    # names it; M9 becomes a source, so the check reads the deadline there. Only ids it was shown are kept.
+    answer = {'viec': [
+        {'ten': 'Update báo cáo công việc tuần', 'nguoi': ['Long'], 'han': '2026-11-27',
+         'tin_bo_sung': ['m9', 'm9', 'm8', 'm20', ' m10 ']},
+        {'ten': 'Update tiến độ dự án', 'tin_bo_sung': None},
+    ]}
+    items = service.second_look_items(answer, 'm8', ['m9', 'm10', 'm11'])
+    assert items[0].nguon == ['m8', 'm9', 'm10']
+    assert items[1].nguon == ['m8']
+    assert service.second_look_items(answer, 'm8')[0].nguon == ['m8']
+
+
+def test_the_second_look_prompt_shows_the_following_messages():
+    after = service.SECOND_LOOK_AFTER.format(ref='m8', lines='[m9] Dương lúc 2026-11-26 10:01: deadline: 12g ngày 27/11')
+    prompt = service.SECOND_LOOK_PROMPT.format(ref='m8', channel='c', sender='Dương', day='2026-11-26', text='x',
+                                               after=after, after_ids='"m9"')
+    assert 'deadline: 12g ngày 27/11' in prompt and '"tin_bo_sung": ["m9"]' in prompt
+    assert '{' not in service.SECOND_LOOK_PROMPT.format(ref='m1', channel='c', sender='s', day='d', text='t', after='',
+                                                        after_ids='').replace('{"', '').replace('{{', '')
