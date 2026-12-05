@@ -44,11 +44,11 @@ Thống kê các dòng: {stats}{notes}
 Một số dòng:
 {rows}
 </du_lieu>
-Trả về JSON: {{"type": "task_list|step_grid|kpi|test_cases|log|reference", "reason": "một câu", "ngay_goc": "chép đúng chữ ghi ngày, hoặc null", "ngay_bao_cao": "YYYY-MM-DD hoặc null"}}
+Trả về JSON: {{"type": "task_list|unfilled_frame|kpi|test_cases|log|reference", "reason": "một câu", "ngay_goc": "chép đúng chữ ghi ngày, hoặc null", "ngay_bao_cao": "YYYY-MM-DD hoặc null"}}
 "ngay_goc" / "ngay_bao_cao": ngày mà tệp báo cáo hay cập nhật tình hình (ngày báo cáo, ngày cập nhật, "BC ngày 02/12", ngày của bản kế hoạch), ghi trong tên tệp, các dòng hay tin gửi kèm; không phải hạn hay ngày làm của một việc. Không ghi ngày nào như vậy thì null.
-Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, để tham khảo) cho biết tệp có phải để theo dõi việc hay không, và được theo trước hình thức các dòng: tin nói tệp là dữ liệu tra cứu, tài liệu tham khảo, mẫu để dựa vào lập một kế hoạch / tài liệu khác, hay quy tắc cho trợ lý thì là reference (không phải step_grid), dù các dòng trông như danh sách việc; nhờ trợ lý đọc, phân tích hay tóm tắt tệp không nói gì về tệp là gì; còn task_list hay step_grid thì xét theo các dòng của tệp (một bảng tiến độ được cập nhật vẫn là step_grid nếu phần lớn dòng là bộ bước lặp lại chưa triển khai).
+Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, để tham khảo) cho biết tệp có phải để theo dõi việc hay không, và được theo trước hình thức các dòng: tin nói tệp là dữ liệu tra cứu, tài liệu tham khảo, mẫu để dựa vào lập một kế hoạch / tài liệu khác, hay quy tắc cho trợ lý thì là reference (không phải unfilled_frame), dù các dòng trông như danh sách việc; nhờ trợ lý đọc, phân tích hay tóm tắt tệp không nói gì về tệp là gì; còn task_list hay unfilled_frame thì xét theo các dòng của tệp (một bảng tiến độ được cập nhật vẫn là unfilled_frame nếu phần lớn dòng là bộ bước lặp lại chưa triển khai).
 - task_list: danh sách việc dự án cần làm / đang theo dõi (kế hoạch, tiến độ, phân công), phần lớn dòng là việc thật.
-- step_grid: khung dựng sẵn cùng một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP, nhiều tỉnh), phần lớn dòng chưa
+- unfilled_frame: khung dựng sẵn cùng một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP, nhiều tỉnh), phần lớn dòng chưa
   triển khai (chưa bắt đầu, chưa có ngày); chỉ một phần là việc thật.
 - kpi: chỉ tiêu, tiêu chí đánh giá. test_cases: kịch bản kiểm thử. log: nhật ký việc đã làm xong (phiếu hỗ trợ, sự cố đã xử lý).
 - reference: tài liệu, tệp mẫu, dữ liệu tra cứu."""
@@ -238,9 +238,11 @@ async def classify_file(
     )
     answer = await _ask(prompt, 400)
     kind = str(answer.get('type') or '').strip().lower()
-    # The model is asked for "step_grid", not "template": that word means "mẫu", and a plan sent as a sample to write
-    # another plan from (SOC Quảng Ninh, reference) was answered "template" with the reason "gửi làm mẫu".
-    kind = {'step_grid': 'template'}.get(kind, kind)
+    # The model is asked for "unfilled_frame", not "template": that word means "mẫu", and a plan sent as a sample to write
+    # another plan from (SOC Quảng Ninh, reference) was answered "template" with the reason "gửi làm mẫu". The name
+    # "step_grid" pulled the other way: any table of steps per object (KHCV plans, a customer follow list) was called
+    # one (ERR 040). The label names the definition's own test: a frame not filled in yet.
+    kind = {'unfilled_frame': 'template'}.get(kind, kind)
     # An unclear answer reads the rows (the second step still decides each one).
     result = {'type': kind if kind in KINDS else 'task_list', 'reason': _clip(answer.get('reason'), 300)}
     # The day the file reports on, kept only when the words it was read from are in the file name, its rows or the

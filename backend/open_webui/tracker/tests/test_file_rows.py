@@ -774,7 +774,7 @@ def test_the_kind_of_file_is_asked_without_the_word_template(monkeypatch):
 
     async def fake_ask(prompt, max_tokens):
         seen.append(prompt)
-        return {'type': 'step_grid', 'reason': 'bộ bước lặp lại cho nhiều tỉnh'}
+        return {'type': 'unfilled_frame', 'reason': 'bộ bước lặp lại cho nhiều tỉnh'}
 
     monkeypatch.setattr(filerows, '_ask', fake_ask)
     rows = [{'ten': 'Khảo sát', 'noi': 'sheet "S" dòng 2'}]
