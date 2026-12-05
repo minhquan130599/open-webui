@@ -597,10 +597,19 @@ def _join_same_new(news: list, same_new: dict, dropped: set, readable: dict) -> 
             # sender (hcm-bd4-prj-nonbca-26: Nhân's own report joined into Dương's request made Dương the owner).
             later.giao_cho = later.giao_cho.model_copy(update={'kieu': 'ten', 'ten': senders})
         for field in JOINED_VALUES:
-            if getattr(later, field) is not None:
+            if field != 'giao_cho' and getattr(later, field) is not None:
                 setattr(into, field, getattr(later, field))
-        if later.giao_cho is not None and later.phu_trach:
-            into.phu_trach = list(later.phu_trach)
+        given, before = later.giao_cho, into.giao_cho
+        if given is not None and not given.thay_the and before is not None and before.kieu == given.kieu == 'ten':
+            # The later message names people without saying they replace anyone ("replace" not written): they are
+            # added, as for a listed item. One owner's own report ("mình đã hoàn thành CRM của mình", Thủy) joined into
+            # the request to Long, Thủy and Tuấn left Thủy alone in charge (bd2-si-ent&sme, ERR 040 #3).
+            into.giao_cho = before.model_copy(update={'ten': list(dict.fromkeys([*before.ten, *given.ten]))})
+            into.phu_trach = list(dict.fromkeys([*into.phu_trach, *later.phu_trach]))
+        elif given is not None:
+            into.giao_cho = given
+            if later.phu_trach:
+                into.phu_trach = list(later.phu_trach)
         joined[id(later)] = into
     return set(joined)
 

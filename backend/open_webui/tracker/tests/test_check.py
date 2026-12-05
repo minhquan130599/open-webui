@@ -983,6 +983,23 @@ def test_a_self_owner_joined_into_an_earlier_item_stays_the_later_sender():
     assert (first.giao_cho.kieu, first.giao_cho.ten) == ('ten', ['Lê Thành Nhân'])
 
 
+def test_one_owners_report_joined_into_a_request_to_several_adds_and_does_not_replace():
+    # bd2-si-ent&sme: M13 asks Long, Thủy and Tuấn to update CRM; Thủy's M18 "mình đã hoàn thành CRM của mình" (self) is
+    # the same work: the owners stay the three; a later assignment that says it replaces them still replaces.
+    readable = {
+        'm13': PromptMessage(id='a', created_at=NS, user_name='Dương', content='@Long @Thủy @Tuấn update CRM trước 12g'),
+        'm18': PromptMessage(id='b', created_at=NS + 10**9, user_name='Thủy', content='mình đã hoàn thành CRM của mình'),
+    }
+    first = NewItem(ten='Update CRM', nguon=['m13'], giao_cho=Assignment(ten=['Long', 'Thủy', 'Tuấn']))
+    later = NewItem(ten='Update CRM', nguon=['m18'], giao_cho=Assignment(kieu='tu_nhan'))
+    check._join_same_new([first, later], {id(later): first}, set(), readable)
+    assert first.giao_cho.ten == ['Long', 'Thủy', 'Tuấn']
+    again = NewItem(ten='Update CRM', nguon=['m13'], giao_cho=Assignment(ten=['Long']))
+    swap = NewItem(ten='Update CRM', nguon=['m18'], giao_cho=Assignment(ten=['Hà'], thay_the=True))
+    check._join_same_new([again, swap], {id(swap): again}, set(), readable)
+    assert again.giao_cho.ten == ['Hà']
+
+
 def test_a_status_replaced_by_blocked_keeps_the_copied_sentence_as_the_blocker():
     readable = _one_message('Đã cài thêm. Vướng mắc: EDR của NCS đang không chạy real-time, đang xin log')
     entry = NewItem(ten='Cài đặt thử nghiệm', trang_thai='hoan_thanh', nguon=['m1'])
