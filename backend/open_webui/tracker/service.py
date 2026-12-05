@@ -684,14 +684,25 @@ async def _reread_rejected(
 # work, the owner and deadline the message gives, is it an open item already). It used to wait for a manager only:
 # requests to people the update read as "no change of a listed item" ("đề nghị phòng 2 update CRM … trước 12g 27/11",
 # bd2-si-ent&sme; "@Long @Thủy update báo cáo tuần", bd2-sibca) were found with their people and left unassigned.
-SECOND_LOOK_PROMPT = """Tin nhắn trong kênh dự án "{channel}", gửi bởi {sender} ngày {day}:
+SECOND_LOOK_PROMPT = """Tin nhắn {ref} trong kênh dự án "{channel}", gửi bởi {sender} ngày {day}:
 <du_lieu>
 {text}
-</du_lieu>
-Tin này có giao việc cho ai, hoặc báo một việc cụ thể đã làm / đang làm không? Phần nhờ trợ lý AI làm (tra cứu, tổng
+</du_lieu>{after}
+Tin {ref} có giao việc cho ai, hoặc báo một việc cụ thể đã làm / đang làm không? Phần nhờ trợ lý AI làm (tra cứu, tổng
 hợp, soạn văn bản, nhắc, tạo file) không phải việc; việc giao cho người hay việc người gửi báo trong tin đó vẫn là việc.
 Trả về đúng một JSON: {{"viec": [{{"ten": "tên việc ngắn, bắt đầu bằng động từ", "nguoi": ["tên như trong tin"],
-"han": "YYYY-MM-DD hoặc null"}}], "ly_do": "một câu"}} ("viec" rỗng khi không có)."""
+"han": "YYYY-MM-DD hoặc null", "tin_bo_sung": [{after_ids}]}}], "ly_do": "một câu"}} ("viec" rỗng khi không có)."""
+# The messages sent right after the one asked about, in the same batch: a request is often completed by the next
+# message ("deadline: 12g ngày 27/11/2026", bd2-sibca M8/M9). Seeing the message alone, the second look could never
+# give that work its deadline. The model names in "tin_bo_sung" the shown messages that add to the work; they become
+# its sources, so the check reads them like the update's own sources. Which messages are shown is position only.
+SECOND_LOOK_AFTER = """
+Các tin gửi ngay sau tin {ref} (chỉ để biết người, hạn, chi tiết chúng nói thêm cho việc của tin {ref}; việc riêng của
+chúng không ghi ở đây). "tin_bo_sung" là mã các tin này nói thêm người, hạn hay chi tiết cho việc đó, rỗng nếu không có:
+<du_lieu>
+{lines}
+</du_lieu>"""
+SECOND_LOOK_FOLLOWING = 3
 SECOND_LOOK_PARALLEL = 4
 SECOND_LOOK_MAX = 20  # per update call
 
@@ -714,12 +725,19 @@ async def _second_look(
     if not asked:
         return
     semaphore = asyncio.Semaphore(SECOND_LOOK_PARALLEL)
+    order = list(readable)
 
     async def one(ref: str) -> list:
         message = readable[ref]
         text = '\n'.join([message.content or '', *message.attachments])[:4000]
-        prompt = SECOND_LOOK_PROMPT.format(channel=channel_name, sender=message.user_name, text=text,
-                                           day=format_time(message.created_at, TZ)[:10])
+        following = order[order.index(ref) + 1:][:SECOND_LOOK_FOLLOWING]
+        after = SECOND_LOOK_AFTER.format(ref=ref, lines='\n'.join(
+            f'[{r}] {readable[r].user_name} lúc {format_time(readable[r].created_at, TZ)[:16]}: '
+            f'{_clip_text(readable[r].content, 600)}' for r in following
+        )) if following else ''
+        prompt = SECOND_LOOK_PROMPT.format(channel=channel_name, sender=message.user_name, text=text, ref=ref,
+                                           day=format_time(message.created_at, TZ)[:10], after=after,
+                                           after_ids=', '.join(f'"{r}"' for r in following))
         async with semaphore:
             try:
                 reply = await llm.generate_text(
@@ -732,27 +750,31 @@ async def _second_look(
         if not isinstance(answer, dict):
             return []
         answers.append({'xem_lai_tin': ref, 'tra_loi': answer})
-        return second_look_items(answer, ref)
+        return second_look_items(answer, ref, following)
 
     found = {ref: items for ref, items in zip(asked, await asyncio.gather(*(one(ref) for ref in asked))) if items}
     for ref, items in found.items():
         delta.hang_muc_moi += items
-        delta.khong_viec.pop(ref, None)
+        for source in {ref, *(s for item in items for s in item.nguon)}:
+            delta.khong_viec.pop(source, None)
     counts['tin_xem_lai'] = counts.get('tin_xem_lai', 0) + len(asked)
     counts['viec_tu_xem_lai'] = counts.get('viec_tu_xem_lai', 0) + sum(len(items) for items in found.values())
 
 
-def second_look_items(answer: dict, ref: str) -> list[NewItem]:
+def second_look_items(answer: dict, ref: str, following: Optional[list[str]] = None) -> list[NewItem]:
     """The work a second look found in message `ref`, as new work of that message for the check (check.check_delta):
-    the people as the model wrote them (the check asks whether the message gives them; assign.py resolves them)."""
+    the people as the model wrote them (the check asks whether the message gives them; assign.py resolves them).
+    The messages shown after it that the model says add to this work (only ids it was shown) are its sources too."""
     out = []
     for work in answer.get('viec') or []:
         if not isinstance(work, dict) or not str(work.get('ten') or '').strip():
             continue
         people = [str(n).strip() for n in work.get('nguoi') or [] if str(n).strip()]
         due = str(work.get('han') or '').strip()
+        extra = [r for r in dict.fromkeys(str(x).strip() for x in work.get('tin_bo_sung') or [])
+                 if r in (following or []) and r != ref]
         out.append(NewItem(
-            ten=_clip_text(str(work['ten']), 160), nguon=[ref],
+            ten=_clip_text(str(work['ten']), 160), nguon=[ref, *extra],
             han=due if len(due) == 10 and due[4] == '-' and due[7] == '-' else None,
             giao_cho=Assignment(kieu='ten', ten=people) if people else None,
         ))
