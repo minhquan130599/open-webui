@@ -79,7 +79,7 @@ TRACKER_LEASE_SECONDS = _int_env('TRACKER_LEASE_SECONDS', 180)
 #   messages      TRACKER_GROUP_MAX_CHARS    36k chars  ~13k tokens
 #   answer        TRACKER_MAX_TOKENS                     ~8k tokens (12k on a retry of one message)
 #   = ~44k tokens; ~53k if the text tokenizes like file text: room left in 64k.
-TRACKER_CONTEXT_TOKENS = _int_env('TRACKER_CONTEXT_TOKENS', 32_768)
+TRACKER_CONTEXT_TOKENS = _int_env('TRACKER_CONTEXT_TOKENS', 65_536)
 # Optional local HF tokenizer directory, never downloaded by tracker.
 TRACKER_TOKENIZER_PATH = os.getenv('TRACKER_TOKENIZER_PATH', '')
 

@@ -51,7 +51,7 @@ Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, �
 - unfilled_frame: khung dựng sẵn cùng một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP, nhiều tỉnh), phần lớn dòng chưa
   triển khai (chưa bắt đầu, chưa có ngày); chỉ một phần là việc thật.
 - kpi: chỉ tiêu, tiêu chí đánh giá. test_cases: kịch bản kiểm thử. log: nhật ký việc đã làm xong (phiếu hỗ trợ, sự cố đã xử lý).
-- reference: tài liệu, tệp mẫu, dữ liệu tra cứu."""
+- reference: tài liệu, tệp mẫu, dữ liệu tra cứu. Phân biệt phủ định (không chỉ để tham khảo), ngoại lệ, file trước/file này, nhiều mục đích. Khi có cả việc thực tế và mẫu trong cùng sheet, dùng task_list và phân loại từng dòng. Khi lập kế hoạch mới từ mẫu, không bê nguyên hạn/người/trạng thái cũ; chỉ theo chỉ dẫn thực tế."""
 
 CHOOSE_PROMPT = """Tệp "{name}" trong kênh dự án "{channel}" là {kind}: {reason}
 <du_lieu>
@@ -243,11 +243,7 @@ async def classify_file(
     # "step_grid" pulled the other way: any table of steps per object (KHCV plans, a customer follow list) was called
     # one (ERR 040). The label names the definition's own test: a frame not filled in yet.
     kind = {'unfilled_frame': 'template'}.get(kind, kind)
-    from open_webui.tracker.evidence import fold
-    import re
-    # A direct instruction to reuse the file as a model for another plan is not an approved plan.
-    if re.search(r'\b(?:gui lam mau|chi de tham khao|dung lam mau|lam mau de lap|mau de lap)\b', fold(message)):
-        kind = 'reference'
+    # No keyword may override the semantic classification. Negation, exceptions and file scope matter.
     # An unclear answer reads the rows (the second step still decides each one).
     result = {'type': kind if kind in KINDS else 'task_list', 'reason': _clip(answer.get('reason'), 300)}
     # The day the file reports on, kept only when the words it was read from are in the file name, its rows or the

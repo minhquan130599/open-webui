@@ -47,7 +47,7 @@ def blocks(text):
             context = line
             table_header = ''
             continue
-        if _BULLET.match(line) and not _FIELD.match(line):
+        if _BULLET.match(line) and not _FIELD.match(line.replace('**', '')):
             flush()
         current.append(line)
     flush()

@@ -119,6 +119,8 @@ KEY_HELP = {
     'cau_han': '"cau_han": "câu nguyên văn chứa hạn đúng của việc hoặc rỗng"',
     'trang_thai': '"trang_thai": true|false',
     'tien_do': '"tien_do": true|false',
+    'cau_tien_do': '"cau_tien_do": "câu nguyên văn chứa tiến độ thực tế của chính việc hoặc rỗng"',
+    'tien_do_tin': '"tien_do_tin": "0-100 hoặc rỗng; không suy đoán"',
     'go_vuong': '"go_vuong": true|false',
     'ngay_bat_dau': '"ngay_bat_dau": true|false',
     'moc_ban_giao': '"moc_ban_giao": true|false',
@@ -130,8 +132,8 @@ KEY_HELP = {
 
 
 IDENTITY_KEYS = ('cung_viec', 'ten', 'trung_voi')  # asked with the item's stored details; the values with the message alone
-STRING_KEYS = ('trung_voi', 'trang_thai_tin', 'cau_trang_thai', 'han_tin', 'han_gio_tin', 'cau_han')  # answered with text, not true / false
-OPTIONAL_KEYS = ('trang_thai_tin', 'cau_trang_thai', 'han_tin', 'han_gio_tin', 'cau_han')  # a batched answer without them is not asked again
+STRING_KEYS = ('trung_voi', 'trang_thai_tin', 'cau_trang_thai', 'han_tin', 'han_gio_tin', 'cau_han', 'cau_tien_do', 'tien_do_tin')  # answered with text, not true / false
+OPTIONAL_KEYS = ('trang_thai_tin', 'cau_trang_thai', 'han_tin', 'han_gio_tin', 'cau_han', 'cau_tien_do', 'tien_do_tin')  # a batched answer without them is not asked again
 REPORTED_STATUSES = ('chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung', 'hoan_thanh')
 CHECK_BATCH = 4  # proposals asked in one call (8 at once confirmed nearly everything: cahn26124 "theo dõi" done)
 NEIGHBOURS = 3  # open items closest to a new item, shown to ask whether it is one of them
@@ -364,7 +366,7 @@ async def _ask_questions(channel: str, questions: list[_Question], readable: dic
     return out
 
 
-def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
+def _questions(entry, item, sender: str, semantic=False) -> tuple[list[str], list[str]]:
     """The proposal lines and the answer keys for one proposed new item (item None) or change."""
     lines, keys = [], []
     if item is None:
@@ -413,6 +415,10 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
     if entry.tien_do is not None:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
+        if semantic:
+            lines += ['- Chép nguyên văn bằng chứng tiến độ thực tế, kể cả chữ, viết tắt, phân số có cùng trọng số; không lấy mục tiêu hoặc phần cá nhân làm tiến độ cả việc → cau_tien_do',
+                      '- Tiến độ đúng theo câu đó, số 0-100 hoặc rỗng nếu không đủ căn cứ → tien_do_tin']
+            keys += ['cau_tien_do', 'tien_do_tin']
     if entry.vuong_mac:
         lines.append(f'- Vướng mắc: {entry.vuong_mac}  → vuong_mac')
         keys.append('vuong_mac')
@@ -467,7 +473,7 @@ def _done_written(quote, refs: list[str], readable: dict) -> bool:
     return f' {key} ' in folded
 
 
-def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=None, readable=None) -> None:
+def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=None, readable=None, semantic=False) -> None:
     dropped = []
     if 'trang_thai_tin' in keys and readable is not None:
         quoted = _done_written(answer.get('cau_trang_thai'), refs or [], readable)
@@ -502,7 +508,12 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
 
         corrected = str(answer.get('han_tin') or '').strip()
         quote = str(answer.get('cau_han') or '').strip()
-        if readable and _done_written(quote, refs or [], readable) and explicit_date(quote, corrected):
+        from open_webui.tracker.temporal import resolve_date
+        from open_webui.tracker.prompts import format_time, get_tz
+        from open_webui.tracker.config import TRACKER_TIMEZONE
+        tz = get_tz(TRACKER_TIMEZONE)
+        relative = semantic and any(_done_written(quote, [r], readable) and resolve_date(quote, format_time(readable[r].created_at, tz)[:10]).date == corrected for r in refs or [] if readable and r in readable)
+        if readable and _done_written(quote, refs or [], readable) and (explicit_date(quote, corrected) or relative):
             hour = str(answer.get('han_gio_tin') or '').strip()
             entry.han = corrected
             entry.han_gio = hour if explicit_time(quote, hour) else None
@@ -513,7 +524,16 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
     if 'trang_thai' in keys and not _confirmed(answer, 'trang_thai'):
         entry.trang_thai = None
         dropped.append('trang_thai')
-    if 'tien_do' in keys and not _confirmed(answer, 'tien_do'):
+    if 'tien_do' in keys and semantic:
+        from open_webui.tracker.semantic_evidence import progress_decision
+        decision = progress_decision(entry.tien_do, answer, [readable[r].content or '' for r in refs or [] if readable and r in readable])
+        if decision.value is not None:
+            entry.tien_do = decision.value
+        else:
+            entry.tien_do = None
+            dropped.append('tien_do')
+        counts['progress_' + decision.status.value] = counts.get('progress_' + decision.status.value, 0) + 1
+    elif 'tien_do' in keys and not _confirmed(answer, 'tien_do'):
         entry.tien_do = None
         dropped.append('tien_do')
     if 'go_vuong' in keys and not _confirmed(answer, 'go_vuong'):
@@ -717,7 +737,8 @@ async def check_delta(
         if conflicting_progress(text, entry.tien_do):
             conflicts.append((entry, refs, entry.tien_do))
             entry.trang_thai, entry.tien_do = None, None
-        _progress_written(entry, readable, counts)
+        if not preserve_events:
+            _progress_written(entry, readable, counts)
     todo = []
     on_closed = []  # (new, closed item) the update model says are the closed work itself
     for new in delta.hang_muc_moi:
@@ -787,7 +808,7 @@ async def check_delta(
         for entry, item in pairs:
             refs = [r for r in entry.nguon if r in readable] or list(readable)
             sender = readable[refs[0]].user_name if refs else ''
-            lines, keys = _questions(entry, item, sender)
+            lines, keys = _questions(entry, item, sender, semantic=preserve_events)
             specs.append({'entry': entry, 'item': item, 'refs': refs, 'lines': lines, 'keys': keys})
         news = [s['entry'] for s in specs if s['item'] is None]
         twins = await neighbours(news) if look_for_twins and neighbours else {}
@@ -951,6 +972,15 @@ async def check_delta(
         if entry.trang_thai == 'hoan_thanh' and 'trang_thai' in (answer or {}) and (preserve_events or entry.tien_do != 100):
             done_claims.append((entry, name, refs, str(answer.get('cau_trang_thai') or '')))
 
+    def validate_values(entry, answer, keys, refs):
+        original = entry.model_dump(mode='json')
+        _drop_unconfirmed(entry, answer, keys, counts, refs, readable, semantic=preserve_events)
+        if preserve_events:
+            fields = ('tien_do', 'han', 'han_gio', 'trang_thai', 'vuong_mac', 'ngay_bat_dau', 'moc_ban_giao', 'giao_cho')
+            lost = {k: original.get(k) for k in fields if original.get(k) is not None and original.get(k) != [] and getattr(entry, k, None) in (None, [])}
+            if lost:
+                pending.append(_waiting('Thuộc tính cần xác minh: ' + (entry.ten or str(getattr(entry, 'id', '')))[:130], refs, ref_map, day,
+                                        'Chưa đủ bằng chứng cho một số thuộc tính', [], details=[str(lost)[:300]]))
     denied: list = []  # (entry, refs, keys, answer) of new work judged not work, asked again alone
 
     def settle_new(entry, refs, keys, answer, again: bool = True) -> None:
@@ -965,7 +995,7 @@ async def check_delta(
                                     due=entry.han))
             counts['kiem_tra_khong_phai_viec'] = counts.get('kiem_tra_khong_phai_viec', 0) + 1
             return
-        _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
+        validate_values(entry, answer, keys, refs)
         keep_done(entry, entry.ten, refs, answer)
 
     for entry, item, refs, keys, answer in await ask_all(todo, look_for_twins=True):
@@ -985,7 +1015,7 @@ async def check_delta(
                 rejected.setdefault(tuple(refs), []).append((item.ten, str(answer.get('ly_do') or '')[:160] + _written(entry, item.ten), owners, item.id))
                 counts['kiem_tra_khong_ro_viec'] = counts.get('kiem_tra_khong_ro_viec', 0) + 1
             continue
-        _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
+        validate_values(entry, answer, keys, refs)
         keep_done(entry, entry.ten or item.ten, refs, answer)
         recorded.update(refs)
 
@@ -1016,7 +1046,7 @@ async def check_delta(
             record[-1]['hoi_lai_cung_viec'] = True
             drop_changes.discard(id(entry))
             counts['kiem_tra_cung_viec_hoi_lai_giu'] = counts.get('kiem_tra_cung_viec_hoi_lai_giu', 0) + 1
-            _drop_unconfirmed(entry, answer, keys, counts, refs, readable)
+            validate_values(entry, answer, keys, refs)
             keep_done(entry, entry.ten or item.ten, refs, answer)
             recorded.update(refs)
             continue
@@ -1048,7 +1078,7 @@ async def check_delta(
     # against the rule). Kept out only when the second answer says so too.
     async def ask_again(entry, refs) -> Optional[dict]:
         sender = readable[refs[0]].user_name if refs else ''
-        lines, keys = _questions(entry, None, sender)
+        lines, keys = _questions(entry, None, sender, semantic=preserve_events)
         return await _ask(_single_prompt(channel, _Question(0, refs, '', lines, keys, context=True), readable), keys)
 
     seconds = await asyncio.gather(*(ask_again(entry, refs) for entry, refs, _, _ in denied))
