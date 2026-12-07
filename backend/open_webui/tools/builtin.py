@@ -3976,6 +3976,12 @@ async def open_in_terminal(
     and formatting, or filling a Word/Excel report template (reading a spreadsheet's cells and rows is
     query_table). Attached files are not in the terminal before this call. Then use the returned terminal_path
     in terminal commands, and deliver created files with attach_terminal_file.
+    The terminal is the user's own machine: 1 CPU, 2 GB RAM, 5 GB disk, Python, LibreOffice and libraries for Word /
+    Excel / PDF / charts; Internet on ports 80 / 443 only (logged); no access to NCS AI's internal network or servers
+    (do not try to connect or guess passwords). Large data is processed in parts; "out of memory" means split the data,
+    not run the same again. Files unused for 7 days are deleted: send the user any file to keep. Do not run hardware
+    probes (nproc, uname, df, lscpu print the host's figures, not the terminal's) and do not size threads or memory
+    from them. Asked what the terminal has, answer only with the figures above.
 
     :param file_id: The ID of the attached file
     :return: JSON with the file's terminal_path

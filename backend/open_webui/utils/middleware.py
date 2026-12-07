@@ -2556,11 +2556,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 'features.memories',
                 await Config.get('user.permissions'),
             ):
-                if use_builtin_tools:
-                    if not metadata.get('assistant_message_id'):
-                        initial_output.extend(await preload_memory(request, form_data['messages'], user, model))
-                else:
-                    form_data = await add_memory_context(request, form_data, user, model)
+                # Recalled memories go with the user's message, never as a hidden "recall_memories" tool call (see the
+                # skill manifest below: a turn that starts with tool calls makes the model call tools first).
+                form_data = await add_memory_context(request, form_data, user, model)
 
         if 'web_search' in features and features['web_search'] and await Config.get('web.search.enable'):
             # features is client-supplied; re-check the permission the native FC path enforces.
@@ -2812,14 +2810,15 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 skill_manifest += format_terminal_skill_manifest_entry(skill)
 
         if skill_tools_enabled and skill_manifest:
-            # Served again by the list_available_skills tool when the model calls it.
+            # Served again by the list_available_skills tool when the model calls it. Given in the system message,
+            # not as a hidden "list_available_skills" call: a chat that opens every turn with a tool call teaches the
+            # model to call tools first, and a "chào" went to search_chats and view_skill.
             metadata['skill_manifest'] = f'<available_skills>\n{skill_manifest}</available_skills>'
-            if not metadata.get('assistant_message_id'):
-                initial_output.extend(
-                    hidden_tool_result(
-                        'list_available_skills', f'<available_skills>\n{skill_manifest}</available_skills>'
-                    )
-                )
+            form_data['messages'] = add_or_update_system_message(
+                f'<available_skills>\n{skill_manifest}</available_skills>',
+                form_data['messages'],
+                append=True,
+            )
         elif skill_manifest:
             form_data['messages'] = add_or_update_system_message(
                 f'<available_skills>\n{skill_manifest}</available_skills>',
@@ -3314,12 +3313,6 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     )
 
     return form_data, metadata, events, False
-
-
-async def preload_memory(request, messages: list[dict], user, model: dict) -> list[dict]:
-    """Keep automatic recall in ordinary tool history so later turns replay it unchanged."""
-    result = await recall_memories(request, messages, user, model)
-    return hidden_tool_result('recall_memories', result) if result else []
 
 
 def hidden_tool_result(name: str, result: str) -> list[dict]:
