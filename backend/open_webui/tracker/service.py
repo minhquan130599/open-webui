@@ -62,9 +62,10 @@ FILE_RETRY_NS = 20 * 1_000_000_000
 
 
 def is_tracked_message(message: Message) -> bool:
-    """Model replies and automation prompts are not project evidence."""
+    """Model replies, automation prompts and the tracker's own notices of changes made by hand (tracker.edits) are not
+    project evidence."""
     meta = message.meta or {}
-    return not (meta.get('model_id') or meta.get('automation_id'))
+    return not (meta.get('model_id') or meta.get('automation_id') or meta.get('tracker_edit'))
 
 
 def _file_names(message: Message) -> list[str]:

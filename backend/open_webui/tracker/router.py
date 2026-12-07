@@ -153,7 +153,10 @@ class PendingManyForm(BaseModel):
 async def resolve_pending_items(channel_id: str, form: PendingManyForm, user=Depends(get_verified_user)):
     """Add several waiting items to the progress at once, or delete them (a file's planned steps)."""
     await _get_managed_channel(channel_id, user)
-    done = [i for i in form.ids if await edits.resolve_pending(channel_id, i, form.confirm, user=user) is not None]
+    logged: list = []
+    done = [i for i in form.ids
+            if await edits.resolve_pending(channel_id, i, form.confirm, user=user, notify=False, out=logged) is not None]
+    await edits.announce(channel_id, logged, user)  # one message for the whole choice
     return {'status': True, 'count': len(done)}
 
 

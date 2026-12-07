@@ -153,3 +153,29 @@ async def test_closing_deleting_and_waiting_entries_are_logged(owner, monkeypatc
     with pytest.raises(LookupError):
         await edits.edit_item(channel.id, 'khong-co', {'tien_do': 10}, user=owner)
     assert (await Trackers.get_state(channel.id)).archive is None
+
+
+@pytest.mark.asyncio(loop_scope='module')
+async def test_each_change_is_announced_in_the_channel_and_never_read_as_work(owner, monkeypatch):
+    from open_webui.models.messages import Messages
+    from open_webui.tracker import channel_config
+
+    channel = await _channel(owner)
+    await _post(channel.id, owner.id, 'Việc A hạn 10/12')
+    await _run(channel.id, {'hang_muc_moi': [{'ten': 'Việc A', 'han': '2026-12-10', 'nguon': ['m1']}]}, monkeypatch)
+    item = (await _items(channel.id))['Việc A']
+    edit = await edits.edit_item(channel.id, item['id'], {'han': '2026-12-20', 'tien_do': 40}, user=owner, via='chat')
+    messages = await Messages.get_messages_by_channel_id(channel.id, 0, 10)
+    notice = next(m for m in messages if (m.meta or {}).get('tracker_edit'))
+    assert notice.content == '✏️ Lan đã sửa «Việc A»: hạn 10/12/2026 → 20/12/2026; tiến độ (trống) → 40% (qua trợ lý AI)'
+    assert notice.meta['tracker_edit'] == [edit['id']]
+    assert not service.is_tracked_message(notice)
+    assert (await edits.history(channel.id))[0]['notice_id'] == notice.id
+
+    def quiet(config):
+        config['thong_bao_sua'] = False
+
+    await channel_config.update(channel.id, quiet)
+    await edits.edit_item(channel.id, item['id'], {'tien_do': 50}, user=owner)
+    after = await Messages.get_messages_by_channel_id(channel.id, 0, 10)
+    assert sum(1 for m in after if (m.meta or {}).get('tracker_edit')) == 1

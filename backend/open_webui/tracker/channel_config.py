@@ -9,6 +9,9 @@ computed from an older snapshot: an edit made meanwhile would be lost. Roles the
                       keyed by normalize_key(role)
     khong_nhan_chung  [user ids] left out of work given to everyone (admins, the owner and managers always are)
     bi_danh           {normalize_key(name): user id} a name in messages that means this account in this channel
+    thong_bao_sua     bool: each change made by hand is announced in the channel (tracker.edits), on by default
+    quyen_sua         who may change the progress by hand: 'admin' | 'quan_ly' | 'thanh_vien', or None for the
+                      system default (tracker.edits.can_edit)
 """
 
 import time
@@ -18,7 +21,8 @@ from open_webui.internal.db import get_async_db_context
 from open_webui.tracker.models import TrackerItem
 from open_webui.tracker.schema import normalize_key
 
-EMPTY = {'vai_tro': {}, 'khong_nhan_chung': [], 'bi_danh': {}}
+EMPTY = {'vai_tro': {}, 'khong_nhan_chung': [], 'bi_danh': {}, 'thong_bao_sua': True, 'quyen_sua': None}
+EDIT_LEVELS = ('admin', 'quan_ly', 'thanh_vien')
 
 
 def _id(channel_id: str) -> str:
@@ -31,6 +35,8 @@ def _clean(data: Optional[dict]) -> dict:
         'vai_tro': dict(data.get('vai_tro') or {}),
         'khong_nhan_chung': [str(i) for i in data.get('khong_nhan_chung') or [] if i],
         'bi_danh': {str(k): str(v) for k, v in (data.get('bi_danh') or {}).items() if k and v},
+        'thong_bao_sua': data.get('thong_bao_sua') is not False,
+        'quyen_sua': data.get('quyen_sua') if data.get('quyen_sua') in EDIT_LEVELS else None,
     }
 
 

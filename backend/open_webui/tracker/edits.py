@@ -291,6 +291,56 @@ async def replay(channel_id: str, state: dict, archive: Optional[list], since: i
     return result
 
 
+# ---- The channel is told: one message per action, so its members follow changes made outside the conversation. ----
+
+def notice_text(changes: list[dict], user_name: str) -> str:
+    via = ' (qua trợ lý AI)' if any(e.get('via') == 'chat' for e in changes) else ''
+    lines = [describe(e) for e in changes]
+    if len(lines) == 1:
+        return f'✏️ {user_name} đã {lines[0]}{via}'
+    return f'✏️ {user_name} đã cập nhật tiến độ{via}:\n' + '\n'.join(f'- {line}' for line in lines)
+
+
+async def announce(channel_id: str, changes: list[dict], user) -> Optional[str]:
+    """Post the changes in the channel as the person who made them (meta.tracker_edit: the tracker never reads it as a
+    message about the work). Off when the channel turned notices off. Never fails the edit itself."""
+    changes = [e for e in changes if e]
+    if not changes:
+        return None
+    try:
+        from open_webui.models.channels import Channels
+        from open_webui.models.messages import MessageForm, Messages
+        from open_webui.tracker import channel_config
+
+        if not (await channel_config.get(channel_id)).get('thong_bao_sua'):
+            return None
+        channel = await Channels.get_channel_by_id(channel_id)
+        if channel is None:
+            return None
+        form = MessageForm(content=notice_text(changes, user.name or ''), meta={'tracker_edit': [e['id'] for e in changes]})
+        message = await Messages.insert_new_message(form, channel_id, user.id, event_actor=user, event_source='tracker')
+        if message is None:
+            return None
+        for edit in changes:
+            await set_notice(edit['id'], message.id)
+    except Exception as error:
+        log.warning('Tracker: could not announce %d change(s) in %s: %s', len(changes), channel_id, error)
+        return None
+    try:  # shown at once to the members who have the channel open
+        from open_webui.models.users import UserNameResponse
+        from open_webui.socket.main import sio
+
+        shown = await Messages.get_message_by_id(message.id)
+        await sio.emit('events:channel', {
+            'channel_id': channel_id, 'message_id': message.id,
+            'data': {'type': 'message', 'data': shown.model_dump()},
+            'user': UserNameResponse(**user.model_dump()).model_dump(), 'channel': channel.model_dump(),
+        }, to=f'channel:{channel_id}')
+    except Exception as error:
+        log.debug('Tracker: notice %s not pushed live: %s', message.id, error)
+    return message.id
+
+
 # ---- Edits made now (the progress panel, the AI's tool): applied to the stored state, then logged. ----
 
 class EditError(ValueError):
@@ -354,7 +404,7 @@ async def owner_fields(channel_id: str, user_ids: list[str]) -> dict:
 
 
 async def edit_item(channel_id: str, item_id: str, fields: dict, *, user, via: str = 'ui',
-                    chat_id: Optional[str] = None) -> Optional[dict]:
+                    chat_id: Optional[str] = None, notify: bool = True) -> Optional[dict]:
     """Change fields of an open item, or of a waiting entry (logged as 'sua_cho', not applied again: a waiting list is
     read again by a rebuild). Returns the logged edit, None when nothing changed; raises EditError / LookupError."""
     from open_webui.tracker.models import Trackers
@@ -388,14 +438,18 @@ async def edit_item(channel_id: str, item_id: str, fields: dict, *, user, via: s
         if not found or found.get('missing'):
             raise LookupError('item')
         return None
-    return await record(
+    edit = await record(
         channel_id, 'sua_cho' if found.get('pending') else 'sua', user_id=user.id, user_name=user.name or '',
         item_id=item_id, fields=found['fields'], before=found['before'], ref=found['ref'], via=via, chat_id=chat_id,
         edit_id=source,
     )
+    if notify:
+        await announce(channel_id, [edit], user)
+    return edit
 
 
-async def add_item(channel_id: str, fields: dict, *, user, via: str = 'ui', chat_id: Optional[str] = None) -> dict:
+async def add_item(channel_id: str, fields: dict, *, user, via: str = 'ui', chat_id: Optional[str] = None,
+                   notify: bool = True) -> dict:
     """A work item added by hand (no message says it): kept, and made again by every rebuild."""
     from open_webui.tracker.models import Trackers
 
@@ -411,12 +465,15 @@ async def add_item(channel_id: str, fields: dict, *, user, via: str = 'ui', chat
     if not await Trackers.edit_state(channel_id, change):
         raise LookupError('tracker')
     kept = {k: v for k, v in fields.items() if k in FIELDS or k in ('phu_trach_ids', 'phu_trach_links', 'chi_tiet')}
-    return await record(channel_id, 'them', user_id=user.id, user_name=user.name or '', item_id=item.id, fields=kept,
+    edit = await record(channel_id, 'them', user_id=user.id, user_name=user.name or '', item_id=item.id, fields=kept,
                         ref=item_ref(item), via=via, chat_id=chat_id, edit_id=source)
+    if notify:
+        await announce(channel_id, [edit], user)
+    return edit
 
 
 async def archive(channel_id: str, item_ids: list[str], kind: str, *, user, via: str = 'ui',
-                  chat_id: Optional[str] = None) -> list[dict]:
+                  chat_id: Optional[str] = None, notify: bool = True) -> list[dict]:
     """Close ('dong'), cancel ('huy') or delete ('xoa': not real work, left out of reports) open items."""
     from open_webui.tracker.models import Trackers
 
@@ -426,23 +483,31 @@ async def archive(channel_id: str, item_ids: list[str], kind: str, *, user, via:
         return []
     row = await Trackers.get_state(channel_id)
     archived = {e.get('id') for e in (row.archive if row else None) or []}
-    return [await record(channel_id, kind, user_id=user.id, user_name=user.name or '', item_id=i,
-                         ref=item_ref(items[i]), via=via, chat_id=chat_id)
-            for i in dict.fromkeys(item_ids) if i in items and i in archived]
+    out = [await record(channel_id, kind, user_id=user.id, user_name=user.name or '', item_id=i,
+                        ref=item_ref(items[i]), via=via, chat_id=chat_id)
+           for i in dict.fromkeys(item_ids) if i in items and i in archived]
+    if notify:
+        await announce(channel_id, out, user)
+    return out
 
 
-async def reopen(channel_id: str, item_id: str, *, user, via: str = 'ui', chat_id: Optional[str] = None) -> Optional[dict]:
+async def reopen(channel_id: str, item_id: str, *, user, via: str = 'ui', chat_id: Optional[str] = None,
+                 notify: bool = True) -> Optional[dict]:
     from open_webui.tracker.models import Trackers
 
     row = await Trackers.get_state(channel_id)
     entry = next((e for e in (row.archive if row else None) or [] if e.get('id') == item_id), None)
     if entry is None or not await Trackers.reopen_item(channel_id, item_id):
         return None
-    return await record(channel_id, 'mo_lai', user_id=user.id, user_name=user.name or '', item_id=item_id,
+    edit = await record(channel_id, 'mo_lai', user_id=user.id, user_name=user.name or '', item_id=item_id,
                         ref={'ten': entry.get('ten'), 'nguon': entry.get('nguon') or []}, via=via, chat_id=chat_id)
+    if notify:
+        await announce(channel_id, [edit], user)
+    return edit
 
 
-async def cancel_pending(channel_id: str, item_id: str, *, user, via: str = 'ui', chat_id: Optional[str] = None) -> bool:
+async def cancel_pending(channel_id: str, item_id: str, *, user, via: str = 'ui', chat_id: Optional[str] = None,
+                         notify: bool = True) -> bool:
     """A message's request to cancel, confirmed: the waiting entry goes to the archive as cancelled. Logged as
     'huy_cho', so a rebuild that reads the request again leaves it out of the waiting list."""
     from open_webui.tracker.models import Trackers
@@ -451,13 +516,15 @@ async def cancel_pending(channel_id: str, item_id: str, *, user, via: str = 'ui'
     entry = next((p for p in load_state(row.state if row else None).cho_xac_nhan if p.id == item_id), None)
     if entry is None or not await Trackers.cancel_pending(channel_id, item_id, user.id):
         return False
-    await record(channel_id, 'huy_cho', user_id=user.id, user_name=user.name or '', item_id=item_id,
-                 ref=item_ref(entry), via=via, chat_id=chat_id)
+    edit = await record(channel_id, 'huy_cho', user_id=user.id, user_name=user.name or '', item_id=item_id,
+                        ref=item_ref(entry), via=via, chat_id=chat_id)
+    if notify:
+        await announce(channel_id, [edit], user)
     return True
 
 
 async def resolve_pending(channel_id: str, item_id: str, confirm: bool, *, user, via: str = 'ui',
-                          chat_id: Optional[str] = None) -> Optional[str]:
+                          chat_id: Optional[str] = None, notify: bool = True, out: Optional[list] = None) -> Optional[str]:
     """A waiting entry joins the progress (confirm) or is deleted; logged, so a rebuild (which reads the waiting list
     again) does the same. Returns the new item's id ('' when deleted), None when it is not waiting."""
     from open_webui.tracker.models import Trackers
@@ -469,6 +536,11 @@ async def resolve_pending(channel_id: str, item_id: str, confirm: bool, *, user,
         return result
     fields = {f: getattr(entry, f) for f in ('ten', 'han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'phu_trach')
               if getattr(entry, f, None) not in (None, '', [])}
-    await record(channel_id, 'duyet_cho' if confirm else 'bo_cho', user_id=user.id, user_name=user.name or '',
-                 item_id=result or item_id, fields=fields if confirm else {}, ref=item_ref(entry), via=via, chat_id=chat_id)
+    edit = await record(channel_id, 'duyet_cho' if confirm else 'bo_cho', user_id=user.id, user_name=user.name or '',
+                        item_id=result or item_id, fields=fields if confirm else {}, ref=item_ref(entry), via=via,
+                        chat_id=chat_id)
+    if out is not None:
+        out.append(edit)
+    if notify:
+        await announce(channel_id, [edit], user)
     return result
