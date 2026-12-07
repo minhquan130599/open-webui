@@ -1,0 +1,183 @@
+<script lang="ts">
+	// Change a work item by hand, or add one (item null). Only the fields changed are sent; the change is logged,
+	// announced in the channel and kept when the tracker reads the channel again (a message sent later still wins).
+	// Below the form: the item's changes by hand, newest first.
+	import { getContext, onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
+
+	import {
+		addTrackerItem,
+		editTrackerItem,
+		getTrackerEdits,
+		type TrackerEdit,
+		type TrackerItemFields,
+		type TrackerWorkItem
+	} from '$lib/apis/tracker';
+
+	const i18n = getContext<any>('i18n');
+
+	export let channelId: string;
+	export let item: TrackerWorkItem | null = null;
+	// A member at the 'thanh_vien' level changes only the report fields of the work given to them.
+	export let reportOnly = false;
+	export let onClose: () => void = () => {};
+	export let onSaved: () => void = () => {};
+
+	const STATUSES: [TrackerWorkItem['trang_thai'], string][] = [
+		['chua_bat_dau', 'Not started'],
+		['dang_lam', 'In progress'],
+		['bi_chan', 'Blocked'],
+		['tam_dung', 'Paused'],
+		['hoan_thanh', 'Completed']
+	];
+
+	let ten = item?.ten ?? '';
+	let han = item?.han ?? '';
+	let hanGio = item?.han_gio ?? '';
+	let trangThai: TrackerWorkItem['trang_thai'] = item?.trang_thai ?? 'chua_bat_dau';
+	let tienDo: string = item?.tien_do === null || item?.tien_do === undefined ? '' : String(item.tien_do);
+	let vuongMac = item?.vuong_mac ?? '';
+	let saving = false;
+	let history: TrackerEdit[] | null = null;
+
+	const changed = (): TrackerItemFields => {
+		const fields: TrackerItemFields = {};
+		const progress = tienDo === '' ? null : Number(tienDo);
+		if (!reportOnly && ten.trim() !== (item?.ten ?? '')) fields.ten = ten.trim();
+		if ((han || null) !== (item?.han ?? null)) fields.han = han || null;
+		if ((hanGio || null) !== (item?.han_gio ?? null)) fields.han_gio = hanGio || null;
+		if (trangThai !== (item?.trang_thai ?? 'chua_bat_dau')) fields.trang_thai = trangThai;
+		if (progress !== (item?.tien_do ?? null)) fields.tien_do = progress;
+		if ((vuongMac.trim() || null) !== (item?.vuong_mac ?? null)) fields.vuong_mac = vuongMac.trim() || null;
+		return fields;
+	};
+
+	const save = async () => {
+		const fields = changed();
+		if (tienDo !== '' && !(Number(tienDo) >= 0 && Number(tienDo) <= 100)) {
+			toast.error($i18n.t('Progress must be a number from 0 to 100'));
+			return;
+		}
+		saving = true;
+		try {
+			if (item) {
+				if (!Object.keys(fields).length) {
+					onClose();
+					return;
+				}
+				await editTrackerItem(localStorage.token, channelId, item.id, fields);
+				toast.success($i18n.t('Work item updated'));
+			} else {
+				if (!ten.trim()) {
+					toast.error($i18n.t('The work item needs a name'));
+					return;
+				}
+				await addTrackerItem(localStorage.token, channelId, { ...fields, ten: ten.trim() });
+				toast.success($i18n.t('Work item added'));
+			}
+			onSaved();
+			onClose();
+		} catch (error: any) {
+			toast.error(`${error?.detail ?? error}`);
+		} finally {
+			saving = false;
+		}
+	};
+
+	onMount(async () => {
+		if (!item) return;
+		history = await getTrackerEdits(localStorage.token, channelId, item.id).catch(() => []);
+	});
+
+	const when = (ns: number) => new Date(ns / 1e6).toLocaleString('vi-VN');
+	const input =
+		'w-full rounded-lg border border-gray-200 bg-transparent px-2 py-1.5 text-sm text-gray-900 dark:border-gray-700 dark:text-gray-100';
+</script>
+
+<div
+	class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+	role="presentation"
+	on:click|self={onClose}
+>
+	<div
+		class="flex max-h-[90vh] w-full max-w-md flex-col gap-3 overflow-y-auto rounded-2xl bg-white p-4 text-sm shadow-xl dark:bg-gray-900"
+		role="dialog"
+		aria-modal="true"
+		aria-label={item ? $i18n.t('Edit work item') : $i18n.t('Add work item')}
+	>
+		<div class="font-medium text-gray-900 dark:text-gray-100">
+			{item ? $i18n.t('Edit work item') : $i18n.t('Add work item')}
+		</div>
+		<label class="flex flex-col gap-1 text-xs text-gray-500">
+			{$i18n.t('Name')}
+			<input class={input} bind:value={ten} disabled={reportOnly} maxlength="300" />
+		</label>
+		<div class="grid grid-cols-2 gap-2">
+			<label class="flex flex-col gap-1 text-xs text-gray-500">
+				{$i18n.t('Due date')}
+				<input type="date" class={input} bind:value={han} />
+			</label>
+			<label class="flex flex-col gap-1 text-xs text-gray-500">
+				{$i18n.t('Time')}
+				<input type="time" class={input} bind:value={hanGio} disabled={!han} />
+			</label>
+		</div>
+		<div class="grid grid-cols-2 gap-2">
+			<label class="flex flex-col gap-1 text-xs text-gray-500">
+				{$i18n.t('Status')}
+				<select class={input} bind:value={trangThai}>
+					{#each STATUSES as [value, label]}
+						<option {value}>{$i18n.t(label)}</option>
+					{/each}
+				</select>
+			</label>
+			<label class="flex flex-col gap-1 text-xs text-gray-500">
+				{$i18n.t('Progress (%)')}
+				<input type="number" min="0" max="100" class={input} bind:value={tienDo} />
+			</label>
+		</div>
+		<label class="flex flex-col gap-1 text-xs text-gray-500">
+			{$i18n.t('Blocker')}
+			<textarea class={input} rows="2" bind:value={vuongMac} maxlength="300"></textarea>
+		</label>
+		<div class="text-[0.6875rem] text-gray-500">
+			{$i18n.t(
+				'The change is announced in the channel and kept when the progress is read again; a message sent later still updates it.'
+			)}
+		</div>
+		<div class="flex justify-end gap-2">
+			<button type="button" class="px-3 py-1.5 text-gray-500" on:click={onClose}>{$i18n.t('Cancel')}</button>
+			<button
+				type="button"
+				class="rounded-lg bg-gray-900 px-3 py-1.5 text-white disabled:opacity-50 dark:bg-white dark:text-gray-900"
+				disabled={saving}
+				on:click={save}>{$i18n.t('Save')}</button
+			>
+		</div>
+		{#if item}
+			<div class="border-t border-gray-100 pt-2 dark:border-gray-800">
+				<div class="mb-1 text-xs font-medium text-gray-700 dark:text-gray-300">
+					{$i18n.t('Changes by hand')}
+				</div>
+				{#if history === null}
+					<div class="text-xs text-gray-400">…</div>
+				{:else if !history.length}
+					<div class="text-xs text-gray-400">{$i18n.t('No changes by hand yet')}</div>
+				{:else}
+					<ul class="flex flex-col gap-1.5">
+						{#each history as edit (edit.id)}
+							<li class="text-xs">
+								<div class="text-gray-800 dark:text-gray-200">{edit.text}</div>
+								<div class="text-[0.6875rem] text-gray-500">
+									{edit.user_name} · {when(edit.created_at)}{edit.via === 'chat'
+										? ` · ${$i18n.t('via the AI assistant')}`
+										: ''}
+								</div>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
+		{/if}
+	</div>
+</div>

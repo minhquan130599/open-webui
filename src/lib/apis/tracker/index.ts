@@ -23,7 +23,7 @@ export type TrackerWorkItem = {
 };
 
 export type TrackerArchivedItem = TrackerWorkItem & {
-	archive_kind: 'dong' | 'huy'; // closed | cancelled
+	archive_kind: 'dong' | 'huy' | 'xoa'; // closed | cancelled | deleted (not real work, left out of reports)
 	archived_at: number; // ns
 	archived_by: string;
 };
@@ -67,6 +67,40 @@ export type TrackerState = {
 	last_error: string | null; // admins only
 	archive: TrackerArchivedItem[]; // newest first
 	can_manage: boolean; // channel owner or admin: may close, cancel and reopen items
+	// Changes by hand: who may make them in this channel, whether the viewer may change items (all of them with
+	// can_manage; at the 'thanh_vien' level a member only the work given to them), and may choose the level.
+	edit_level?: EditLevel;
+	can_edit?: boolean;
+	can_set_level?: boolean;
+};
+
+export type EditLevel = 'admin' | 'quan_ly' | 'thanh_vien';
+
+// One change made by hand (progress panel or the AI in a private chat), as the log keeps it.
+export type TrackerEdit = {
+	id: string;
+	action: 'sua' | 'sua_cho' | 'them' | 'dong' | 'huy' | 'xoa' | 'mo_lai' | 'duyet_cho' | 'bo_cho' | 'huy_cho';
+	item_id: string | null;
+	fields: Record<string, unknown>;
+	before: Record<string, unknown>;
+	item_ref: { ten?: string; nguon?: string[] };
+	user_id: string;
+	user_name: string;
+	via: 'ui' | 'chat';
+	day: string;
+	created_at: number; // ns
+	text: string; // "sửa «Việc A»: hạn 10/12/2026 → 20/12/2026"
+	notice_id?: string;
+};
+
+export type TrackerItemFields = {
+	ten?: string;
+	han?: string | null;
+	han_gio?: string | null;
+	trang_thai?: TrackerWorkItem['trang_thai'];
+	tien_do?: number | null;
+	vuong_mac?: string | null;
+	phu_trach_ids?: string[];
 };
 
 export type TrackerItem = {
@@ -166,12 +200,12 @@ export const setFileMark = async (
 		skip
 	});
 
-// Close ('dong') or cancel ('huy') work items. Channel owner or admin only.
+// Close ('dong'), cancel ('huy') or delete ('xoa') work items, as the channel's edit level allows.
 export const archiveTrackerItems = async (
 	token: string,
 	channelId: string,
 	ids: string[],
-	kind: 'dong' | 'huy'
+	kind: 'dong' | 'huy' | 'xoa'
 ): Promise<{ archived: number }> =>
 	request(token, `${channelPath(channelId)}/items/archive`, 'POST', { ids, kind });
 
@@ -214,6 +248,36 @@ export const setTrackerItemDue = async (
 	itemId: string,
 	han: string | null
 ) => request(token, `${channelPath(channelId)}/items/${encodeURIComponent(itemId)}/due`, 'POST', { han });
+
+// Change only the fields given; logged, announced in the channel, kept when the tracker reads the channel again.
+export const editTrackerItem = async (
+	token: string,
+	channelId: string,
+	itemId: string,
+	fields: TrackerItemFields
+): Promise<{ status: boolean; edit: TrackerEdit | null }> =>
+	request(token, `${channelPath(channelId)}/items/${encodeURIComponent(itemId)}/edit`, 'POST', fields);
+
+export const addTrackerItem = async (
+	token: string,
+	channelId: string,
+	fields: TrackerItemFields & { ten: string; chi_tiet?: string[] }
+): Promise<{ status: boolean; id: string; edit: TrackerEdit }> =>
+	request(token, `${channelPath(channelId)}/items`, 'POST', fields);
+
+// The channel's changes by hand, newest first (itemId: one item's).
+export const getTrackerEdits = async (token: string, channelId: string, itemId?: string): Promise<TrackerEdit[]> =>
+	request(
+		token,
+		`${channelPath(channelId)}/edits${itemId ? `?item_id=${encodeURIComponent(itemId)}` : ''}`
+	);
+
+export const setTrackerEditSettings = async (
+	token: string,
+	channelId: string,
+	settings: { quyen_sua?: EditLevel | null; thong_bao_sua?: boolean }
+): Promise<{ quyen_sua: EditLevel | null; thong_bao_sua: boolean; edit_level: EditLevel }> =>
+	request(token, `${channelPath(channelId)}/edit-settings`, 'POST', settings);
 
 export type WorkBucket = 'overdue' | 'today' | 'week' | 'later' | 'no_due' | 'done';
 

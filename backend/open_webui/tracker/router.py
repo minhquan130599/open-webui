@@ -379,8 +379,15 @@ async def set_edit_settings(channel_id: str, form: EditSettingsForm, user=Depend
 async def get_channel_team(channel_id: str, user=Depends(get_verified_user)):
     """Members (owner, managers, left-out, left the company), the role table and aliases of a channel."""
     channel = await _get_readable_channel(channel_id, user)
+    from open_webui.tracker import channel_config
+
+    config = await channel_config.get(channel.id)
+    level = await edits.edit_level(channel.id)
     return {**await team.team(channel), 'can_manage': await _can_manage(channel, user),
-            'can_change_owner': user.role == 'admin' or channel.user_id == user.id}
+            'can_change_owner': user.role == 'admin' or channel.user_id == user.id,
+            'edit_settings': {'quyen_sua': config['quyen_sua'], 'thong_bao_sua': config['thong_bao_sua'],
+                              'edit_level': level, 'can_set_level': await edits.can_set_level(channel, user, level),
+                              'can_set_notices': user.role == 'admin' or channel.user_id == user.id}}
 
 
 @router.post('/channels/{channel_id}/roles')

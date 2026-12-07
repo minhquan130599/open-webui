@@ -28,6 +28,8 @@
 	} from '$lib/apis/tracker';
 
 	import ConfirmDialog from '../common/ConfirmDialog.svelte';
+	import ItemEditModal from './ProjectProgress/ItemEditModal.svelte';
+	import EditLogModal from './ProjectProgress/EditLogModal.svelte';
 	import Spinner from '../common/Spinner.svelte';
 	import Tooltip from '../common/Tooltip.svelte';
 	import XMark from '../icons/XMark.svelte';
@@ -82,8 +84,15 @@
 	let menuUp = false;
 	// Progress bars grow from zero once per opened channel.
 	let barsReady = false;
-	// Pending confirmation: cancel one item, or close every completed item.
-	let confirm: { kind: 'cancel'; item: TrackerWorkItem } | { kind: 'close-done' } | null = null;
+	// Pending confirmation: cancel or delete one item, or close every completed item.
+	let confirm:
+		| { kind: 'cancel'; item: TrackerWorkItem }
+		| { kind: 'delete'; item: TrackerWorkItem }
+		| { kind: 'close-done' }
+		| null = null;
+	// Changing an item by hand (or adding one: 'new'), and the channel's log of changes by hand.
+	let editFor: TrackerWorkItem | 'new' | null = null;
+	let showEditLog = false;
 	let showConfirm = false;
 	// Members, roles and aliases of the channel ("Members & roles" section, owner labels, quick assign).
 	let team: ChannelTeamData | null = null;
@@ -361,8 +370,14 @@
 	};
 	$: visibleItems = all.filter((item) => matches(item, filter, hideCompleted));
 	$: canManage = tracker?.can_manage ?? false;
+	// Changes by hand follow the channel's edit level: a manager may be held back ('admin' level); at the
+	// 'thanh_vien' level a member reports on the work given to them.
+	$: canEdit = tracker?.can_edit ?? canManage;
+	$: manageEdits = canManage && canEdit;
+	$: memberReports = !canManage && canEdit && tracker?.edit_level === 'thanh_vien';
+	const canEditItem = (item: TrackerWorkItem) => manageEdits || (memberReports && isMine(item));
 	$: archive = tracker?.archive ?? [];
-	$: waiting = canManage ? (tracker?.state?.cho_xac_nhan ?? []) : [];
+	$: waiting = manageEdits ? (tracker?.state?.cho_xac_nhan ?? []) : [];
 	$: if (filter === 'waiting' && !waiting.length) filter = 'all';
 	// Waiting entries grouped by why they wait (a file's planned steps, a source deleted...), largest group first.
 	$: waitingGroups = [
@@ -444,6 +459,12 @@
 		act(
 			() => archiveTrackerItems(localStorage.token, channel.id, [item.id], 'huy'),
 			$i18n.t('Work item cancelled')
+		);
+	// Not real work (the AI read it wrong): out of the progress and reports, and never read again as work.
+	const deleteItem = (item: TrackerWorkItem) =>
+		act(
+			() => archiveTrackerItems(localStorage.token, channel.id, [item.id], 'xoa'),
+			$i18n.t('Work item deleted')
 		);
 	const closeDone = () =>
 		act(
@@ -583,6 +604,24 @@
 			{/if}
 		</div>
 		<div class="flex items-center gap-0.5 text-gray-500 dark:text-gray-400">
+			{#if canEdit && tracker?.state}
+				<Tooltip content={$i18n.t('Add work item')}>
+					<button
+						class="flex size-7 items-center justify-center rounded-lg text-base leading-none hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+						aria-label={$i18n.t('Add work item')}
+						type="button"
+						on:click={() => (editFor = 'new')}>+</button
+					>
+				</Tooltip>
+			{/if}
+			<Tooltip content={$i18n.t('Changes by hand')}>
+				<button
+					class="flex size-7 items-center justify-center rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
+					aria-label={$i18n.t('Changes by hand')}
+					type="button"
+					on:click={() => (showEditLog = true)}>🕘</button
+				>
+			</Tooltip>
 			<Tooltip content={$i18n.t('Update now')}>
 				<button
 					class="flex size-7 items-center justify-center rounded-lg hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
@@ -826,7 +865,7 @@
 										: $i18n.t('Hide completed ({{count}})', { count: completedCount })}
 								</button>
 							{/if}
-							{#if canManage}
+							{#if manageEdits}
 								<button
 									type="button"
 									class="text-gray-800 hover:underline disabled:opacity-50 dark:text-gray-200"
@@ -997,7 +1036,7 @@
 										<span class="rounded-full px-2 py-0.5 text-[0.6875rem] {status.pill}">
 											{$i18n.t(status.label)}
 										</span>
-										{#if canManage && item.id}
+										{#if canEditItem(item) && item.id}
 											<div class="relative">
 												<button
 													type="button"
@@ -1026,6 +1065,17 @@
 														role="menu"
 														transition:slide={{ duration: 120 }}
 													>
+														<button
+															type="button"
+															role="menuitem"
+															class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800"
+															on:click|stopPropagation={() => {
+																menuFor = null;
+																editFor = item;
+															}}
+															><span aria-hidden="true">✏️</span>{$i18n.t('Edit work item')}</button
+														>
+														{#if manageEdits}
 														<button
 															type="button"
 															role="menuitem"
@@ -1062,6 +1112,20 @@
 																'Cancel item'
 															)}</button
 														>
+														<button
+															type="button"
+															role="menuitem"
+															class="rounded-lg px-2.5 py-1.5 text-left text-xs text-gray-500 hover:bg-gray-50 dark:text-gray-400 dark:hover:bg-gray-800"
+															on:click|stopPropagation={() => {
+																menuFor = null;
+																confirm = { kind: 'delete', item };
+																showConfirm = true;
+															}}
+															><span aria-hidden="true" class="mr-1.5">🗑</span>{$i18n.t(
+																'Delete (not real work)'
+															)}</button
+														>
+														{/if}
 													</div>
 												{/if}
 											</div>
@@ -1351,7 +1415,7 @@
 									<li class="flex items-start justify-between gap-2 text-xs">
 										<div class="min-w-0">
 											<div
-												class="break-words {entry.archive_kind === 'huy'
+												class="break-words {entry.archive_kind !== 'dong'
 													? 'text-gray-500 line-through decoration-gray-400 dark:text-gray-400'
 													: 'text-gray-700 dark:text-gray-300'}"
 											>
@@ -1359,20 +1423,22 @@
 											</div>
 											<div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-gray-400">
 												<span
-													class="rounded-full px-1.5 py-px text-[0.625rem] {entry.archive_kind ===
-													'huy'
+													class="rounded-full px-1.5 py-px text-[0.625rem] {entry.archive_kind !==
+													'dong'
 														? STATUS.bi_chan.pill
 														: STATUS.hoan_thanh.pill}"
 												>
 													{entry.archive_kind === 'huy'
 														? `✕ ${$i18n.t('Cancelled')}`
-														: `✓ ${$i18n.t('Completed (closed)')}`}
+														: entry.archive_kind === 'xoa'
+															? `🗑 ${$i18n.t('Deleted (not real work)')}`
+															: `✓ ${$i18n.t('Completed (closed)')}`}
 												</span>
 												{fromNs(entry.archived_at)}
 												{#if entry.phu_trach?.length}· {entry.phu_trach.join(', ')}{/if}
 											</div>
 										</div>
-										{#if canManage}
+										{#if manageEdits}
 											<button
 												type="button"
 												class="shrink-0 rounded-md px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
@@ -1546,7 +1612,9 @@
 	bind:show={showConfirm}
 	title={confirm?.kind === 'cancel'
 		? $i18n.t('Cancel work item')
-		: $i18n.t('Close completed items')}
+		: confirm?.kind === 'delete'
+			? $i18n.t('Delete work item')
+			: $i18n.t('Close completed items')}
 	message={confirm?.kind === 'cancel'
 		? $i18n.t(
 				'Cancel "{{name}}"? It leaves the progress panel and reports; you can reopen it later.',
@@ -1554,7 +1622,12 @@
 					name: confirm.item.ten
 				}
 			)
-		: $i18n.t(
+		: confirm?.kind === 'delete'
+			? $i18n.t(
+					'Delete "{{name}}"? Use this when it is not real work (read wrongly): it leaves the progress and reports and is not read again as work; you can reopen it later.',
+					{ name: confirm.item.ten }
+				)
+			: $i18n.t(
 				'Close {{count}} completed items? They leave the progress panel and reports; you can reopen them later.',
 				{ count: completedCount }
 			)}
@@ -1563,7 +1636,22 @@
 		const pending = confirm;
 		confirm = null;
 		if (pending?.kind === 'cancel') cancelItem(pending.item);
+		else if (pending?.kind === 'delete') deleteItem(pending.item);
 		else if (pending?.kind === 'close-done') closeDone();
 	}}
 	on:cancel={() => (confirm = null)}
 />
+
+{#if editFor}
+	<ItemEditModal
+		channelId={channel.id}
+		item={editFor === 'new' ? null : editFor}
+		reportOnly={editFor !== 'new' && !manageEdits}
+		onClose={() => (editFor = null)}
+		onSaved={load}
+	/>
+{/if}
+
+{#if showEditLog}
+	<EditLogModal channelId={channel.id} onClose={() => (showEditLog = false)} onChanged={load} />
+{/if}
