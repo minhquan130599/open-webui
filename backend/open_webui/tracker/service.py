@@ -661,7 +661,8 @@ async def _reread_rejected(
         again.chua_ro = {ref: info for ref, info in (again.chua_ro or {}).items() if ref in wanted}
         answers.append({'doc_lai_tin_bi_bac': sorted(wanted), 'thay_doi': _answer_record(again)})
         _closed_as_relations(again, archive_by_id, state.hang_muc)
-        _unknown_ids_as_new(again, {i.id for i in state.hang_muc}, counts)
+        _unknown_ids_as_new(again, {i.id for i in state.hang_muc}, counts, readable=readable,
+                            state_items=state.hang_muc, ref_map=ref_map, day=day, pending=pending)
         pending += await check.check_delta(
             channel_name, again, {r: readable[r] for r in wanted if r in readable}, ref_map,
             {i.id: i for i in state.hang_muc}, day, counts, answers, recorded_out=recorded, item_sources=item_sources,
@@ -671,7 +672,7 @@ async def _reread_rejected(
         delta.hang_muc_moi += again.hang_muc_moi
         delta.cap_nhat += again.cap_nhat
     still = {message_refs: guesses for message_refs, guesses in rejected.items()
-             if not set(message_refs) <= covered | set(recorded_before)}
+             if not set(message_refs) <= covered}
     pending += check.unclear_entries(still, readable, ref_map, day, set(), counts)
     counts['doc_lai_tin_bi_bac_ghi_nhan'] = counts.get('doc_lai_tin_bi_bac_ghi_nhan', 0) + len(wanted & recorded)
     return pending
@@ -691,7 +692,7 @@ SECOND_LOOK_PROMPT = """Tin nhắn {ref} trong kênh dự án "{channel}", gửi
 Tin {ref} có giao việc cho ai, hoặc báo một việc cụ thể đã làm / đang làm không? Phần nhờ trợ lý AI làm (tra cứu, tổng
 hợp, soạn văn bản, nhắc, tạo file) không phải việc; việc giao cho người hay việc người gửi báo trong tin đó vẫn là việc.
 Trả về đúng một JSON: {{"viec": [{{"ten": "tên việc ngắn, bắt đầu bằng động từ", "nguoi": ["tên như trong tin"],
-"han": "YYYY-MM-DD hoặc null", "tin_bo_sung": [{after_ids}]}}], "ly_do": "một câu"}} ("viec" rỗng khi không có)."""
+"han": "YYYY-MM-DD hoặc null", "han_gio": "HH:MM hoặc null", "trang_thai": "chua_bat_dau|dang_lam|bi_chan|tam_dung|hoan_thanh hoặc null", "tien_do": "số 0-100 hoặc null", "vuong_mac": "chỉ khi tin nêu hoặc null", "tin_bo_sung": [{after_ids}]}}], "ly_do": "một câu"}} ("viec" rỗng khi không có)."""
 # The messages sent right after the one asked about, in the same batch: a request is often completed by the next
 # message ("deadline: 12g ngày 27/11/2026", bd2-sibca M8/M9). Seeing the message alone, the second look could never
 # give that work its deadline. The model names in "tin_bo_sung" the shown messages that add to the work; they become
@@ -710,7 +711,10 @@ SECOND_LOOK_MAX = 20  # per update call
 def _worth_second_look(original, text: str = '') -> bool:
     from open_webui.utils.channels import extract_mentions
 
-    return any(m['id_type'] == 'U' for m in extract_mentions(getattr(original, 'content', '') or ''))
+    from open_webui.tracker.evidence import needs_second_look
+
+    return (any(m['id_type'] == 'U' for m in extract_mentions(getattr(original, 'content', '') or ''))
+            or needs_second_look(text))
 
 
 async def _second_look(
@@ -741,7 +745,7 @@ async def _second_look(
         async with semaphore:
             try:
                 reply = await llm.generate_text(
-                    [{'role': 'user', 'content': prompt}], max_tokens=600, purpose='tracker_second_look'
+                    [{'role': 'user', 'content': prompt}], max_tokens=1200, purpose='tracker_second_look'
                 )
                 answer = llm.extract_json(reply)
             except Exception as error:
@@ -755,8 +759,8 @@ async def _second_look(
     found = {ref: items for ref, items in zip(asked, await asyncio.gather(*(one(ref) for ref in asked))) if items}
     for ref, items in found.items():
         delta.hang_muc_moi += items
-        for source in {ref, *(s for item in items for s in item.nguon)}:
-            delta.khong_viec.pop(source, None)
+        # Supplemental messages may contain independent work; do not mark them covered by association.
+        delta.khong_viec.pop(ref, None)
     counts['tin_xem_lai'] = counts.get('tin_xem_lai', 0) + len(asked)
     counts['viec_tu_xem_lai'] = counts.get('viec_tu_xem_lai', 0) + sum(len(items) for items in found.values())
 
@@ -777,6 +781,8 @@ def second_look_items(answer: dict, ref: str, following: Optional[list[str]] = N
             ten=_clip_text(str(work['ten']), 160), nguon=[ref, *extra],
             han=due if len(due) == 10 and due[4] == '-' and due[7] == '-' else None,
             giao_cho=Assignment(kieu='ten', ten=people) if people else None,
+            han_gio=work.get('han_gio'), trang_thai=work.get('trang_thai'),
+            tien_do=work.get('tien_do'), vuong_mac=work.get('vuong_mac'),
         ))
     return out
 
@@ -1017,29 +1023,71 @@ async def _file_rows(
     return lines, records
 
 
-def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict) -> None:
-    """A change the model wrote for an id that is not listed is a new item when it names the work (the model took
-    new work for an old one); otherwise it is dropped. Never silently lost: counted in the batch record."""
-    from open_webui.tracker.schema import NewItem
+def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict, *, readable=None,
+                        state_items=(), ref_map=None, day=None, pending=None) -> None:
+    """Resolve malformed IDs from their own evidence, never from the ordinal n1/n2.
+    A recovery remains a proposal and goes through the normal checker. Unresolved updates
+    are retained in the manager's review list rather than silently discarded.
+    """
+    from open_webui.tracker.evidence import exact_candidates
+    from open_webui.tracker.schema import CANCELLED
 
+    readable, ref_map = readable or {}, ref_map or {}
     kept = []
+    # Do not use newly recovered proposals as candidates for subsequent orphaned IDs.
+    original_new = list(delta.hang_muc_moi)
     for change in delta.cap_nhat:
         if change.id in known_ids:
             kept.append(change)
             continue
-        if change.ten:
-            delta.hang_muc_moi.append(
-                NewItem(
-                    ten=change.ten, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai,
-                    tien_do=change.tien_do,
-                    vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho,
-                    phu_trach=change.phu_trach or [],
-                )
-            )
-            counts['id_la_viec_moi'] = counts.get('id_la_viec_moi', 0) + 1
-            log.info('Tracker: change for unknown id %s read as the new item "%s"', change.id, change.ten)
+        refs = [r for r in change.nguon if r in readable]
+        text = '\n'.join(readable[r].content or '' for r in refs)
+        sent = min((readable[r].created_at for r in refs), default=0)
+        existing = [i for i in state_items if i.id in known_ids]
+        local = [i for i in original_new
+                 if any(r in readable and readable[r].created_at < sent for r in i.nguon)]
+        candidates = existing + local
+        matches = exact_candidates(text, [i.ten for i in candidates])
+        target = candidates[matches[0]] if len(matches) == 1 else None
+        if target is not None and any(target is i for i in existing):
+            kept.append(change.model_copy(update={'id': target.id}))
+            counts['id_phuc_hoi'] = counts.get('id_phuc_hoi', 0) + 1
+            continue
+        cancelled = str(change.trang_thai or '').lower() in CANCELLED
+        # Exact local match: keep the update as a separate proposal with its own sources.
+        # Legacy named updates may be new work, but ambiguous matches/cancellations must be reviewed.
+        title = target.ten if target is not None else change.ten
+        if title and len(matches) <= 1 and not change.go_vuong_mac and (
+            target is not None or (not cancelled and (not readable or exact_candidates(text, [title])))
+        ):
+            delta.hang_muc_moi.append(NewItem(
+                ten=title, han=change.han, han_gio=change.han_gio,
+                trang_thai=None if cancelled else change.trang_thai,
+                tien_do=change.tien_do, vuong_mac=change.vuong_mac, nguon=change.nguon,
+                giao_cho=change.giao_cho, phu_trach=change.phu_trach or [],
+                ket_qua=change.ket_qua, tiep_theo=change.tiep_theo, dau_ra=change.dau_ra,
+                phoi_hop=change.phoi_hop,
+                de_nghi_huy=(change.ly_do_huy or '') if cancelled else None,
+            ))
+            key = 'id_phuc_hoi' if target is not None else 'id_la_viec_moi'
+            counts[key] = counts.get(key, 0) + 1
+            continue
+        counts['id_khong_ton_tai'] = counts.get('id_khong_ton_tai', 0) + 1
+        if pending is not None:
+            # Not a confirmed work item; a manager sees the original evidence and proposed changes.
+            owners = list(change.giao_cho.ten) if change.giao_cho else list(change.phu_trach or [])
+            pending.append(PendingItem(
+                id=new_item_id(), ten=f'Cập nhật chưa rõ việc ({change.id}, {", ".join(refs)}): {title or text[:100]}'[:200],
+                chua_giao=True, tao_luc=day, cap_nhat_luc=day,
+                tin_lien_quan=[ref_map[r] for r in refs if r in ref_map],
+                phu_trach_doc_duoc=owners, han=change.han, han_gio=change.han_gio,
+                tien_do=change.tien_do, vuong_mac=change.vuong_mac,
+                chi_tiet=[f'Đề xuất chưa xác minh: {change.model_dump_json(exclude_none=True)}'[:300],
+                          text[:300]], ly_do='Không xác định được đầu việc của cập nhật; không tự tạo hoặc gán.',
+            ).model_dump())
+            counts['id_cho_xac_nhan'] = counts.get('id_cho_xac_nhan', 0) + 1
         else:
-            counts['id_khong_ton_tai'] = counts.get('id_khong_ton_tai', 0) + 1
+            log.warning('Tracker: unresolved update %s (no review sink)', change.id)
     delta.cap_nhat = kept
 
 
@@ -1587,7 +1635,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                         new.nguon = [only]
             withdrawn += _withdraw(state, delta, ref_map, {m.id for m in group if m.edited}, counts, pending)
             _closed_as_relations(delta, archive_by_id, state.hang_muc)
-            _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
+            _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts, readable=readable,
+                                state_items=state.hang_muc, ref_map=ref_map, day=day, pending=pending)
             # Every proposed item and change is looked at once more, alone, before anything is applied: only the
             # owner, deadline, status, progress and target item the model confirms are kept (check.py).
             checking = time.monotonic()

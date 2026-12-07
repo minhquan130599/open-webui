@@ -623,6 +623,12 @@ def _fold_into(new: dict, change: dict) -> None:
         elif key in ('nguon', 'phoi_hop'):
             listed = value if isinstance(value, list) else [value]
             new[key] = list(dict.fromkeys([*(new.get(key) or []), *listed]))
+        elif key == 'giao_cho' and isinstance(value, dict) and isinstance(new.get(key), dict):
+            before = new[key]
+            if value.get('kieu') == before.get('kieu') == 'ten' and not value.get('thay_the'):
+                new[key] = {**before, 'ten': list(dict.fromkeys([*(before.get('ten') or []), *(value.get('ten') or [])]))}
+            elif value.get('kieu') != 'khong_ro':
+                new[key] = value
         else:
             new[key] = value
 
@@ -1073,7 +1079,7 @@ def apply_delta(
             by_key.pop(normalize_key(item.ten), None)
             item.ten = change.ten
             by_key[normalize_key(item.ten)] = item
-        if change.phu_trach is not None:
+        if change.phu_trach is not None and fresh(item, 'phu_trach', day):
             item.phu_trach = change.phu_trach
             item.chua_giao = item.chua_giao and not change.phu_trach
             _mark(item, day, 'phu_trach')
@@ -1101,7 +1107,7 @@ def apply_delta(
             _mark(item, day, 'vuong_mac')
         item.chi_tiet = report_details(item.chi_tiet, day, change.ket_qua, change.tiep_theo, change.phoi_hop, change.dau_ra)
         item.nguon = _add_sources(item.nguon, _map_refs(change.nguon, ref_map))
-        item.cap_nhat_luc = day
+        item.cap_nhat_luc = max(item.cap_nhat_luc or '', day)
 
     merged_away: set[str] = set()
     for merge in delta.gop:
@@ -1113,7 +1119,23 @@ def apply_delta(
             if not source or source is target:
                 continue
             target.nguon = _add_sources(source.nguon, target.nguon)
-            target.phu_trach = list(dict.fromkeys(target.phu_trach + source.phu_trach))
+            target.chi_tiet = list(dict.fromkeys([*target.chi_tiet, *source.chi_tiet]))[-MAX_DETAILS:]
+            for field in VALUE_FIELDS:
+                if _has_value(source, field) and (
+                    not _has_value(target, field) or (source.moc.get(field) or '') > (target.moc.get(field) or '')
+                ):
+                    setattr(target, field, getattr(source, field))
+                    if source.moc.get(field):
+                        target.moc[field] = source.moc[field]
+                    if field == 'han':
+                        target.han_gio = source.han_gio
+                    elif field == 'trang_thai':
+                        target.hoan_thanh_luc = source.hoan_thanh_luc
+                    elif field == 'phu_trach':
+                        target.phu_trach_links = dict(source.phu_trach_links)
+                        target.phu_trach_ids = list(source.phu_trach_ids)
+                        target.chua_giao = source.chua_giao
+            target.cap_nhat_luc = max(target.cap_nhat_luc or '', source.cap_nhat_luc or '') or None
             merged_away.add(source_id)
             by_id.pop(source_id, None)
             by_key.pop(normalize_key(source.ten), None)
@@ -1123,7 +1145,7 @@ def apply_delta(
 
     def update(existing: WorkItem, new: 'NewItem', sources: list[str]) -> None:
         day = day_of(new.nguon)
-        if new.phu_trach:
+        if new.phu_trach and fresh(existing, 'phu_trach', day):
             existing.phu_trach = new.phu_trach
             existing.chua_giao = False
             existing.nhom = new.nhom
@@ -1145,7 +1167,7 @@ def apply_delta(
             _mark(existing, day, 'vuong_mac')
         existing.chi_tiet = report_details(existing.chi_tiet, day, new.ket_qua, new.tiep_theo, new.phoi_hop, new.dau_ra)
         existing.nguon = _add_sources(existing.nguon, sources)
-        existing.cap_nhat_luc = day
+        existing.cap_nhat_luc = max(existing.cap_nhat_luc or '', day)
 
     def create(new: 'NewItem', sources: list[str], note: Optional[str] = None) -> WorkItem:
         day = day_of(new.nguon)

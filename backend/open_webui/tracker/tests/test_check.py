@@ -951,7 +951,7 @@ def test_ownerless_work_split_off_its_item_is_read_again_not_made_ownerless_new_
                                    ['Hoàng Thị Thùy Dương'], 'i14')]}
 
 
-def test_a_cancel_request_is_not_asked_as_a_status_and_a_written_100_percent_done_is_not_asked_again():
+def test_a_cancel_request_is_not_asked_as_a_status_and_conflicting_progress_is_not_applied():
     readable = _one_message('Viết tài liệu SOAR - Trạng thái: Hủy. Nâng cấp EDR HDBank - Trạng thái và tiến độ: Chưa bắt đầu - 100%')
     item = WorkItem(id='s1', ten='Viết tài liệu hướng dẫn vận hành SOAR')
     edr = NewItem(ten='Nâng cấp EDR HDBank', trang_thai='hoan_thanh', tien_do=100, nguon=['m1'])
@@ -968,7 +968,7 @@ def test_a_cancel_request_is_not_asked_as_a_status_and_a_written_100_percent_don
         llm.generate_text = real
     assert not any('→ trang_thai' in p and 'Viết tài liệu' in p and 'Nâng cấp' not in p for p in seen)
     assert [c.trang_thai for c in delta.cap_nhat] == ['cancelled']
-    assert edr.trang_thai == 'hoan_thanh' and not any('=== D1' in p for p in seen)
+    assert edr.trang_thai is None and edr.tien_do is None and not any('=== D1' in p for p in seen)
 
 
 def test_a_self_owner_joined_into_an_earlier_item_stays_the_later_sender():

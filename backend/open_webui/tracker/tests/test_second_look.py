@@ -46,7 +46,7 @@ def test_one_row_on_its_owners_item_is_not_asked_about():
     assert filerows._clashes([other], unassigned) == {}
 
 
-def test_only_messages_that_tag_someone_get_a_second_look():
+def test_messages_with_mentions_or_business_signals_get_a_second_look():
     tagged = SimpleNamespace(content='<@U:abc|Thủy> update thêm thời hạn nhé')
     short = SimpleNamespace(content='ok em')
     long_text = 'Cuối ngày hôm nay Trần Thục Anh và Nguyễn Hương Trà sẽ upload kế hoạch công việc tháng 12 lên kênh này nhé'
@@ -54,6 +54,8 @@ def test_only_messages_that_tag_someone_get_a_second_look():
     assert not service._worth_second_look(short, 'ok em')
     # A long message that tags nobody (often a request to the assistant) is not asked about again.
     assert not service._worth_second_look(SimpleNamespace(content=long_text), long_text)
+    assert service._worth_second_look(SimpleNamespace(content='Tiến độ: 70%'), 'Tiến độ: 70%')
+    assert service._worth_second_look(SimpleNamespace(content='Hạn hoàn thành: 12/12'), 'Hạn hoàn thành: 12/12')
 
 
 def test_work_found_by_the_second_look_becomes_new_work_of_that_message():

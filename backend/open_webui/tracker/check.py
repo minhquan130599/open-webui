@@ -74,9 +74,8 @@ hoặc nói khác hẳn. Không đòi tin nói đủ từng chi tiết.
   bổ sung là việc phải làm, không phải vướng mắc.
 - Trạng thái và tiến độ chỉ đúng khi tin báo như vậy. Việc vừa được giao hay đề nghị mà tin không nói đã bắt đầu là
   "chưa bắt đầu", không phải "đang làm". Trạng thái là theo tin mới nhất nói về việc: bước trong kế hoạch mà ngày làm
-  còn sau ngày gửi tin đó là "chưa bắt đầu". Tin ghi trạng thái và % mâu thuẫn nhau ("Chưa bắt đầu - 100%") thì theo con số: 100% là hoàn
-  thành, 0% là chưa bắt đầu, ở giữa là đang làm. Trạng thái, tiến độ tin báo cho một phần của việc (một bước, một
-  hạng mục con tin gọi tên riêng) không phải trạng thái, tiến độ của cả việc.
+  còn sau ngày gửi tin đó là "chưa bắt đầu". Trạng thái và % là hai thuộc tính độc lập; nếu mâu thuẫn ("Chưa bắt đầu - 100%") không xác nhận cả hai. Không suy hoàn thành chỉ từ 100%. Trạng thái, tiến độ tin báo cho một phần của việc (một bước, một
+  hạng mục con tin gọi tên riêng, hoặc phần của một người trong nhóm) không phải trạng thái, tiến độ của cả việc.
 - Hoàn thành chỉ đúng khi trong các tin nguồn có câu báo chính việc này đã xong (hoặc báo một kết quả chỉ có khi việc
   đã xong). Câu kế hoạch, câu nói việc đã chuẩn bị, đã ký hay sẽ làm vào ngày sau, câu báo một việc khác hay bước khác
   xong, không làm việc này hoàn thành. Việc theo dõi, hỗ trợ kéo dài chỉ hoàn thành khi tin nói việc đó đã kết thúc;
@@ -115,6 +114,9 @@ KEY_HELP = {
     'ten': '"ten": true|false',
     'nguoi': '"nguoi": true|false',
     'han': '"han": true|false',
+    'han_tin': '"han_tin": "YYYY-MM-DD hoặc rỗng"',
+    'han_gio_tin': '"han_gio_tin": "HH:MM hoặc rỗng"',
+    'cau_han': '"cau_han": "câu nguyên văn chứa hạn đúng của việc hoặc rỗng"',
     'trang_thai': '"trang_thai": true|false',
     'tien_do': '"tien_do": true|false',
     'go_vuong': '"go_vuong": true|false',
@@ -126,8 +128,8 @@ KEY_HELP = {
 
 
 IDENTITY_KEYS = ('cung_viec', 'ten', 'trung_voi')  # asked with the item's stored details; the values with the message alone
-STRING_KEYS = ('trung_voi', 'trang_thai_tin', 'cau_trang_thai')  # answered with text, not true / false
-OPTIONAL_KEYS = ('trang_thai_tin', 'cau_trang_thai')  # a batched answer without them is not asked again
+STRING_KEYS = ('trung_voi', 'trang_thai_tin', 'cau_trang_thai', 'han_tin', 'han_gio_tin', 'cau_han')  # answered with text, not true / false
+OPTIONAL_KEYS = ('trang_thai_tin', 'cau_trang_thai', 'han_tin', 'han_gio_tin', 'cau_han')  # a batched answer without them is not asked again
 REPORTED_STATUSES = ('chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung', 'hoan_thanh')
 CHECK_BATCH = 4  # proposals asked in one call (8 at once confirmed nearly everything: cahn26124 "theo dõi" done)
 NEIGHBOURS = 3  # open items closest to a new item, shown to ask whether it is one of them
@@ -382,6 +384,10 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
     if due:
         lines.append(f'- Hạn: {due}  → han')
         keys.append('han')
+        lines.append('- Nếu hạn sai, hạn đúng theo tin nguồn mới nhất của chính việc này (YYYY-MM-DD hoặc rỗng) → han_tin')
+        lines.append('- Giờ hạn đúng nếu tin ghi rõ (HH:MM hoặc rỗng) → han_gio_tin')
+        lines.append('- Câu nguyên văn chứa hạn đúng (không phải ngày bắt đầu, báo cáo, hay việc khác) → cau_han')
+        keys += ['han_tin', 'han_gio_tin', 'cau_han']
     from open_webui.tracker.schema import CANCELLED
 
     # A request to cancel is not a status to judge: it never cancels by itself, the item waits for a manager (apply_delta,
@@ -485,8 +491,18 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
             entry.phu_trach = []
         dropped.append('nguoi')
     if 'han' in keys and not _confirmed(answer, 'han'):
-        entry.han, entry.han_gio = None, None
-        dropped.append('han')
+        from open_webui.tracker.evidence import explicit_date, explicit_time
+
+        corrected = str(answer.get('han_tin') or '').strip()
+        quote = str(answer.get('cau_han') or '').strip()
+        if readable and _done_written(quote, refs or [], readable) and explicit_date(quote, corrected):
+            hour = str(answer.get('han_gio_tin') or '').strip()
+            entry.han = corrected
+            entry.han_gio = hour if explicit_time(quote, hour) else None
+            counts['kiem_tra_sua_han'] = counts.get('kiem_tra_sua_han', 0) + 1
+        else:
+            entry.han, entry.han_gio = None, None
+            dropped.append('han')
     if 'trang_thai' in keys and not _confirmed(answer, 'trang_thai'):
         entry.trang_thai = None
         dropped.append('trang_thai')
@@ -596,7 +612,18 @@ def _join_same_new(news: list, same_new: dict, dropped: set, readable: dict) -> 
             # "The sender does it" is the later message's sender: once joined, the item's first message has another
             # sender (hcm-bd4-prj-nonbca-26: Nhân's own report joined into Dương's request made Dương the owner).
             later.giao_cho = later.giao_cho.model_copy(update={'kieu': 'ten', 'ten': senders})
+        from open_webui.tracker.evidence import partial_self_report
+
+        before_names = into.giao_cho.ten if into.giao_cho else into.phu_trach
+        text = '\n'.join(readable[r].content or '' for r in later.nguon if r in readable)
+        partial = len(before_names) > 1 and later.trang_thai == 'hoan_thanh' and partial_self_report(text)
+        if partial:
+            later.ket_qua = later.ket_qua or text[:300]
+        if later.de_nghi_huy is not None:
+            into.de_nghi_huy = later.de_nghi_huy
         for field in JOINED_VALUES:
+            if partial and field in ('trang_thai', 'tien_do'):
+                continue
             if field != 'giao_cho' and getattr(later, field) is not None:
                 setattr(into, field, getattr(later, field))
         given, before = later.giao_cho, into.giao_cho
@@ -666,7 +693,15 @@ async def check_delta(
     knowing that reading was wrong (service._reread_rejected). recorded_out receives the messages with a confirmed
     outcome. closed: the closed items shown to the update model, id -> name: a change written on one of them is asked
     whether the message is about that work (a message from before the closing then changes nothing)."""
+    from open_webui.tracker.evidence import conflicting_progress, partial_self_report
+
+    conflicts = []
     for entry in [*delta.hang_muc_moi, *delta.cap_nhat]:
+        refs = [r for r in entry.nguon if r in readable]
+        text = '\n'.join(readable[r].content or '' for r in refs)
+        if conflicting_progress(text, entry.tien_do):
+            conflicts.append((entry, refs, entry.tien_do))
+            entry.trang_thai, entry.tien_do = None, None
         _progress_written(entry, readable, counts)
     todo = []
     on_closed = []  # (new, closed item) the update model says are the closed work itself
@@ -869,6 +904,11 @@ async def check_delta(
         return True
 
     pending: list[dict] = []
+    for entry, refs, progress in conflicts:
+        pending.append(_waiting(entry.ten or 'Cập nhật tiến độ mâu thuẫn', refs, ref_map, day,
+                                f'Trạng thái và tiến độ {progress}% mâu thuẫn; cần xác minh.', [],
+                                details=[(readable[r].content or '')[:300] for r in refs]))
+        counts['xung_dot_trang_thai_tien_do'] = counts.get('xung_dot_trang_thai_tien_do', 0) + 1
     drop_new, drop_changes, become_new, split = set(), set(), [], []
     recorded: set = set()  # messages with a confirmed outcome (a confirmed change or a kept new item)
     unclear: dict[tuple, list] = {}  # source messages -> the items they might change
@@ -997,7 +1037,17 @@ async def check_delta(
         else:
             settle_new(entry, refs, keys, answer, again=False)
 
-    await _confirm_done(channel, [c for c in done_claims if id(c[0]) not in drop_new], readable, counts, record)
+    # The validator must not reintroduce a contradictory status after the first check.
+    for entry, _, _ in conflicts:
+        entry.trang_thai, entry.tien_do = None, None
+    for entry in delta.cap_nhat:
+        item = items_by_id.get(entry.id)
+        text = '\n'.join(readable[r].content or '' for r in entry.nguon if r in readable)
+        if item and len(item.phu_trach) > 1 and entry.trang_thai == 'hoan_thanh' and partial_self_report(text):
+            entry.trang_thai, entry.tien_do = None, None
+            entry.ket_qua = entry.ket_qua or text[:300]
+            counts['hoan_thanh_mot_nguoi'] = counts.get('hoan_thanh_mot_nguoi', 0) + 1
+    await _confirm_done(channel, [c for c in done_claims if id(c[0]) not in drop_new and c[0].trang_thai == 'hoan_thanh'], readable, counts, record)
 
     # New work the check says is new work of an earlier message (a plan sent again): one item, its checked values.
     folded = _join_same_new(delta.hang_muc_moi, same_new, drop_new, readable)
