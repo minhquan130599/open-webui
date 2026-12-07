@@ -966,9 +966,10 @@ async def _file_rows(
     return lines, records
 
 
-def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict) -> None:
+def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict, keep_unnamed: bool = False) -> None:
     """A change the model wrote for an id that is not listed is a new item when it names the work (the model took
-    new work for an old one); otherwise it is dropped. Never silently lost: counted in the batch record."""
+    new work for an old one); otherwise it is dropped. Never silently lost: counted in the batch record.
+    keep_unnamed: the changes without a name stay, for _resolve_unknown_ids to ask which item they are about."""
     from open_webui.tracker.schema import NewItem
 
     kept = []
@@ -987,9 +988,142 @@ def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict) -> None:
             )
             counts['id_la_viec_moi'] = counts.get('id_la_viec_moi', 0) + 1
             log.info('Tracker: change for unknown id %s read as the new item "%s"', change.id, change.ten)
+        elif keep_unnamed:
+            kept.append(change)
         else:
             counts['id_khong_ton_tai'] = counts.get('id_khong_ton_tai', 0) + 1
     delta.cap_nhat = kept
+
+
+RESOLVE_PROMPT = """Kênh dự án "{channel}". Một trợ lý đọc các tin nhắn dưới đây và ghi được những cập nhật (tiến độ,
+trạng thái, hạn, vướng mắc, hủy…), nhưng không ghi rõ mỗi cập nhật thuộc việc nào. Với từng cập nhật U, đọc tin nhắn
+của nó và chọn trong danh sách việc đi kèm đúng việc mà tin nói tới: cùng việc, cùng đối tượng (khách hàng, hệ thống,
+tài liệu). Tin gọi việc bằng tên đầy đủ hay rút gọn đều được. Không có việc nào đúng, hoặc tin có thể nói về nhiều việc
+mà không rõ việc nào, thì để "".
+<du_lieu>
+{blocks}
+</du_lieu>
+Trả về JSON, không giải thích thêm: {shape}"""
+RESOLVE_CANDIDATES = 8
+
+
+def _change_summary(change) -> str:
+    parts = []
+    if change.trang_thai:
+        parts.append(f'trạng thái {change.trang_thai}')
+    if change.tien_do is not None:
+        parts.append(f'tiến độ {change.tien_do}%')
+    if change.han:
+        parts.append(f'hạn {change.han}')
+    if change.vuong_mac:
+        parts.append(f'vướng mắc: {change.vuong_mac}')
+    if change.go_vuong_mac:
+        parts.append('hết vướng mắc')
+    if change.ly_do_huy:
+        parts.append(f'lý do hủy: {change.ly_do_huy}')
+    if change.ket_qua:
+        parts.append(f'kết quả: {change.ket_qua}')
+    return '; '.join(parts) or '(không rõ giá trị)'
+
+
+def _fold_change(new, change) -> None:
+    """A change of a new item of the same answer (the model numbered the new item instead of giving it a key), applied
+    to it as from_answer does for a keyed one: later values win, sources and helpers add up; a cancel waits for a
+    manager (de_nghi_huy)."""
+    from open_webui.tracker.schema import CANCELLED, WorkItem
+
+    status = str(change.trang_thai or '').strip().lower()
+    if status in CANCELLED:
+        new.de_nghi_huy = change.ly_do_huy or ''
+    elif change.trang_thai:
+        new.trang_thai = WorkItem._status(change.trang_thai)
+    for field in ('tien_do', 'han', 'han_gio', 'ket_qua', 'tiep_theo', 'dau_ra'):
+        if getattr(change, field) is not None:
+            setattr(new, field, getattr(change, field))
+    if change.vuong_mac:
+        new.vuong_mac = change.vuong_mac
+    elif change.go_vuong_mac:
+        new.vuong_mac = None
+    if change.giao_cho is not None:
+        new.giao_cho = change.giao_cho
+    if change.phu_trach:
+        new.phu_trach = list(change.phu_trach)
+    new.phoi_hop = list(dict.fromkeys([*new.phoi_hop, *change.phoi_hop]))
+    new.nguon = list(dict.fromkeys([*new.nguon, *change.nguon]))
+
+
+async def _resolve_unknown_ids(
+    channel_name: str, delta, readable: dict, items: list, counts: dict, answers: Optional[list] = None,
+) -> None:
+    """Changes the model wrote for an id that is not listed and without a name ("id": "n1" for the first new item of
+    its answer, a key it never gave): the model is asked, with the change's message, which of the work it could be
+    about is meant (the items open now and the new items of this answer from that message or before, closest first).
+    Code only keeps an answer naming one of the candidates shown; the change then goes to that item (an open one: its
+    id, checked like any change; a new one: folded into it). Unanswered ones are dropped as before (counted).
+    test-k9-meo: "n1" (50%, then blocked 70%), "n2" (100%), "n4" (cancelled) were all lost."""
+    from open_webui.tracker.schema import item_text
+
+    known = {i.id for i in items}
+
+    def order(refs) -> int:
+        numbers = [int(r[1:]) for r in refs if r[1:].isdigit()]
+        return min(numbers) if numbers else 0
+
+    orphans = [c for c in delta.cap_nhat if c.id not in known and not c.ten and any(r in readable for r in c.nguon)]
+    if not orphans:
+        return
+    open_items = [i for i in items if i.trang_thai != 'hoan_thanh']
+    asked = []
+    for change in orphans:
+        refs = [r for r in change.nguon if r in readable]
+        when = order(refs)
+        candidates = [('cu', i) for i in open_items] + [
+            ('moi', n) for n in delta.hang_muc_moi if order([r for r in n.nguon if r in readable] or ['m0']) <= when
+        ]
+        if not candidates:
+            continue
+        text = '\n'.join(readable[r].content or '' for r in refs)
+        texts = [item_text(c) if kind == 'cu' else ' '.join([c.ten, *c.chi_tiet[:2]]) for kind, c in candidates]
+        ranked = await relevance.nearest([text], texts, RESOLVE_CANDIDATES)
+        chosen = ranked[0] if ranked else list(range(len(candidates)))[:RESOLVE_CANDIDATES]
+        asked.append((change, refs, text, [candidates[i] for i in chosen]))
+    if not asked:
+        return
+    blocks = []
+    for k, (change, refs, text, shown) in enumerate(asked, 1):
+        message = readable[refs[-1]]
+        lines = [f'=== U{k} ===', f'Tin {", ".join(refs)} ({message.user_name}): «{_clip_text(text, 1500)}»',
+                 f'Cập nhật đã ghi: {_change_summary(change)}', 'Việc:']
+        for j, (kind, c) in enumerate(shown):
+            owners = ', '.join(c.phu_trach or (c.giao_cho.ten if getattr(c, 'giao_cho', None) else []) or []) or '-'
+            lines.append(f'- {chr(65 + j)}: {c.ten} (phụ trách {owners}; hạn {c.han or "-"})')
+        blocks.append('\n'.join(lines))
+    shape = '{' + ', '.join(f'"U{k}": {{"ly_do": "dưới 15 từ", "viec": "A|B|…|"}}' for k in range(1, len(asked) + 1)) + '}'
+    prompt = RESOLVE_PROMPT.format(channel=channel_name, blocks='\n'.join(blocks), shape=shape)
+    try:
+        reply = await llm.generate_text([{'role': 'user', 'content': prompt}], max_tokens=200 + 60 * len(asked),
+                                        purpose='tracker_resolve')
+        answer = llm.extract_json(reply)
+    except Exception as error:
+        log.warning('Tracker: could not ask which item %d changes are about: %s', len(asked), error)
+        return
+    if answers is not None:
+        answers.append({'tim_lai_viec': [c.nguon for c, *_ in asked], 'tra_loi': answer})
+    for k, (change, refs, text, shown) in enumerate(asked, 1):
+        given = answer.get(f'U{k}') if isinstance(answer, dict) else None
+        letter = str((given or {}).get('viec') or '').strip().upper()[:1] if isinstance(given, dict) else ''
+        index = ord(letter) - 65 if letter else -1
+        if not 0 <= index < len(shown):
+            counts['id_khong_tim_lai'] = counts.get('id_khong_tim_lai', 0) + 1
+            continue
+        kind, target = shown[index]
+        if kind == 'cu':
+            change.id = target.id
+        else:
+            _fold_change(target, change)
+            change.id = ''  # folded: dropped from the changes below
+        counts['id_tim_lai'] = counts.get('id_tim_lai', 0) + 1
+    delta.cap_nhat = [c for c in delta.cap_nhat if c.id]
 
 
 def _pending_entry(new, group: list[PromptMessage], today: str) -> dict:
@@ -1536,6 +1670,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                         new.nguon = [only]
             withdrawn += _withdraw(state, delta, ref_map, {m.id for m in group if m.edited}, counts, pending)
             _closed_as_relations(delta, archive_by_id, state.hang_muc)
+            _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts, keep_unnamed=True)
+            await _resolve_unknown_ids(channel.name, delta, readable, state.hang_muc, counts, answers)
             _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
             # Every proposed item and change is looked at once more, alone, before anything is applied: only the
             # owner, deadline, status, progress and target item the model confirms are kept (check.py).
