@@ -79,7 +79,7 @@ Dòng nào là việc cần theo dõi? {note}
 - "planned": dòng là bước của một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP / tỉnh) mà chưa bắt đầu và chưa có
   ngày -> nhóm theo đối tượng như "new"; dòng đã có hạn và người phụ trách vào tiến độ như việc mới, dòng còn thiếu
   vào danh sách chờ duyệt (chưa tính vào tiến độ) để người quản lý xem, không bỏ.
-- Dòng không ghi vào mục nào là bỏ qua. Chỉ bỏ dòng đã hủy hoặc không phải việc, và dòng tiêu đề nhóm của các bước
+- Mỗi dòng phải có kết quả; liệt kê rõ mã dòng bỏ qua trong "skip". Chỉ bỏ dòng đã hủy hoặc không phải việc, và dòng tiêu đề nhóm của các bước
   con bên dưới khi các bước con đó đã được chọn.
 - Mỗi mã dòng nằm trong nhiều nhất một mục.
 - "owner_if_missing": dòng không ghi người được giao (kể cả dòng chỉ ghi người phối hợp, hỗ trợ) là việc của ai, theo
@@ -93,7 +93,7 @@ Dòng nào là việc cần theo dõi? {note}
 Chỉ ghi mã dòng và id, không chép lại nội dung. Trả về JSON đúng thứ tự:
 {{"reason": "...", "owner_if_missing": {{"type": "self|named|none", "names": []}},
  "existing": {{"f3": "<id>"}}, "closed": {{"f4": "<id>"}}, "reopen": {{"f5": "<id>"}}, "new": {{"<đối tượng>": ["f1", "f2"]}},
- "planned": {{"<đối tượng>": ["f6"]}}, "message_values": {{}}}}"""
+ "planned": {{"<đối tượng>": ["f6"]}}, "skip": ["f7"], "message_values": {{}}}}"""
 
 # One listed item that several rows went to, or a row of one person's plan that went to another person's item: a
 # small question with only that item and those rows, so the model compares them closely instead of among 30 rows and
@@ -384,7 +384,7 @@ def check_answer(answer: dict, refs: dict, item_ids: set[str], closed_ids: set[s
         if ref in problems:
             continue
         if not outcomes:
-            decided[ref] = ('skip', '')
+            problems[ref] = 'Dòng chưa có kết quả; phải phân loại rõ hoặc ghi skip'
         elif len(outcomes) > 1:
             problems[ref] = 'được xếp vào nhiều mục: ' + ', '.join(sorted(f'{k} {v}'.strip() for k, v in outcomes))
         else:

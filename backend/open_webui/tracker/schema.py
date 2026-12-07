@@ -443,6 +443,7 @@ class NewItem(WorkItem):
     de_nghi_huy: Optional[str] = Field(default=None, exclude=True)
     event_key: Optional[str] = Field(default=None, exclude=True)
     event_target: Optional[str] = Field(default=None, exclude=True)
+    unit_refs: list[str] = Field(default_factory=list, exclude=True)
     partial_self: bool = Field(default=False, exclude=True)
     bao_cao_boi: Optional[str] = Field(default=None, exclude=True)
     go_vuong_mac: bool = Field(default=False, exclude=True)
@@ -531,6 +532,7 @@ class ItemChange(BaseModel):
     moc_ban_giao: list[dict] = Field(default_factory=list)
     partial_self: bool = False
     bao_cao_boi: Optional[str] = None
+    unit_refs: list[str] = Field(default_factory=list)
 
     @field_validator('han_gio', mode='before')
     @classmethod
@@ -611,7 +613,7 @@ class ItemMerge(BaseModel):
 _OWNER_TYPES = {'none': 'khong_ro', 'named': 'ten', 'role': 'chuc_vu', 'everyone': 'ca_nhom', 'self': 'tu_nhan'}
 _RELATIONS = {'same': 'cung_viec', 'repeat': 'lap_lai', 'reopen': 'mo_lai'}
 _ANSWER_KEYS = ('tasks', 'merge', 'withdraw', 'decisions', 'risks', 'next_steps', 'roles', 'ignore_files', 'no_task', 'unclear', 'summary',
-                'overview')
+                'overview', 'unit_no_task')
 
 
 def _present(entry: dict) -> dict:
@@ -662,6 +664,7 @@ def from_answer(data, *, atomic: bool = False):
             'giao_cho': _owner(task.get('owner')), 'han_gio': task.get('due_time'), 'ket_qua': task.get('result'),
             'tiep_theo': task.get('next'), 'dau_ra': task.get('output'), 'phoi_hop': task.get('helpers'),
             'ngay_bat_dau': task.get('start'), 'moc_ban_giao': task.get('milestones'),
+            'unit_refs': task.get('units'),
         })
         if task.get('blocker_cleared') in (True, 'true', 'True') and not entry.get('vuong_mac'):
             entry['go_vuong_mac'] = True
@@ -728,6 +731,7 @@ def from_answer(data, *, atomic: bool = False):
                                      'ids': [str(i) for i in ((v or {}).get('tasks') or [])] if isinstance(v, dict) else []}
                     for k, v in data['unclear'].items()}
         if isinstance(data.get('unclear'), dict) else None,
+        'unit_no_task': data.get('unit_no_task') if isinstance(data.get('unit_no_task'), dict) else {},
         'tom_tat_lo': data.get('summary') or '',
         'tong_quan': data.get('overview'),
     })
@@ -793,6 +797,7 @@ class StateDelta(BaseModel):
     # Messages the model says create or change no work, with why (service._cover_messages: every message has an
     # outcome, a message with none is asked about again).
     khong_viec: dict[str, str] = Field(default_factory=dict)
+    unit_no_task: dict[str, str] = Field(default_factory=dict)
     # Messages that change some listed work without saying which ({ref: {'ly_do', 'ids'}}): they wait for a manager
     # with the possible items (check_delta), instead of being dropped as "no task".
     chua_ro: dict[str, dict] = Field(default_factory=dict)

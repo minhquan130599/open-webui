@@ -259,7 +259,8 @@ def _split_long(messages: list[PromptMessage]) -> list[PromptMessage]:
         if len(content) <= limit:
             result.append(message)
             continue
-        parts = [content[i : i + limit] for i in range(0, len(content), limit)]
+        from open_webui.tracker.structured_parser import split_text
+        parts = split_text(content, limit)
         for index, part in enumerate(parts, 1):
             result.append(
                 replace(
@@ -413,6 +414,8 @@ def _answer_record(delta) -> dict:
             out['event_target'] = new.event_target
         if new.go_vuong_mac:
             out['go_vuong_mac'] = True
+        if new.unit_refs:
+            out['unit_refs'] = new.unit_refs
         if new.de_nghi_huy is not None:
             out['de_nghi_huy'] = new.de_nghi_huy
     return data
@@ -1086,7 +1089,7 @@ def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict, *, readable=No
             delta.hang_muc_moi.append(NewItem(
                 ten=title, han=change.han, han_gio=change.han_gio,
                 event_target=target.event_key if target is not None else None,
-                go_vuong_mac=change.go_vuong_mac,
+                go_vuong_mac=change.go_vuong_mac, unit_refs=change.unit_refs,
                 trang_thai=None if cancelled else change.trang_thai,
                 tien_do=change.tien_do, vuong_mac=change.vuong_mac, nguon=change.nguon,
                 giao_cho=change.giao_cho, phu_trach=change.phu_trach or [],
@@ -1574,6 +1577,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 closed, shown_ids, parents, pinned, waiting_shown,
             )
             refs = list(ref_map)
+            from open_webui.tracker import coverage
+            unit_messages = {ref: m for ref, source in ref_map.items() for m in group
+                             if source == f'msg:{m.id}' and not m.deleted}
+            units = coverage.source_units(unit_messages)
+            chat_base = chat_messages
+            chat_messages = coverage.annotate(chat_base, units)
             try:
                 delta = await llm.generate_state_update(chat_messages, refs=refs, item_ids=shown_ids)
             except llm.TrackerOutputError as e:
@@ -1623,6 +1632,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 _changes_before_their_items(answer, state, ref_map, group, counts)
 
             screen(delta)
+            await coverage.recover(chat_base, delta, units, llm, refs, shown_ids, counts, answers, screen)
             unread = await _cover_messages(
                 chat_messages, delta, list(readable), {r: m.content for r, m in readable.items()}, refs, shown_ids,
                 counts, answers, screen,
@@ -1695,6 +1705,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             delta.cap_nhat.sort(key=lambda c: max((ref_versions.get(r, ref_days.get(r, day)) for r in c.nguon), default=day))
             changed_groups = _assign_owners(delta, ref_sources, ctx, counts, state, unsourced)
             pending += [_pending_entry(new, group, day) for new in unsourced]
+            coverage.reconcile(delta, units, day, pending, event_journal, counts)
             state, merged = apply_delta(
                 state, delta, ref_map, day, archived_keys, archive_by_id, group_ns, reopened, ref_days, review=pending,
                 ref_versions=ref_versions, journal=event_journal
