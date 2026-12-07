@@ -125,6 +125,32 @@ async def closest(queries: list[str], candidates: list[str]) -> Optional[list[tu
     return [(int(best[q]), float(scores[best[q], q])) for q in range(len(queries))]
 
 
+_cache_function = None
+
+
+async def _cached_vectors(function, texts, prefix, kind):
+    global _cache_function
+    if function is not _cache_function:
+        _cache.clear()
+        _cache_function = function
+    keys = [hashlib.sha256(f'{id(function)}|{kind}|{prefix}\n{text}'.encode()).hexdigest() for text in texts]
+    # Snapshot hits before await: concurrent calls or LRU eviction must not lose vectors for this request.
+    values = {k: _cache[k] for k in keys if k in _cache}
+    missing = {k: t for k, t in zip(keys, texts) if k not in values}
+    if missing:
+        vectors = await function(list(missing.values()), prefix=prefix)
+        if len(vectors) != len(missing):
+            raise ValueError('embedding count does not match')
+        values.update({k: list(v) for k, v in zip(missing, vectors)})
+    if function is _cache_function:
+        for k, v in values.items():
+            _cache[k] = v
+            _cache.move_to_end(k)
+        while len(_cache) > CACHE_SIZE:
+            _cache.popitem(last=False)
+    return [values[k] for k in keys]
+
+
 async def _matrix(item_texts: list[str], message_texts: list[str]):
     """items x messages cosine matrix (numpy), or None."""
     function = await _embedding_function()
@@ -137,20 +163,9 @@ async def _matrix(item_texts: list[str], message_texts: list[str]):
         prefixes = await Config.get_many('rag.embedding_query_prefix', 'rag.embedding_content_prefix')
         query_prefix = prefixes.get('rag.embedding_query_prefix')
         content_prefix = prefixes.get('rag.embedding_content_prefix')
-        asked = _normalized(await function(messages, prefix=query_prefix))
-        keys = [hashlib.sha256(f'{content_prefix}\n{text}'.encode()).hexdigest() for text in item_texts]
-        missing = {key: text for key, text in zip(keys, item_texts) if key not in _cache}
-        if missing:
-            vectors = await function(list(missing.values()), prefix=content_prefix)
-            if len(vectors) != len(missing):
-                raise ValueError('embedding count does not match')
-            for key, vector in zip(missing, vectors):
-                _cache[key] = list(vector)
-                while len(_cache) > CACHE_SIZE:
-                    _cache.popitem(last=False)
-        for key in keys:
-            _cache.move_to_end(key)
-        items = _normalized([_cache[key] for key in keys])
+        # Keep the model function itself as namespace; rotate on backend changes.
+        asked = _normalized(await _cached_vectors(function, messages, query_prefix, 'query'))
+        items = _normalized(await _cached_vectors(function, item_texts, content_prefix, 'document'))
         if items.shape[1] != asked.shape[1]:
             raise ValueError('embedding sizes differ (model changed)')
         return items @ asked.T
@@ -166,7 +181,9 @@ async def nearest(queries: list[str], candidates: list[str], k: int) -> Optional
     scores = await _matrix(candidates, queries)
     if scores is None:
         return None
-    return [list(scores[:, q].argsort()[::-1][:k]) for q in range(len(queries))]
+    from open_webui.tracker.identity import fuse
+    return [fuse(query, candidates, list(scores[:, q].argsort()[::-1][:max(k * 3, 12)]), k)
+            for q, query in enumerate(queries)]
 
 
 async def item_scores(item_texts: list[str], message_texts: list[str]) -> Optional[list[float]]:

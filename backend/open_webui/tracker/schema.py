@@ -1119,6 +1119,12 @@ def apply_delta(
         day = day_of(change.nguon)
         version = version_of(change.nguon)
         old_key = normalize_key(item.ten)
+        from open_webui.tracker.identity import incompatible
+        if change.ten and incompatible(change.ten, item.ten):
+            if review is not None:
+                review.append(to_review(item, 'Cập nhật có mã OPP mâu thuẫn; không áp dụng'))
+            record(change, None, 'review')
+            continue
         if change.ten and not newer_than(item, 'ten', version):
             item.ten = change.ten
             _mark(item, version, 'ten')
@@ -1140,6 +1146,9 @@ def apply_delta(
         for source_id in merge.tu:
             source = by_id.get(source_id)
             if not source or source is target:
+                continue
+            from open_webui.tracker.identity import incompatible
+            if incompatible(target.ten, source.ten):
                 continue
             merge_items(target, source)
             merged_away.add(source_id)
@@ -1193,6 +1202,11 @@ def apply_delta(
         sources = _map_refs(new.nguon, ref_map)
         # 1. The item the model says this work is (it saw the open items and the closed ones close to the messages).
         if new.viec_cu and new.viec_cu in by_id:
+            from open_webui.tracker.identity import incompatible
+            if incompatible(new.ten, by_id[new.viec_cu].ten):
+                if review is not None:
+                    review.append(to_review(new, 'Mâu thuẫn mã OPP với việc được liên kết'))
+                return None
             update(by_id[new.viec_cu], new, sources)
             return by_id[new.viec_cu]
         if new.viec_cu and new.viec_cu in archive:

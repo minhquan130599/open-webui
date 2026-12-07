@@ -597,6 +597,8 @@ def _twins(state, archive: Optional[dict] = None, ref_map: Optional[dict] = None
                 found[id(n)] += [a for a in news if a is not n and a.event_key == n.event_target
                                  and all(a is not x for x in found[id(n)])]
             found[id(n)] += closed_from(n)
+            from open_webui.tracker.identity import incompatible
+            found[id(n)] = [i for i in found[id(n)] if not incompatible(n.ten, i.ten)]
         return {k: v for k, v in found.items() if v}
 
     return twins

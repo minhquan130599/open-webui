@@ -243,6 +243,11 @@ async def classify_file(
     # "step_grid" pulled the other way: any table of steps per object (KHCV plans, a customer follow list) was called
     # one (ERR 040). The label names the definition's own test: a frame not filled in yet.
     kind = {'unfilled_frame': 'template'}.get(kind, kind)
+    from open_webui.tracker.evidence import fold
+    import re
+    # A direct instruction to reuse the file as a model for another plan is not an approved plan.
+    if re.search(r'\b(?:gui lam mau|chi de tham khao|dung lam mau|lam mau de lap|mau de lap)\b', fold(message)):
+        kind = 'reference'
     # An unclear answer reads the rows (the second step still decides each one).
     result = {'type': kind if kind in KINDS else 'task_list', 'reason': _clip(answer.get('reason'), 300)}
     # The day the file reports on, kept only when the words it was read from are in the file name, its rows or the

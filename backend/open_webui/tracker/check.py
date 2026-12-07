@@ -414,8 +414,15 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
     if entry.vuong_mac:
         lines.append(f'- Vướng mắc: {entry.vuong_mac}  → vuong_mac')
         keys.append('vuong_mac')
-    # A blocker cleared is not asked about on its own: once the change is confirmed to be about this item, the update
-    # model's reading stands (a stale blocker left forever does more harm than one cleared a little early).
+    if getattr(entry, 'go_vuong_mac', False):
+        lines.append('- Tin xác nhận chính vướng mắc của việc này đã được giải quyết → go_vuong')
+        keys.append('go_vuong')
+    if getattr(entry, 'ngay_bat_dau', None):
+        lines.append(f'- Ngày bắt đầu (không phải hạn): {entry.ngay_bat_dau} → ngay_bat_dau')
+        keys.append('ngay_bat_dau')
+    if getattr(entry, 'moc_ban_giao', None):
+        lines.append(f'- Các mốc bàn giao của cùng việc: {entry.moc_ban_giao} → moc_ban_giao')
+        keys.append('moc_ban_giao')
     return lines, keys
 
 
@@ -437,11 +444,10 @@ def _progress_written(entry, readable: dict, counts: dict) -> None:
     checks owners' names (cahn26124: "10%" given to a test install no message put a number on, and confirmed)."""
     if entry.tien_do is None:
         return
-    from open_webui.tracker.schema import normalize_key
-
-    refs = [r for r in entry.nguon if r in readable] or list(readable)
-    folded = ' ' + ' '.join(normalize_key('\n'.join([readable[r].content or '', *readable[r].attachments])) for r in refs) + ' '
-    if f' {int(entry.tien_do)} ' not in folded:
+    import re
+    refs = [r for r in entry.nguon if r in readable]
+    text = '\n'.join('\n'.join([readable[r].content or '', *readable[r].attachments]) for r in refs)
+    if not re.search(r'(?<![\d.,])' + str(int(entry.tien_do)) + r'\s*(?:%|phần\s+trăm)', text, re.I):
         entry.tien_do = None
         counts['tien_do_khong_co_trong_tin'] = counts.get('tien_do_khong_co_trong_tin', 0) + 1
 
@@ -518,6 +524,10 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
     if 'ten' in keys and not _confirmed(answer, 'ten'):
         entry.ten = None
         dropped.append('ten')
+    for field in ('ngay_bat_dau', 'moc_ban_giao'):
+        if field in keys and not _confirmed(answer, field):
+            setattr(entry, field, [] if field == 'moc_ban_giao' else None)
+            dropped.append(field)
     for key in dropped:
         counts[f'kiem_tra_bo_{key}'] = counts.get(f'kiem_tra_bo_{key}', 0) + 1
 
@@ -735,11 +745,17 @@ async def check_delta(
         kept_changes.append(change)
         todo.append((change, item))
     delta.cap_nhat = kept_changes
-    if len(todo) > CHECK_MAX:
-        log.warning('Tracker check: %d proposals in %s, only %d checked', len(todo), channel, CHECK_MAX)
-        counts['kiem_tra_bo_qua'] = counts.get('kiem_tra_bo_qua', 0) + len(todo) - CHECK_MAX
+    # Production uses bounded parallel calls, not a cap that silently accepts unchecked proposals.
+    if not preserve_events and len(todo) > CHECK_MAX:
         todo = todo[:CHECK_MAX]
-    if not todo and not on_closed and not conflicts and not getattr(delta, 'chua_ro', None):
+    fast = []
+    if preserve_events:
+        from open_webui.tracker.fast_validation import direct_fields
+        fast = [(e, i) for e, i in todo if direct_fields(e, i, readable, items_by_id)]
+        fast_ids = {id(e) for e, _ in fast}
+        todo = [(e, i) for e, i in todo if id(e) not in fast_ids]
+        counts['fast_validated'] = counts.get('fast_validated', 0) + len(fast)
+    if not todo and not fast and not on_closed and not conflicts and not getattr(delta, 'chua_ro', None):
         return []
     record: list[dict] = []
     changed_ids = {item.id for _, item in todo if item is not None}
@@ -859,7 +875,9 @@ async def check_delta(
                 continue
             found = found_all.get(n)
             if found is None:
-                # Values not readable: left as proposed, as for a check that could not be read at all.
+                if preserve_events:
+                    out.append((entry, item, refs, keys, None))
+                    continue
                 found = {k: True for k in wanted}
             merged = {**answer, **{k: found.get(k) for k in wanted},
                       'ly_do': ' | '.join(str(a.get('ly_do') or '') for a in (answer, found) if a.get('ly_do'))}
@@ -900,6 +918,11 @@ async def check_delta(
             # record), so a model outage does not stop the channel.
             counts['kiem_tra_loi'] = counts.get('kiem_tra_loi', 0) + 1
             record.append({'de_xuat': entry.ten or (item.ten if item else ''), 'loi': 'không đọc được câu trả lời'})
+            if preserve_events:
+                (drop_changes if entry in delta.cap_nhat else drop_new).add(id(entry))
+                pending.append(_waiting('Cần kiểm chứng: ' + (entry.ten or (item.ten if item else 'Cập nhật')),
+                                        refs, ref_map, day, 'Validator không có kết quả', [],
+                                        details=[entry.model_dump_json(exclude_none=True)[:300]]))
             return False
         record.append({'viec': item.id if item else None, 'de_xuat': entry.ten, 'nguon': refs, 'tra_loi': answer})
         return True
@@ -911,7 +934,8 @@ async def check_delta(
                                 details=[(readable[r].content or '')[:300] for r in refs]))
         counts['xung_dot_trang_thai_tien_do'] = counts.get('xung_dot_trang_thai_tien_do', 0) + 1
     drop_new, drop_changes, become_new, split = set(), set(), [], []
-    recorded: set = set()  # messages with a confirmed outcome (a confirmed change or a kept new item)
+    recorded: set = {r for e, _ in fast for r in e.nguon}
+    record.extend({'viec': i.id, 'nguon': e.nguon, 'validator': 'exact_structured'} for e, i in fast)
     unclear: dict[tuple, list] = {}  # source messages -> the items they might change
     rejected: dict[tuple, list] = {}  # source messages -> the changes judged not about their item
 
