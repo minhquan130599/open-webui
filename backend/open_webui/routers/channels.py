@@ -108,6 +108,40 @@ async def channel_has_access(
     return False
 
 
+async def can_manage_members(channel: ChannelModel, user, db: Optional[AsyncSession] = None) -> bool:
+    """Who adds and removes the members of a group or standard channel: its owner, an admin, or a manager of the
+    channel. Changing the channel itself (name, access settings, owner, deleting it) stays with the owner or an admin."""
+    if user.role == 'admin' or channel.user_id == user.id:
+        return True
+    return await Channels.is_user_channel_manager(channel.id, user.id, db=db)
+
+
+async def add_member_grants(channel: ChannelModel, user, user_ids: list[str], group_ids: list[str],
+                            db: Optional[AsyncSession] = None) -> None:
+    """Members added to a standard channel get read and write access (its members are who its grants let in). The
+    grants added are checked like any sharing by this user (validate_access_grants)."""
+    added = [{'principal_type': 'user', 'principal_id': uid, 'permission': p} for uid in user_ids or [] for p in ('read', 'write')]
+    added += [{'principal_type': 'group', 'principal_id': gid, 'permission': p} for gid in group_ids or [] for p in ('read', 'write')]
+    if not added:
+        return
+    added = await validate_access_grants(
+        await Config.get('user.permissions'), user.id, user.role, added, resource_type='channel', db=db
+    )
+    current = [g.model_dump() if hasattr(g, 'model_dump') else g for g in channel.access_grants or []]
+    await AccessGrants.set_access_grants('channel', channel.id, [*current, *added], db=db)
+
+
+async def remove_member_grants(channel: ChannelModel, user_ids: list[str], db: Optional[AsyncSession] = None) -> None:
+    """Members removed from a standard channel lose their own grants (grants of groups and "anyone" stay)."""
+    gone = set(user_ids or [])
+    current = [g.model_dump() if hasattr(g, 'model_dump') else g for g in channel.access_grants or []]
+    kept = [g for g in current if not (g.get('principal_type') == 'user' and g.get('principal_id') in gone)]
+    if len(kept) != len(current):
+        await AccessGrants.set_access_grants('channel', channel.id, kept, db=db)
+        await leave_room_for_users(f'channel:{channel.id}', list(gone))
+        await tracker_hooks.on_channel_members_changed(channel.id)
+
+
 async def get_channel_users_with_access(
     channel: ChannelModel, permission: str = 'read', db: Optional[AsyncSession] = None
 ):
@@ -693,13 +727,16 @@ async def add_members_by_id(
     if not channel:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
 
-    if channel.user_id != user.id and user.role != 'admin':
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.DEFAULT())
-
     if channel.type == 'dm':
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.DEFAULT())
 
+    if not await can_manage_members(channel, user, db=db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.DEFAULT())
+
     try:
+        if channel.type != 'group':
+            # A standard channel's members are the people its access grants let in.
+            await add_member_grants(channel, user, form_data.user_ids, form_data.group_ids, db=db)
         memberships = await Channels.add_members_to_channel(
             channel.id, user.id, form_data.user_ids, form_data.group_ids, db=db
         )
@@ -721,6 +758,8 @@ async def add_members_by_id(
         )
         await tracker_hooks.on_channel_members_changed(channel.id)
         return memberships
+    except HTTPException:
+        raise
     except Exception as e:
         log.exception(e)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=ERROR_MESSAGES.DEFAULT())
@@ -744,14 +783,20 @@ async def remove_members_by_id(
     if not channel:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
 
-    if channel.user_id != user.id and user.role != 'admin':
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.DEFAULT())
-
     if channel.type == 'dm':
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.DEFAULT())
 
+    if not await can_manage_members(channel, user, db=db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.DEFAULT())
+
+    # The channel's owner is never removed: only the owner or an admin changes the channel itself.
+    if channel.user_id in form_data.user_ids:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='Không thể xóa chủ kênh khỏi kênh.')
+
     try:
         await encryption.invalidate(id)
+        if channel.type != 'group':
+            await remove_member_grants(channel, form_data.user_ids, db=db)
         deleted = await Channels.remove_members_from_channel(channel.id, form_data.user_ids, db=db)
         if channel.type == 'group':
             await leave_room_for_users(f'channel:{channel.id}', form_data.user_ids)
@@ -764,6 +809,8 @@ async def remove_members_by_id(
             data={'user_ids': form_data.user_ids},
         )
         return deleted
+    except HTTPException:
+        raise
     except Exception as e:
         log.exception(e)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=ERROR_MESSAGES.DEFAULT())

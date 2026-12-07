@@ -306,7 +306,7 @@
 										/>
 									</div>
 
-									{#if onRemove}
+									{#if onRemove && user.id !== channel?.user_id}
 										<div>
 											<button
 												aria-label={$i18n.t('Remove {{name}}', { name: user.name })}
