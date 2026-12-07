@@ -437,6 +437,9 @@ class NewItem(WorkItem):
     phoi_hop: list[str] = Field(default_factory=list, exclude=True)
     # A later message of the same answer asks to cancel this new work, on these grounds (None: no such request).
     de_nghi_huy: Optional[str] = Field(default=None, exclude=True)
+    event_key: Optional[str] = Field(default=None, exclude=True)
+    event_target: Optional[str] = Field(default=None, exclude=True)
+    go_vuong_mac: bool = Field(default=False, exclude=True)
 
     @field_validator('ket_qua', 'tiep_theo', 'dau_ra', mode='before')
     @classmethod
@@ -633,7 +636,7 @@ def _fold_into(new: dict, change: dict) -> None:
             new[key] = value
 
 
-def from_answer(data):
+def from_answer(data, *, atomic: bool = False):
     """The answer in the English shape the prompt asks for (ANSWER_SHAPE), as the internal delta. One list of tasks:
     with an id it changes that item, without one it is new. Fields the model left out stay out (unchanged)."""
     if not isinstance(data, dict) or not any(key in data for key in _ANSWER_KEYS):
@@ -657,7 +660,7 @@ def from_answer(data):
             # "key" (test-k9-meo: "id": "n1" with the very title
             # of a new task above): the key is that task when the title is the same, word for word; later changes
             # with that id then go into it too, as with a key.
-            same = [e for e in new if normalize_key(e.get('ten') or '') == normalize_key(str(task.get('title') or ''))]
+            same = [e for e in new if not e.get('event_target') and normalize_key(e.get('ten') or '') == normalize_key(str(task.get('title') or ''))]
             if len(same) == 1:
                 by_key[task_id] = same[0]
         if task_id and task_id in by_key:
@@ -669,13 +672,22 @@ def from_answer(data):
                 # status ("cancelled" is not one and was read as open). The new work keeps its own status.
                 entry.pop('trang_thai')
                 entry['de_nghi_huy'] = str(task.get('cancel_reason') or '').strip()
-            _fold_into(by_key[task_id], entry)
+            if atomic:
+                anchor = by_key[task_id]
+                entry['ten'] = entry.get('ten') or anchor.get('ten')
+                entry['event_target'] = anchor['event_key']
+                entry['event_key'] = f'e{len(new)}'
+                new.append(entry)
+            else:
+                _fold_into(by_key[task_id], entry)
             continue
         if task_id:
             changes.append({**entry, 'id': task_id, 'quan_he': _RELATIONS.get(str(task.get('relation') or '').lower()),
                             **_present({'ly_do_huy': task.get('cancel_reason')})})
         elif str(task.get('status') or '').strip().lower() != 'cancelled':  # a new task cancelled at once: nothing to track
             entry.pop('go_vuong_mac', None)  # new work: a blocker cleared in the same answer is simply not written
+            if atomic:
+                entry['event_key'] = f'e{len(new)}'
             new.append(entry)
             key = str(task.get('key') or '').strip().lstrip('#')
             if key:
@@ -1044,6 +1056,7 @@ def apply_delta(
     sent_ns: Optional[int] = None,
     reopened: Optional[set[str]] = None,
     ref_days: Optional[dict[str, str]] = None,
+    review: Optional[list[dict]] = None,
 ) -> tuple['ProjectState', set[str]]:
     """Fold one batch's changes into the state. Returns (new state, ids merged away).
 
@@ -1146,7 +1159,10 @@ def apply_delta(
     def update(existing: WorkItem, new: 'NewItem', sources: list[str]) -> None:
         day = day_of(new.nguon)
         if new.phu_trach and fresh(existing, 'phu_trach', day):
-            existing.phu_trach = new.phu_trach
+            if new.event_target and not (new.giao_cho and new.giao_cho.thay_the):
+                existing.phu_trach = list(dict.fromkeys([*existing.phu_trach, *new.phu_trach]))
+            else:
+                existing.phu_trach = new.phu_trach
             existing.chua_giao = False
             existing.nhom = new.nhom
             existing.ben_ngoai = new.ben_ngoai
@@ -1164,6 +1180,9 @@ def apply_delta(
             existing.han_gio = new.han_gio or existing.han_gio
         if new.vuong_mac and fresh(existing, 'vuong_mac', day):
             existing.vuong_mac = new.vuong_mac
+            _mark(existing, day, 'vuong_mac')
+        elif new.go_vuong_mac and fresh(existing, 'vuong_mac', day):
+            existing.vuong_mac = None
             _mark(existing, day, 'vuong_mac')
         existing.chi_tiet = report_details(existing.chi_tiet, day, new.ket_qua, new.tiep_theo, new.phoi_hop, new.dau_ra)
         existing.nguon = _add_sources(existing.nguon, sources)
@@ -1234,8 +1253,25 @@ def apply_delta(
             return None
         return create(new, sources)
 
+    targets: dict[str, WorkItem] = {}
     for new in delta.hang_muc_moi:
-        item = place(new)
+        if new.event_target:
+            item = targets.get(new.event_target)
+            if item is None:
+                if review is not None:
+                    review.append(PendingItem(
+                        id=new_item_id(), ten=f'Cập nhật cần xác minh: {new.ten}'[:200],
+                        tao_luc=today, cap_nhat_luc=today, chua_giao=True,
+                        tin_lien_quan=_map_refs(new.nguon, ref_map),
+                        ly_do='Không còn đầu việc gốc đã xác minh',
+                        chi_tiet=[new.model_dump_json(exclude_none=True)[:300]],
+                    ).model_dump())
+                continue
+            update(item, new, _map_refs(new.nguon, ref_map))
+        else:
+            item = place(new)
+        if item is not None and new.event_key:
+            targets[new.event_key] = item
         if item is not None and new.de_nghi_huy is not None:
             # Asked to be cancelled by a later message of the batch: waits for a manager like any cancel (service).
             delta.huy.append({'id': item.id, 'ly_do': new.de_nghi_huy, 'nguon': list(new.nguon)})

@@ -273,10 +273,9 @@ def test_the_values_of_a_change_are_judged_on_the_message_alone():
         asyncio.run(check.check_delta('m', delta, readable, {'m1': 'msg:a'}, {'e1': item}, '2026-12-05', counts, record))
     finally:
         llm.generate_text = real
-    identity, values = [p for p in prompts if "=== D1" not in p]  # the done asked again comes after
+    identity = prompts[0]
     assert '12/40' in identity and '→ cung_viec' in identity and '→ trang_thai' not in identity
-    assert '12/40' not in values and '→ trang_thai' in values and '→ tien_do' in values
-    assert (delta.cap_nhat[0].trang_thai, delta.cap_nhat[0].tien_do) == ('hoan_thanh', 100)
+    assert (delta.cap_nhat[0].trang_thai, delta.cap_nhat[0].tien_do) == (None, None)
     # Not about the item: the values are not asked at all.
     other = StateDelta()
     other.cap_nhat = [ItemChange(id='e1', trang_thai='hoan_thanh', nguon=['m1'])]

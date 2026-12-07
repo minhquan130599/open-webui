@@ -407,6 +407,14 @@ def _answer_record(delta) -> dict:
             out['giao_cho'] = new.giao_cho.model_dump(mode='json', exclude_defaults=True)
         if new.viec_cu:
             out['viec_cu'], out['quan_he'] = new.viec_cu, new.quan_he
+        if new.event_key:
+            out['event_key'] = new.event_key
+        if new.event_target:
+            out['event_target'] = new.event_target
+        if new.go_vuong_mac:
+            out['go_vuong_mac'] = True
+        if new.de_nghi_huy is not None:
+            out['de_nghi_huy'] = new.de_nghi_huy
     return data
 
 
@@ -492,6 +500,11 @@ async def _cover_messages(
         sources = set(getattr(entry, 'nguon', None) or [])
         return not sources or bool(sources & wanted)
 
+    for entry in again.hang_muc_moi:
+        if entry.event_key:
+            entry.event_key = 'coverage:' + entry.event_key
+        if entry.event_target:
+            entry.event_target = 'coverage:' + entry.event_target
     delta.hang_muc_moi += [n for n in again.hang_muc_moi if about_missing(n)]
     delta.cap_nhat += [c for c in again.cap_nhat if about_missing(c)]
     delta.quyet_dinh_moi += [d for d in again.quyet_dinh_moi if about_missing(d)]
@@ -577,6 +590,9 @@ def _twins(state, archive: Optional[dict] = None, ref_map: Optional[dict] = None
                 found[id(a)] += [b for b in news if b is not a and set(a.nguon) & set(b.nguon)
                                  and all(b is not x for x in found[id(a)])]
         for n in news:
+            if n.event_target:
+                found[id(n)] += [a for a in news if a is not n and a.event_key == n.event_target
+                                 and all(a is not x for x in found[id(n)])]
             found[id(n)] += closed_from(n)
         return {k: v for k, v in found.items() if v}
 
@@ -666,8 +682,13 @@ async def _reread_rejected(
         pending += await check.check_delta(
             channel_name, again, {r: readable[r] for r in wanted if r in readable}, ref_map,
             {i.id: i for i in state.hang_muc}, day, counts, answers, recorded_out=recorded, item_sources=item_sources,
-            closed=_closed_names(archive_by_id),
+            closed=_closed_names(archive_by_id), preserve_events=True,
         )
+        for entry in again.hang_muc_moi:
+            if entry.event_key:
+                entry.event_key = 'reread:' + entry.event_key
+            if entry.event_target:
+                entry.event_target = 'reread:' + entry.event_target
         covered = recorded | set(again.chua_ro)  # a message the second answer calls unclear has its waiting entry
         delta.hang_muc_moi += again.hang_muc_moi
         delta.cap_nhat += again.cap_nhat
@@ -1044,8 +1065,8 @@ def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict, *, readable=No
         text = '\n'.join(readable[r].content or '' for r in refs)
         sent = min((readable[r].created_at for r in refs), default=0)
         existing = [i for i in state_items if i.id in known_ids]
-        local = [i for i in original_new
-                 if any(r in readable and readable[r].created_at < sent for r in i.nguon)]
+        local = [i for i in original_new if not i.event_target
+                 and any(r in readable and readable[r].created_at < sent for r in i.nguon)]
         candidates = existing + local
         matches = exact_candidates(text, [i.ten for i in candidates])
         target = candidates[matches[0]] if len(matches) == 1 else None
@@ -1057,11 +1078,15 @@ def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict, *, readable=No
         # Exact local match: keep the update as a separate proposal with its own sources.
         # Legacy named updates may be new work, but ambiguous matches/cancellations must be reviewed.
         title = target.ten if target is not None else change.ten
-        if title and len(matches) <= 1 and not change.go_vuong_mac and (
+        if title and len(matches) <= 1 and (target is not None or not change.go_vuong_mac) and (
             target is not None or (not cancelled and (not readable or exact_candidates(text, [title])))
         ):
+            if target is not None and not target.event_key:
+                target.event_key = f'recovered:{original_new.index(target)}'
             delta.hang_muc_moi.append(NewItem(
                 ten=title, han=change.han, han_gio=change.han_gio,
+                event_target=target.event_key if target is not None else None,
+                go_vuong_mac=change.go_vuong_mac,
                 trang_thai=None if cancelled else change.trang_thai,
                 tien_do=change.tien_do, vuong_mac=change.vuong_mac, nguon=change.nguon,
                 giao_cho=change.giao_cho, phu_trach=change.phu_trach or [],
@@ -1647,7 +1672,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             pending += await check.check_delta(
                 channel.name, delta, readable, ref_map, items_by_id, day, counts, answers,
                 reread=rejected, recorded_out=first_recorded, item_sources=sources, neighbours=_twins(state, archive_by_id, ref_map),
-                closed=_closed_names(archive_by_id),
+                closed=_closed_names(archive_by_id), preserve_events=True,
             )
             if rejected:
                 pending += await _reread_rejected(
@@ -1664,7 +1689,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             changed_groups = _assign_owners(delta, ref_sources, ctx, counts, state, unsourced)
             pending += [_pending_entry(new, group, day) for new in unsourced]
             state, merged = apply_delta(
-                state, delta, ref_map, day, archived_keys, archive_by_id, group_ns, reopened, ref_days
+                state, delta, ref_map, day, archived_keys, archive_by_id, group_ns, reopened, ref_days, review=pending
             )
             # A message asked to cancel an item ("Trạng thái: Hủy"): the item waits for a manager, who confirms by
             # deleting it there or adds it back; it is out of the progress and the reports meanwhile.

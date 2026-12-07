@@ -29,7 +29,7 @@ from open_webui.tracker.config import (
     TRACKER_MAX_TOKENS,
 )
 from open_webui.tracker.config import runtime as tracker_runtime
-from open_webui.tracker.schema import StateDelta
+from open_webui.tracker.schema import StateDelta, from_answer
 from open_webui.utils.json_codec import JSONCodec
 
 log = logging.getLogger(__name__)
@@ -666,7 +666,7 @@ async def generate_state_update(
                 )
                 raise TrackerOutputError(f'State update cut at {max_tokens} tokens ({len(content)} characters)')
             try:
-                return StateDelta.model_validate(extract_json(content))
+                return StateDelta.model_validate(from_answer(extract_json(content), atomic=True))
             except (ValueError, ValidationError) as e:
                 last_error = str(e)[:1000]
                 log.warning('Tracker LLM returned invalid state (attempt %s): %s', attempt + 1, last_error)

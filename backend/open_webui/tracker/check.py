@@ -680,6 +680,7 @@ async def check_delta(
     channel: str, delta, readable: dict, ref_map: dict, items_by_id: dict, day: str, counts: dict, answers: list,
     reread: Optional[dict] = None, recorded_out: Optional[set] = None, item_sources=None, neighbours=None,
     closed: Optional[dict] = None,
+    preserve_events: bool = False,
 ) -> list[dict]:
     """Ask about each proposed new item and change (see the module doc) and keep only what is confirmed.
     readable: ref -> PromptMessage of the messages read in this call. Returns waiting-list entries.
@@ -738,7 +739,7 @@ async def check_delta(
         log.warning('Tracker check: %d proposals in %s, only %d checked', len(todo), channel, CHECK_MAX)
         counts['kiem_tra_bo_qua'] = counts.get('kiem_tra_bo_qua', 0) + len(todo) - CHECK_MAX
         todo = todo[:CHECK_MAX]
-    if not todo and not on_closed and not getattr(delta, 'chua_ro', None):
+    if not todo and not on_closed and not conflicts and not getattr(delta, 'chua_ro', None):
         return []
     record: list[dict] = []
     changed_ids = {item.id for _, item in todo if item is not None}
@@ -1050,7 +1051,12 @@ async def check_delta(
     await _confirm_done(channel, [c for c in done_claims if id(c[0]) not in drop_new and c[0].trang_thai == 'hoan_thanh'], readable, counts, record)
 
     # New work the check says is new work of an earlier message (a plan sent again): one item, its checked values.
-    folded = _join_same_new(delta.hang_muc_moi, same_new, drop_new, readable)
+    if preserve_events:
+        from open_webui.tracker.events import bind_validated_events
+        folded, waiting = bind_validated_events(delta.hang_muc_moi, same_new, drop_new, readable, ref_map, day)
+        pending.extend(waiting)
+    else:
+        folded = _join_same_new(delta.hang_muc_moi, same_new, drop_new, readable)
     if folded:
         counts['kiem_tra_trung_viec_moi'] = counts.get('kiem_tra_trung_viec_moi', 0) + len(folded)
         drop_new |= folded
