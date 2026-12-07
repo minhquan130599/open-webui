@@ -246,6 +246,9 @@ async def test_the_ai_changes_work_from_the_main_chat(owner, monkeypatch):
     assert (log[-1]['via'], log[-1]['chat_id']) == ('chat', 'chat-1')
 
     assert 'error' in await call(action='update', item='Việc không có', progress=10)
+    in_channel = json.loads(await update_project_work(project=channel.id, action='add', title='X', confirm=True,
+                                                      __user__=me, __chat_id__=f'channel:{channel.id}'))
+    assert 'Trong kênh' in in_channel['error'] and 'X' not in await _items(channel.id)
     assert 'error' in await call(action='update', item='Việc A', owners=['Người Lạ'])
     preview = await call(action='delete', item='Báo cáo tuần')
     assert preview['needs_confirmation'] and 'Báo cáo tuần' in preview['preview']

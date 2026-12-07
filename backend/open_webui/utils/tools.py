@@ -115,7 +115,7 @@ from open_webui.tools.builtin import (
     write_note,
 )
 from open_webui.utils.access_control import has_access, has_connection_access, has_permission
-from open_webui.utils.chat_id import is_saved_chat_id, is_temporary_chat_id
+from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX, is_saved_chat_id, is_temporary_chat_id
 from open_webui.utils.headers import (
     bearer_auth_header,
     get_custom_headers,
@@ -948,9 +948,17 @@ async def get_builtin_tools(
                 list_my_work,
                 get_project_timeline,
                 search_project_evidence,
-                update_project_work,
             ]
         )
+        # Changing work by hand from a private chat (or the Telegram bot). Not in a channel: there the tracker reads
+        # the message asking the assistant to note the work itself, and a change made by the tool as well would write
+        # the same work twice.
+        in_channel = any(
+            str(value or '').startswith(CHANNEL_CHAT_ID_PREFIX)
+            for value in (metadata.get('chat_id'), metadata.get('session_id'), extra_params.get('__chat_id__'))
+        )
+        if not in_channel:
+            builtin_functions.append(update_project_work)
 
     # Skills tools - overview, targeted search, and bounded reads of relevant passages.
     skill_ids = sorted(set(extra_params.get('__skill_ids__') or []))

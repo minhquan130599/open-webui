@@ -669,6 +669,9 @@ async def update_project_work(
 
     if not __user__:
         return _answer(error='User context not available')
+    if str(__chat_id__ or '').startswith(CHANNEL_CHAT_ID_PREFIX):
+        # In a channel the tracker reads the message itself; writing it here too would record the work twice.
+        return _answer(error='Trong kênh không dùng tool này: hệ thống tự ghi việc từ tin nhắn. Chỉ xác nhận ngắn sẽ ghi gì.')
     kind = WRITE_ACTIONS.get(str(action or '').strip().lower())
     if kind is None:
         return _answer(error='action must be one of: ' + ', '.join(WRITE_ACTIONS))
