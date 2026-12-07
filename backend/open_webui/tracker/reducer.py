@@ -31,8 +31,14 @@ def apply_patch(item, patch, day, version, sources, *, owner_mode='add'):
         item.phu_trach_links = {n: i for n, i in {**item.phu_trach_links, **links}.items()
                                if n in item.phu_trach}
         mark('phu_trach')
+    remove = getattr(patch, 'owner_remove', []) or []
+    if remove and fresh('phu_trach') and not partial:
+        item.phu_trach = [n for n in item.phu_trach if n not in remove]
+        item.phu_trach_links = {n:i for n,i in item.phu_trach_links.items() if n in item.phu_trach}
+        item.chua_giao = not item.phu_trach
+        mark('phu_trach')
     status, progress = getattr(patch, 'trang_thai', None), getattr(patch, 'tien_do', None)
-    if partial:
+    if partial or getattr(patch, 'tien_do_pham_vi', None) == 'personal':
         person = getattr(patch, 'bao_cao_boi', None)
         if person and version >= item.ket_qua_ca_nhan.get(person, {}).get('version', ''):
             item.ket_qua_ca_nhan[person] = {'status': status, 'progress': progress,
@@ -43,6 +49,8 @@ def apply_patch(item, patch, day, version, sources, *, owner_mode='add'):
             mark('trang_thai')
         if progress is not None and fresh('tien_do'):
             item.tien_do = progress
+            item.tien_do_pham_vi = 'task'
+            item.tien_do_do_chinh_xac = getattr(patch, 'tien_do_do_chinh_xac', None)
             mark('tien_do')
     due = due_date(getattr(patch, 'han', None), day)
     hour = getattr(patch, 'han_gio', None)
@@ -54,6 +62,14 @@ def apply_patch(item, patch, day, version, sources, *, owner_mode='add'):
         if hour:
             item.han_gio = hour
         mark('han')
+    condition = getattr(patch, 'han_dieu_kien', None)
+    if condition and fresh('han'):
+        item.han_dieu_kien = condition
+        if not due:
+            item.han, item.han_gio = None, None
+        mark('han')
+    elif due and fresh('han'):
+        item.han_dieu_kien = None
     blocker = getattr(patch, 'vuong_mac', None)
     if fresh('vuong_mac'):
         if blocker:

@@ -718,6 +718,11 @@ def apply_choices(
                 counts['new'] += 1
             elif kind == 'existing':
                 item = by_id.get(value)
+                from open_webui.tracker.identity import incompatible
+                if item is not None and incompatible(str(row.get('ten') or ''), item.ten):
+                    counts['unresolved'] += 1
+                    review.append(to_review(_item_from_row(row, '', message_id, day, ctx, sender_id, report_day), 'Mã dự án của dòng và việc mâu thuẫn'))
+                    continue
                 if item is None or item.id in updated:  # one row per item (choose_rows already asked again)
                     counts['unresolved'] += 1
                     other = _item_from_row(row, '', message_id, day, ctx, sender_id, report_day)

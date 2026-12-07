@@ -213,6 +213,9 @@ class WorkItem(_Entry):
     moc_ban_giao: list[dict] = Field(default_factory=list)
     ket_qua_ca_nhan: dict[str, dict] = Field(default_factory=dict)
     event_ids: list[str] = Field(default_factory=list)
+    han_dieu_kien: Optional[str] = None
+    tien_do_pham_vi: Optional[str] = None
+    tien_do_do_chinh_xac: Optional[str] = None
 
     @field_validator('moc', mode='before')
     @classmethod
@@ -404,13 +407,14 @@ class Assignment(BaseModel):
     thay_the: bool = False
     # The message calls everyone with an explicit @ ("@all", "@mọi người"): admins and the owner are included.
     goi_tat_ca: bool = False
+    bo_nguoi: list[str] = Field(default_factory=list)
 
     @field_validator('kieu', mode='before')
     @classmethod
     def _kind(cls, value):
         return (_clean_text(value) or 'ten').lower()
 
-    @field_validator('ten', 'ben_ngoai', mode='before')
+    @field_validator('ten', 'ben_ngoai', 'bo_nguoi', mode='before')
     @classmethod
     def _names(cls, value):
         return _clean_list(value)
@@ -448,6 +452,7 @@ class NewItem(WorkItem):
     partial_self: bool = Field(default=False, exclude=True)
     bao_cao_boi: Optional[str] = Field(default=None, exclude=True)
     go_vuong_mac: bool = Field(default=False, exclude=True)
+    owner_remove: list[str] = Field(default_factory=list, exclude=True)
 
     @field_validator('ket_qua', 'tiep_theo', 'dau_ra', mode='before')
     @classmethod
@@ -534,6 +539,10 @@ class ItemChange(BaseModel):
     partial_self: bool = False
     bao_cao_boi: Optional[str] = None
     unit_refs: list[str] = Field(default_factory=list)
+    han_dieu_kien: Optional[str] = None
+    tien_do_pham_vi: Optional[str] = None
+    tien_do_do_chinh_xac: Optional[str] = None
+    owner_remove: list[str] = Field(default_factory=list)
 
     @field_validator('han_gio', mode='before')
     @classmethod
@@ -627,7 +636,7 @@ def _owner(value) -> Optional[dict]:
     kind = str(value.get('type') or '').strip().lower()
     return _present({
         'kieu': _OWNER_TYPES.get(kind, kind or 'khong_ro'), 'ten': value.get('names'), 'chuc_vu': value.get('role'),
-        'ben_ngoai': value.get('outside'), 'thay_the': value.get('replace'),
+        'ben_ngoai': value.get('outside'), 'thay_the': value.get('replace'), 'bo_nguoi': value.get('remove'),
     })
 
 
@@ -669,7 +678,8 @@ def from_answer(data, *, atomic: bool = False):
             'giao_cho': _owner(task.get('owner')), 'han_gio': task.get('due_time'), 'ket_qua': task.get('result'),
             'tiep_theo': task.get('next'), 'dau_ra': task.get('output'), 'phoi_hop': task.get('helpers'),
             'ngay_bat_dau': task.get('start'), 'moc_ban_giao': task.get('milestones'),
-            'unit_refs': task.get('units'),
+            'unit_refs': task.get('units'), 'han_dieu_kien': task.get('due_condition'),
+            'tien_do_pham_vi': task.get('progress_scope'), 'tien_do_do_chinh_xac': task.get('progress_precision'),
         })
         if task.get('blocker_cleared') in (True, 'true', 'True') and not entry.get('vuong_mac'):
             entry['go_vuong_mac'] = True
@@ -750,18 +760,21 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
   "title": "tên việc (new task; for a listed task only to rename it)",
   "due": "YYYY-MM-DD, only when the message states a deadline",
   "due_time": "HH:MM, only when the deadline has a time",
+  "due_condition": "verbatim deadline dependent on event or ambiguous time range; omit due when no exact date",
   "start": "YYYY-MM-DD only for an explicit start date",
   "milestones": [{"title": "tên mốc", "date": "YYYY-MM-DD"}],
   "status": "todo|doing|blocked|paused|done|cancelled, only when the message says so",
   "cancel_reason": "căn cứ / lý do hủy, with status cancelled",
-  "progress": "number 0-100, only when the message gives a percentage",
+  "progress": "number 0-100, only actual progress explicitly stated, including equivalent words",
+  "progress_scope": "task|personal|subtask|target, only if progress stated",
+  "progress_precision": "exact|approximate",
   "blocker": "vướng mắc, only when stated",
   "blocker_cleared": "true when the message says the task's blocker is resolved / no longer applies (approved, answered); omit otherwise",
   "result": "kết quả đã đạt trong tin, only when stated",
   "output": "kết quả đầu ra / sản phẩm bàn giao, only when stated",
   "next": "kế hoạch / bước tiếp theo, only when stated",
   "helpers": ["người / đơn vị phối hợp (not owners), only when stated"],
-  "owner": {"type": "none|named|role|everyone|self", "names": ["tên như trong tin"], "role": "AM", "replace": true},
+  "owner": {"type": "none|named|role|everyone|self", "names": ["tên như trong tin"], "role": "AM", "replace": true, "remove": ["tên người được nói rõ không còn phụ trách"]},
   "source": ["m1"]}],
  "merge": [{"keep": "id", "drop": ["id"]}],
  "withdraw": [{"id": "id of a task marked 'từ mX'", "source": "mX, an edited message that no longer states this task"}],

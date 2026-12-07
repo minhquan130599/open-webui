@@ -124,6 +124,8 @@ KEY_HELP = {
     'go_vuong': '"go_vuong": true|false',
     'ngay_bat_dau': '"ngay_bat_dau": true|false',
     'moc_ban_giao': '"moc_ban_giao": true|false',
+    'han_dieu_kien': '"han_dieu_kien": true|false (hạn chưa có ngày chính xác, câu nguồn đúng)',
+    'bo_nguoi': '"bo_nguoi": true|false (tin nói rõ các người này không còn phụ trách)',
     'vuong_mac': '"vuong_mac": true|false',
     'trung_voi': '"trung_voi": "mã việc đang có mà việc mới chính là, hoặc rỗng"',
     'trang_thai_tin': '"trang_thai_tin": "chua_bat_dau|dang_lam|bi_chan|tam_dung|hoan_thanh hoặc rỗng"',
@@ -385,6 +387,12 @@ def _questions(entry, item, sender: str, semantic=False) -> tuple[list[str], lis
         lines.append(f'- Người làm việc này theo tin: {owners}  → nguoi')
         keys.append('nguoi')
     due = _due_text(entry.han, entry.han_gio)
+    if semantic and getattr(entry, 'han_dieu_kien', None):
+        lines.append(f'- Hạn phụ thuộc/không xác định ngày: {entry.han_dieu_kien} → han_dieu_kien')
+        keys.append('han_dieu_kien')
+    if semantic and entry.giao_cho and entry.giao_cho.bo_nguoi:
+        lines.append(f'- Người không còn phụ trách: {entry.giao_cho.bo_nguoi} → bo_nguoi')
+        keys.append('bo_nguoi')
     if due:
         lines.append(f'- Hạn: {due}  → han')
         keys.append('han')
@@ -524,10 +532,15 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
     if 'trang_thai' in keys and not _confirmed(answer, 'trang_thai'):
         entry.trang_thai = None
         dropped.append('trang_thai')
+    if 'han_dieu_kien' in keys and (not _confirmed(answer, 'han_dieu_kien') or not _done_written(entry.han_dieu_kien, refs or [], readable or {})):
+        entry.han_dieu_kien = None
+        dropped.append('han_dieu_kien')
+    if 'bo_nguoi' in keys and entry.giao_cho and not _confirmed(answer, 'bo_nguoi'):
+        entry.giao_cho.bo_nguoi = []
     if 'tien_do' in keys and semantic:
         from open_webui.tracker.semantic_evidence import progress_decision
         decision = progress_decision(entry.tien_do, answer, [readable[r].content or '' for r in refs or [] if readable and r in readable])
-        if decision.value is not None:
+        if decision.value is not None and getattr(entry, 'tien_do_pham_vi', None) not in ('target', 'subtask'):
             entry.tien_do = decision.value
         else:
             entry.tien_do = None
@@ -1102,7 +1115,7 @@ async def check_delta(
     for entry in [*delta.cap_nhat, *delta.hang_muc_moi]:
         messages = [readable[r] for r in entry.nguon if r in readable]
         text = '\n'.join(m.content or '' for m in messages)
-        if partial_self_report(text):
+        if partial_self_report(text) or getattr(entry, 'tien_do_pham_vi', None) == 'personal':
             people = {m.user_name for m in messages if m.user_name}
             entry.partial_self = True
             entry.bao_cao_boi = next(iter(people)) if len(people) == 1 else None

@@ -1223,7 +1223,16 @@ def _assign_owners(delta, ref_sources: dict, ctx, counts: dict, state=None, unso
             current_owners.get(change.id),
         )
         counts['ten_bi_loai'] = counts.get('ten_bi_loai', 0) + resolved.rejected
-        # Never replaced by nobody: when no name checks out, the item keeps its owners.
+        # Explicit removal is independent of adding or replacing owners. Resolve only against current owners.
+        from open_webui.tracker.evidence import fold
+        from open_webui.tracker.evidence import contains_phrase
+        current = current_owners.get(change.id, [])
+        if change.giao_cho and change.giao_cho.bo_nguoi:
+            for name in change.giao_cho.bo_nguoi:
+                matches = [n for n in current if fold(n) == fold(name)]
+                if len(matches) == 1 and any(contains_phrase(ref_sources[r].text, name) for r in refs):
+                    change.owner_remove.append(matches[0])
+        # Never replaced by nobody unless explicit removal is independently validated.
         if not resolved.names:
             change.phu_trach = None
             continue

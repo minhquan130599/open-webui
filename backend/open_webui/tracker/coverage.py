@@ -125,7 +125,9 @@ def scope_sources(delta, units, readable, ref_map, ref_sources, ref_days, ref_ve
         text = '\n'.join(x for x in (u.context, u.text) if x)
         readable[u.ref] = replace(readable[parent], content=text, attachments=[])
         ref_map[u.ref] = ref_map[parent]
-        ref_sources[u.ref] = replace(ref_sources[parent], text=text)
+        # Tags from other bullets cannot authorize an owner in this unit.
+        from open_webui.tracker.assign import tagged_ids
+        ref_sources[u.ref] = replace(ref_sources[parent], text=text, tagged=tagged_ids(text))
         ref_days[u.ref] = ref_days[parent]
         if parent in ref_versions:
             ref_versions[u.ref] = ref_versions[parent]

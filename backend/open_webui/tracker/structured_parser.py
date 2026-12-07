@@ -53,6 +53,11 @@ def blocks(text):
     flush()
     if not result and (text or '').strip():
         result.append((text, ''))
+    # Free prose: split only obvious sentence/semicolon boundaries; retain original message for context.
+    if len(result) == 1 and not result[0][1] and not _ROW.match(result[0][0]) and '\n' not in result[0][0]:
+        parts = re.split(r'(?<=[;!?])\s+|(?<=\.)\s+(?=[A-ZÀ-Ỹ])', result[0][0])
+        if len(parts)>1 and all(len(p.split())>=3 for p in parts):
+            return [(p, '') for p in parts]
     return result
 
 
