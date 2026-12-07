@@ -5110,5 +5110,7 @@
 	"You joined the channel {{name}}": "",
 	"Your request to join {{name}} was not approved": "",
 	"Search members": "",
-	"Read from the messages: {{names}} (not matched to an account)": ""
+	"Read from the messages: {{names}} (not matched to an account)": "",
+	"For channels that did not choose; a channel owner changes it for their channel in the progress panel (Changes by hand).": "",
+	"Server default ({{level}})": ""
 }

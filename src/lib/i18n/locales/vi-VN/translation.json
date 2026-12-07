@@ -5245,5 +5245,7 @@
 	"You joined the channel {{name}}": "Bạn đã được thêm vào kênh {{name}}",
 	"Your request to join {{name}} was not approved": "Yêu cầu tham gia kênh {{name}} chưa được duyệt",
 	"Search members": "Tìm thành viên",
-	"Read from the messages: {{names}} (not matched to an account)": "Đọc từ tin nhắn: {{names}} (chưa khớp tài khoản)"
+	"Read from the messages: {{names}} (not matched to an account)": "Đọc từ tin nhắn: {{names}} (chưa khớp tài khoản)",
+	"For channels that did not choose; a channel owner changes it for their channel in the progress panel (Changes by hand).": "Áp dụng cho kênh chưa tự chọn; chủ kênh đổi riêng cho kênh mình trong bảng tiến độ (Lịch sử sửa tay).",
+	"Server default ({{level}})": "Mặc định máy chủ ({{level}})"
 }

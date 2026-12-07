@@ -43,6 +43,10 @@ SETTINGS: list[dict[str, Any]] = [
              'nên thực tế tối đa bằng số kênh cùng lúc trừ 1. Tăng lên thì model chịu tải nặng hơn.'},
     {'key': 'tracker.idle_seconds', 'label': 'Kênh im lặng bao lâu thì tổng hợp (giây)', 'type': 'int', 'group': 'tracker', 'min': 10, 'max': 3600},
     {'key': 'tracker.batch_size', 'label': 'Đủ bao nhiêu tin thì tổng hợp ngay', 'type': 'int', 'group': 'tracker', 'min': 1, 'max': 500},
+    {'key': 'tracker.edit_level', 'label': 'Ai được sửa tiến độ bằng tay (mặc định)', 'type': 'select', 'group': 'tracker',
+     'options': [['', 'Theo .env (TRACKER_EDIT_LEVEL, mặc định: admin, chủ kênh, quản lý)'], ['admin', 'Chỉ admin'],
+                 ['quan_ly', 'Admin, chủ kênh và quản lý kênh'], ['thanh_vien', 'Mọi thành viên (việc của mình)']],
+     'help': 'Áp dụng cho kênh chưa tự chọn; chủ kênh đổi riêng cho kênh trong Lịch sử sửa tay của bảng tiến độ.'},
     # Background tasks
     {'key': 'task.model.default', 'label': 'Model tác vụ nền (model nội bộ)', 'type': 'text', 'group': 'task',
      'help': 'ID model dùng để đặt tiêu đề, gợi ý, tag. Trống = dùng model đang chat.'},

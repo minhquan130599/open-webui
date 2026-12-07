@@ -301,9 +301,10 @@ MEMBER_ACTIONS = ('sua', 'them')
 
 async def edit_level(channel_id: str) -> str:
     from open_webui.tracker import channel_config
-    from open_webui.tracker.config import TRACKER_EDIT_LEVEL
+    from open_webui.tracker.config import runtime
 
-    return (await channel_config.get(channel_id)).get('quyen_sua') or TRACKER_EDIT_LEVEL
+    # The channel's choice, else the system's (Admin → Settings or the monitor; TRACKER_EDIT_LEVEL until set there).
+    return (await channel_config.get(channel_id)).get('quyen_sua') or (await runtime())['edit_level']
 
 
 async def can_edit(channel, user, action: str = 'sua', item: Optional[WorkItem] = None,

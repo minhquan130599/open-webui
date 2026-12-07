@@ -255,3 +255,26 @@ async def test_the_ai_changes_work_from_the_main_chat(owner, monkeypatch):
     assert [(e['ten'], e['archive_kind']) for e in row.archive] == [('Báo cáo tuần', 'xoa')]
     added = await call(action='add', title='Gửi hợp đồng', due='2026-12-30')
     assert added['ok'] and (await _items(channel.id))['Gửi hợp đồng']['han'] == '2026-12-30'
+
+
+@pytest.mark.asyncio(loop_scope='module')
+async def test_the_system_level_comes_from_the_settings_and_a_channel_may_choose_its_own(owner):
+    from open_webui.models.config import Config
+    from open_webui.tracker import channel_config
+    from open_webui.tracker.config import reset_runtime_cache
+
+    channel = await _channel(owner)
+    await Config.upsert({'tracker.edit_level': 'admin'})
+    reset_runtime_cache()
+    assert await edits.edit_level(channel.id) == 'admin'
+
+    def own(config):
+        config['quyen_sua'] = 'thanh_vien'
+
+    await channel_config.update(channel.id, own)
+    assert await edits.edit_level(channel.id) == 'thanh_vien'
+    await Config.upsert({'tracker.edit_level': 'nonsense'})
+    reset_runtime_cache()
+    assert await edits.edit_level((await _channel(owner)).id) == 'quan_ly'  # not a level: the server's default
+    await Config.upsert({'tracker.edit_level': None})
+    reset_runtime_cache()

@@ -3,9 +3,12 @@
 	import { toast } from 'svelte-sonner';
 
 	import {
+		getEditLevel,
 		getReminderSettings,
 		sendRemindersNow,
+		setEditLevel,
 		updateReminderSettings,
+		type EditLevel,
 		type ReminderSettings
 	} from '$lib/apis/tracker';
 	import Switch from '$lib/components/common/Switch.svelte';
@@ -16,11 +19,23 @@
 	let settings: ReminderSettings | null = null;
 	let saved = '';
 	let sending = false;
+	// Who may change the progress by hand in channels that did not choose ('' = the server's default).
+	let editLevel: EditLevel | '' = '';
+	let savedLevel: EditLevel | '' = '';
+	let serverLevel: EditLevel = 'quan_ly';
+	const LEVEL_LABELS: Record<EditLevel, string> = {
+		admin: 'Admins only',
+		quan_ly: 'Admins, owner and managers',
+		thanh_vien: 'Every member (their own work)'
+	};
 
 	onMount(async () => {
 		try {
 			settings = await getReminderSettings(localStorage.token);
 			saved = JSON.stringify(settings);
+			const level = await getEditLevel(localStorage.token);
+			editLevel = savedLevel = level.edit_level;
+			serverLevel = level.server_default;
 		} catch {
 			settings = null; // tracker disabled on this server
 		}
@@ -28,6 +43,10 @@
 
 	// Called by the General settings form when the admin saves.
 	export const save = async () => {
+		if (editLevel !== savedLevel) {
+			const level = await setEditLevel(localStorage.token, editLevel);
+			editLevel = savedLevel = level.edit_level;
+		}
 		if (!settings || JSON.stringify(settings) === saved) return;
 		if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(settings.time)) {
 			throw new Error($i18n.t('Reminder time must be HH:MM'));
@@ -50,6 +69,27 @@
 </script>
 
 {#if settings}
+	<AdminSettingRow
+		label={$i18n.t('Who may change the progress')}
+		description={$i18n.t(
+			'For channels that did not choose; a channel owner changes it for their channel in the progress panel (Changes by hand).'
+		)}
+		labelClassName="text-gray-500 dark:text-gray-500"
+		let:labelId
+	>
+		<select
+			bind:value={editLevel}
+			aria-labelledby={labelId}
+			class="rounded-lg bg-transparent border border-gray-200 dark:border-gray-800 px-2 py-1 text-xs outline-none"
+		>
+			<option value=""
+				>{$i18n.t('Server default ({{level}})', { level: $i18n.t(LEVEL_LABELS[serverLevel]) })}</option
+			>
+			{#each Object.entries(LEVEL_LABELS) as [value, label]}
+				<option {value}>{$i18n.t(label)}</option>
+			{/each}
+		</select>
+	</AdminSettingRow>
 	<AdminSettingRow
 		label={$i18n.t('Due date reminders')}
 		description={$i18n.t(

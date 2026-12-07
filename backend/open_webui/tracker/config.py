@@ -157,7 +157,10 @@ RUNTIME_KEYS = {
     'tracker.max_rebuilds': ('max_rebuilds', int),
     'tracker.idle_seconds': ('idle_seconds', int),
     'tracker.batch_size': ('batch_size', int),
+    # Who may change a channel's progress by hand when the channel did not choose (tracker.edits.can_edit).
+    'tracker.edit_level': ('edit_level', str),
 }
+EDIT_LEVELS = ('admin', 'quan_ly', 'thanh_vien')
 RUNTIME_CACHE_SECONDS = 10
 _runtime_cache: tuple[float, dict] = (0.0, {})
 
@@ -170,6 +173,7 @@ def runtime_defaults() -> dict:
         'max_rebuilds': TRACKER_MAX_REBUILDS,
         'idle_seconds': TRACKER_IDLE_SECONDS,
         'batch_size': TRACKER_BATCH_SIZE,
+        'edit_level': TRACKER_EDIT_LEVEL,
     }
 
 
@@ -194,6 +198,9 @@ async def runtime() -> dict:
                 values[name] = value if isinstance(value, bool) else str(value).lower() == 'true'
             elif kind is int:
                 values[name] = max(int(value), 1)
+            elif name == 'edit_level':
+                if str(value) in EDIT_LEVELS:
+                    values[name] = str(value)
             else:
                 values[name] = str(value)
     except Exception:

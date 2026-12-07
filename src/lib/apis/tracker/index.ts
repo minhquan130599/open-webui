@@ -279,6 +279,17 @@ export const setTrackerEditSettings = async (
 ): Promise<{ quyen_sua: EditLevel | null; thong_bao_sua: boolean; edit_level: EditLevel }> =>
 	request(token, `${channelPath(channelId)}/edit-settings`, 'POST', settings);
 
+// Who may change the progress by hand in channels that did not choose (admins; '' = the server's default).
+export const getEditLevel = async (
+	token: string
+): Promise<{ edit_level: EditLevel | ''; server_default: EditLevel }> => request(token, '/edit-level');
+
+export const setEditLevel = async (
+	token: string,
+	edit_level: EditLevel | ''
+): Promise<{ edit_level: EditLevel | ''; server_default: EditLevel }> =>
+	request(token, '/edit-level', 'POST', { edit_level });
+
 export type WorkBucket = 'overdue' | 'today' | 'week' | 'later' | 'no_due' | 'done';
 
 export type MyWorkItem = {

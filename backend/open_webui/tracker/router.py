@@ -513,6 +513,33 @@ class ReminderSettingsForm(BaseModel):
     day_before: bool
 
 
+class EditLevelForm(BaseModel):
+    # None or '': back to the server's default (TRACKER_EDIT_LEVEL)
+    edit_level: Optional[Literal['admin', 'quan_ly', 'thanh_vien', '']] = None
+
+
+@router.get('/edit-level')
+async def get_edit_level(user=Depends(get_admin_user)):
+    """Who may change the progress by hand in channels that did not choose (admins)."""
+    from open_webui.models.config import Config
+    from open_webui.tracker.config import TRACKER_EDIT_LEVEL
+
+    _require_tracker()
+    stored = (await Config.get_many('tracker.edit_level')).get('tracker.edit_level')
+    return {'edit_level': stored if stored in ('admin', 'quan_ly', 'thanh_vien') else '', 'server_default': TRACKER_EDIT_LEVEL}
+
+
+@router.post('/edit-level')
+async def set_edit_level(form: EditLevelForm, user=Depends(get_admin_user)):
+    from open_webui.models.config import Config
+    from open_webui.tracker.config import reset_runtime_cache
+
+    _require_tracker()
+    await Config.upsert({'tracker.edit_level': form.edit_level or None})
+    reset_runtime_cache()
+    return await get_edit_level(user)
+
+
 @router.get('/reminders/settings')
 async def get_reminder_settings(user=Depends(get_admin_user)):
     _require_tracker()
