@@ -277,12 +277,14 @@ def _prompt_groups(messages: list[PromptMessage]) -> list[list[PromptMessage]]:
     """Consecutive groups, in order, that each fit one call: by length, each message weighing its length /
     TRACKER_GROUP_WEIGHT_CHARS (at least 1), up to TRACKER_GROUP_MAX_MESSAGES of weight and TRACKER_GROUP_MAX_CHARS of
     text (config). Two parts of one message never share a call (a call names each message once)."""
+    from open_webui.tracker.config import TRACKER_CONTEXT_TOKENS
+    group_limit = min(TRACKER_GROUP_MAX_CHARS, max(4000, (TRACKER_CONTEXT_TOKENS - TRACKER_MAX_TOKENS - 8000) * 2))
     groups, current, used, weight = [], [], 0, 0.0
     for message in messages:
         size = len(message.content or '') + sum(len(a) for a in message.attachments) + 80
         heavy = max(1.0, size / max(TRACKER_GROUP_WEIGHT_CHARS, 1))
         if current and (
-            used + size > TRACKER_GROUP_MAX_CHARS
+            used + size > group_limit
             or weight + heavy > TRACKER_GROUP_MAX_MESSAGES
             or any(m.id == message.id for m in current)
         ):
@@ -670,6 +672,11 @@ async def _reread_rejected(
 
         def about_wanted(entry) -> bool:
             sources = set(getattr(entry, 'nguon', None) or [])
+            scoped = {r for r in getattr(entry, 'unit_refs', []) if r in wanted and r.rsplit('u', 1)[0] in sources}
+            if scoped:
+                parents = {r.rsplit('u', 1)[0] for r in scoped}
+                sources = scoped | (sources - parents)
+                entry.nguon = sorted(sources)
             if not sources and len(wanted) == 1:
                 entry.nguon = list(wanted)
                 return True
@@ -1691,6 +1698,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             _closed_as_relations(delta, archive_by_id, state.hang_muc)
             _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts, readable=readable,
                                 state_items=state.hang_muc, ref_map=ref_map, day=day, pending=pending)
+            coverage.scope_sources(delta, units, readable, ref_map, ref_sources, ref_days, ref_versions)
             # Every proposed item and change is looked at once more, alone, before anything is applied: only the
             # owner, deadline, status, progress and target item the model confirms are kept (check.py).
             checking = time.monotonic()
@@ -1721,7 +1729,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             coverage.reconcile(delta, units, day, pending, event_journal, counts)
             state, merged = apply_delta(
                 state, delta, ref_map, day, archived_keys, archive_by_id, group_ns, reopened, ref_days, review=pending,
-                ref_versions=ref_versions, journal=event_journal
+                ref_versions=ref_versions, journal=event_journal, unit_keys={u.ref: u.key for u in units}
             )
             # A message asked to cancel an item ("Trạng thái: Hủy"): the item waits for a manager, who confirms by
             # deleting it there or adds it back; it is out of the progress and the reports meanwhile.

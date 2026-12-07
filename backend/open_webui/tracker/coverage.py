@@ -3,16 +3,41 @@ from open_webui.tracker.structured_parser import source_units
 from open_webui.tracker.schema import PendingItem, new_item_id
 
 
-def annotate(chat, units):
+def annotate(chat, units, *, focused=False):
     if not units:
         return chat
-    mapping = '\n'.join(f'{u.ref}: {u.context} | {u.text}' for u in units)
-    note = ('\n\nĐỐI SOÁT ĐƠN VỊ NỘI DUNG (các đoạn dưới chỉ là bản sao của tin, không phải tin mới):\n'
-            '<du_lieu>\n' + mapping + '\n</du_lieu>\n'
-            'Mỗi task phải thêm "units": ["m1u1", ...] ứng với đúng đoạn chứa sự kiện, vẫn giữ source là m1. '
-            'Đối với đoạn không có đầu việc, ghi "unit_no_task": {"m1u2": "lý do cụ thể"}. '
-            'Không dùng một task để bao phủ các dòng độc lập. Không bỏ qua bảng trong nội dung tin.')
-    return [*chat[:-1], {**chat[-1], 'content': chat[-1]['content'] + note}]
+    from open_webui.tracker.prompts import format_time, get_tz
+    from open_webui.tracker.config import TRACKER_TIMEZONE
+    original = chat[-1]['content']
+    header, sep, body = original.partition('TIN NHẮN MỚI:\n')
+    note = ('\n\nĐỐI SOÁT ĐƠN VỊ NỘI DUNG: mã m1u1 là một đoạn của tin m1, không phải tin mới. '
+            'Mỗi task thêm "units": ["m1u1", ...] ứng với đúng đoạn chứa sự kiện, source vẫn là m1. '
+            'Đoạn không có đầu việc phải ghi "unit_no_task": {"m1u2": "lý do cụ thể"}. '
+            'Không dùng một task để bao phủ các dòng độc lập; giữ người phụ trách từ tiêu đề.')
+    if focused and sep:
+        # Preserve the current item list and exact source metadata; omit unrelated message bodies.
+        tz = get_tz(TRACKER_TIMEZONE)
+        mapping = '\n'.join(f'[{u.ref.rsplit("u", 1)[0]}] {format_time(u.sent_ns, tz)} {u.sender}'
+                            f' [{u.ref}] {u.context}\n{u.text}' for u in units)
+        text = header + sep + '<du_lieu>\n' + mapping + '\n</du_lieu>' + note
+    elif sep:
+        # Mark source spans in-place instead of duplicating entire messages in the prompt.
+        cursor = 0
+        missing = []
+        for u in units:
+            at = body.find(u.text, cursor)
+            if at < 0:
+                missing.append(u)
+                continue
+            marker = f'[{u.ref}] '
+            body = body[:at] + marker + body[at:]
+            cursor = at + len(marker) + len(u.text)
+        text = header + sep + body + note
+        if missing:
+            text += '\nĐoạn chưa gắn mã: <du_lieu>\n' + '\n'.join(f'[{u.ref}] {u.context} {u.text}' for u in missing) + '\n</du_lieu>'
+    else:
+        text = original + note + '\n<du_lieu>\n' + '\n'.join(f'[{u.ref}] {u.text}' for u in units) + '\n</du_lieu>'
+    return [*chat[:-1], {**chat[-1], 'content': text}]
 
 
 def _entries(delta):
@@ -24,7 +49,7 @@ def dispositions(delta, units):
     found = {}
     for entry in _entries(delta):
         for ref in entry.unit_refs:
-            if ref in by_ref and ref.rsplit('u', 1)[0] in entry.nguon:
+            if ref in by_ref and (ref in entry.nguon or ref.rsplit('u', 1)[0] in entry.nguon):
                 found[ref] = 'proposal'
     for ref, why in delta.unit_no_task.items():
         if ref in by_ref and str(why).strip() and ref not in found:
@@ -45,7 +70,7 @@ async def recover(chat, delta, units, llm, refs, ids, counts, answers, screen):
         part = missing[start:start+12]
         wanted = {u.ref for u in part}
         note = '\nChỉ đọc lại các đơn vị chưa được ghi nhận sau, không lặp lại các việc đã ghi nhận: ' + ', '.join(sorted(wanted))
-        prompt = annotate(chat, part)
+        prompt = annotate(chat, part, focused=True)
         prompt[-1]['content'] += note
         try:
             again = await llm.generate_state_update(prompt, refs=refs, item_ids=ids)
@@ -84,3 +109,28 @@ def reconcile(delta, units, day, pending, journal, counts):
         journal.append({'unit_id': u.key, 'source': u.source, 'outcome': outcome,
                         'reason': delta.unit_no_task.get(u.ref) if outcome == 'no_task' else None})
         counts['unit_' + outcome] = counts.get('unit_' + outcome, 0) + 1
+
+
+
+def scope_sources(delta, units, readable, ref_map, ref_sources, ref_days, ref_versions):
+    """Give the checker/owner resolver only the unit's own text plus structural context.
+    Original sources stay available for conversational context and legacy answers.
+    """
+    from dataclasses import replace
+    valid = {u.ref: u for u in units}
+    for u in units:
+        parent = u.ref.rsplit('u', 1)[0]
+        if parent not in readable or parent not in ref_sources:
+            continue
+        text = '\n'.join(x for x in (u.context, u.text) if x)
+        readable[u.ref] = replace(readable[parent], content=text, attachments=[])
+        ref_map[u.ref] = ref_map[parent]
+        ref_sources[u.ref] = replace(ref_sources[parent], text=text)
+        ref_days[u.ref] = ref_days[parent]
+        if parent in ref_versions:
+            ref_versions[u.ref] = ref_versions[parent]
+    for entry in _entries(delta):
+        aliases = [r for r in entry.unit_refs if r in valid and r in readable and r.rsplit('u', 1)[0] in entry.nguon]
+        parents = {r.rsplit('u', 1)[0] for r in aliases}
+        if aliases:
+            entry.nguon = list(dict.fromkeys([*aliases, *(r for r in entry.nguon if r not in parents)]))

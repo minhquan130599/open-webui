@@ -11,6 +11,8 @@ class Unit:
     source: str
     text: str
     context: str = ''
+    sender: str = ''
+    sent_ns: int = 0
 
 
 _ROW = re.compile(r'^\s*\|.*\|\s*$')
@@ -65,7 +67,8 @@ def source_units(readable):
         part = getattr(msg, 'part', None) or ''
         for i, (text, context) in enumerate(pieces, 1):
             digest = hashlib.sha256(f'{msg.id}|{revision}|{part}|{i}|{context}|{text}'.encode()).hexdigest()[:24]
-            result.append(Unit(f'{ref}u{i}', digest, f'msg:{msg.id}', text, context))
+            result.append(Unit(f'{ref}u{i}', digest, f'msg:{msg.id}', text, context,
+                               getattr(msg, 'user_name', ''), msg.created_at))
     return result
 
 

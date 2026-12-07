@@ -1078,6 +1078,7 @@ def apply_delta(
     review: Optional[list[dict]] = None,
     ref_versions: Optional[dict[str, str]] = None,
     journal: Optional[list[dict]] = None,
+    unit_keys: Optional[dict[str, str]] = None,
 ) -> tuple['ProjectState', set[str]]:
     """Fold one batch's changes into the state. Returns (new state, ids merged away).
 
@@ -1111,6 +1112,7 @@ def apply_delta(
                 'target': item.id if item else None, 'outcome': outcome,
                 'sources': _map_refs(entry.nguon, ref_map),
                 'version': version_of(entry.nguon),
+                'unit_ids': [(unit_keys or {})[r] for r in entry.unit_refs if r in (unit_keys or {})],
                 'proposal': entry.model_dump(mode='json', exclude_defaults=True),
             })
 
@@ -1156,7 +1158,10 @@ def apply_delta(
             merge_items(target, source)
             merged_away.add(source_id)
             by_id.pop(source_id, None)
-            by_key.pop(normalize_key(source.ten), None)
+            key = normalize_key(source.ten)
+            if by_key.get(key) is source:
+                by_key.pop(key, None)
+            by_key[normalize_key(target.ten)] = target
 
     archive = archived or {}
     archived_by_name = {normalize_key(e.get('ten') or ''): e for e in archive.values()}
@@ -1219,7 +1224,7 @@ def apply_delta(
             # keeps its history in the archive. A message from before the closing changes nothing.
             if new.quan_he == 'mo_lai' and after_closing(entry):
                 if reopened is not None and new.viec_cu not in by_id:
-                    restored = WorkItem.model_validate(entry)
+                    restored = WorkItem.model_validate({**entry, **(entry.get('closed_from') or {})})
                     restored.chi_tiet = list(dict.fromkeys([*restored.chi_tiet, closed_note(entry, 'Mở lại')]))[-MAX_DETAILS:]
                     restored.trang_thai = 'dang_lam'
                     restored.hoan_thanh_luc = None

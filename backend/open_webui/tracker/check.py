@@ -547,7 +547,7 @@ Trả về đúng một JSON có đủ các mục {labels}, viết lý do trư�
 DONE_PER_CALL = 6
 
 
-async def _confirm_done(channel: str, claims: list, readable: dict, counts: dict, record: list) -> None:
+async def _confirm_done(channel: str, claims: list, readable: dict, counts: dict, record: list, strict=False) -> None:
     """Each "done" the check kept, asked once more alone with the sentence it quoted: in a batch of proposals the
     check took "Khách hàng đã được ký công văn…; ngày 04/12 công văn sẽ được gửi" as the công văn sent (cahn26124).
     Not confirmed: the status the answer gives instead (not done), else none (the item keeps its own / not started).
@@ -577,6 +577,9 @@ async def _confirm_done(channel: str, claims: list, readable: dict, counts: dict
         for label, (entry, name, refs, sentence) in zip(labels, chunk):
             given = (answer or {}).get(label)
             if not isinstance(given, dict):
+                if strict:
+                    entry.trang_thai = None
+                    counts['kiem_tra_xong_loi'] = counts.get('kiem_tra_xong_loi', 0) + 1
                 continue
             # A part of the work the message leaves for later, copied from it (cahn26124 M17: signed, "Ngày 04/12 công
             # văn sẽ được gửi"): the work is under way, not done. Kept only when that sentence is in the messages.
@@ -1075,7 +1078,8 @@ async def check_delta(
             entry.bao_cao_boi = next(iter(people)) if len(people) == 1 else None
             entry.ket_qua = entry.ket_qua or text[:300]
             counts['hoan_thanh_mot_nguoi'] = counts.get('hoan_thanh_mot_nguoi', 0) + 1
-    await _confirm_done(channel, [c for c in done_claims if id(c[0]) not in drop_new and c[0].trang_thai == 'hoan_thanh'], readable, counts, record)
+    await _confirm_done(channel, [c for c in done_claims if id(c[0]) not in drop_new and c[0].trang_thai == 'hoan_thanh'],
+                        readable, counts, record, strict=preserve_events)
 
     # New work the check says is new work of an earlier message (a plan sent again): one item, its checked values.
     if preserve_events:

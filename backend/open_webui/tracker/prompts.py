@@ -3,13 +3,15 @@ import re
 from dataclasses import dataclass, field
 from typing import Optional
 
-from open_webui.tracker.config import TRACKER_STATE_PROMPT_CHARS, TRACKER_STATE_PROMPT_MIN_CHARS
+from open_webui.tracker.config import TRACKER_STATE_PROMPT_CHARS, TRACKER_STATE_PROMPT_MIN_CHARS, TRACKER_CONTEXT_TOKENS, TRACKER_MAX_TOKENS
 from open_webui.tracker.schema import ProjectState, answer_shape, state_for_prompt
 
 
 def state_prompt_chars(messages_text: str) -> int:
     """Room for the current items next to these messages (config: TRACKER_STATE_PROMPT_MIN_CHARS)."""
-    return min(TRACKER_STATE_PROMPT_CHARS, TRACKER_STATE_PROMPT_MIN_CHARS + len(messages_text))
+    # Reserve system, metadata, archive and output; keep the model's actual context limit in view.
+    room = max(1500, (TRACKER_CONTEXT_TOKENS - TRACKER_MAX_TOKENS - 5000) * 2 - len(messages_text))
+    return min(TRACKER_STATE_PROMPT_CHARS, TRACKER_STATE_PROMPT_MIN_CHARS + len(messages_text), room)
 
 _TRIVIAL_RE = re.compile(
     r'^(ok+|oke+|okay|ừ+|uh+|ừm+|vâng|dạ|da|yes|no|thanks?|thank you|cảm ơn|cam on|tks|thx|'

@@ -2,7 +2,6 @@ from types import SimpleNamespace
 from open_webui.tracker.structured_parser import blocks, source_units, split_text
 from open_webui.tracker.coverage import dispositions, reconcile
 from open_webui.tracker.schema import StateDelta, from_answer
-from open_webui.tracker.filerows import check_answer
 
 
 def test_structured_units_preserve_table_and_field_blocks():
@@ -29,5 +28,6 @@ def test_partial_message_does_not_cover_second_unit():
 
 
 def test_excel_missing_is_not_skip():
+    from open_webui.tracker.filerows import check_answer
     decided, problems = check_answer({'skip': ['f1']}, {'f1': {}, 'f2': {}}, set(), set())
     assert decided == {'f1': ('skip', '')} and 'f2' in problems
