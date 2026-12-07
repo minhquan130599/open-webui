@@ -151,12 +151,12 @@
 								{channel}
 								apps={joinedApps}
 								onRemoveApp={canManage ? removeAppHandler : null}
-								onAdd={canManage && (channel?.type === 'group' || $config?.features?.enable_apps)
+								onAdd={canManage
 									? () => {
 											showAddMembersModal = true;
 										}
 									: null}
-								onRemove={channel?.type === 'group' && channel?.is_manager
+								onRemove={canManage
 									? (userId) => {
 											removeMemberHandler(userId);
 										}
