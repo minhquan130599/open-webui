@@ -599,7 +599,8 @@ async def export_project_report(
 
 
 WRITE_ACTIONS = {'update': 'sua', 'add': 'them', 'close': 'dong', 'cancel': 'huy', 'delete': 'xoa', 'reopen': 'mo_lai'}
-CONFIRM_ACTIONS = ('dong', 'huy', 'xoa')  # hard to undo: shown first, done when the user says yes
+# Shown first, done when the user says yes: hard to undo, or (add) the project and values are the model's reading.
+CONFIRM_ACTIONS = ('them', 'dong', 'huy', 'xoa')
 STATUS_IN = {'todo': 'chua_bat_dau', 'doing': 'dang_lam', 'blocked': 'bi_chan', 'paused': 'tam_dung', 'done': 'hoan_thanh'}
 
 
@@ -640,9 +641,14 @@ async def update_project_work(
     announced in the channel; nothing has to be posted in the channel. Only call it when the user asks for a change,
     never to answer a question. The user's own permission applies.
 
-    Find the item with get_project_status first and pass its exact name (or id) as item. close / cancel / delete are
-    done in two steps: call once without confirm, show the user what will change, and call again with confirm=true
-    only after the user agrees. Never guess a value the user did not give.
+    The project must be the one the user named. When the user did not say which project (a customer or product name
+    can fit several channels), ask them first, listing the matching projects from list_my_projects; never choose one
+    yourself. Find the item with get_project_status and pass its exact name (or id) as item.
+
+    add / close / cancel / delete are done in two steps: call once without confirm, show the user the preview (which
+    project, which item, the values), and call again with confirm=true only after the user agrees. When a value
+    cannot be applied (an owner not found among the channel's members, an item not found), nothing is saved: tell the
+    user and ask, never save the rest without it. Never guess a value the user did not give.
 
     :param project: Channel ID or channel name of the project
     :param action: update | add | close | cancel | delete | reopen (delete: the item is not real work)
@@ -654,7 +660,7 @@ async def update_project_work(
     :param progress: Progress 0-100
     :param blocker: What the work waits on (empty string clears it)
     :param owners: Names of the channel members who do it (replaces the owners)
-    :param confirm: true only after the user agreed to close / cancel / delete
+    :param confirm: true only after the user agreed to the preview (add / close / cancel / delete)
     :return: What was changed, or what is still needed
     """
     from open_webui.models.users import Users
@@ -687,8 +693,10 @@ async def update_project_work(
                 else:
                     unknown.append(name)
             if unknown:
-                return _answer(error='Không tìm thấy trong kênh (hoặc nhiều người trùng tên): ' + ', '.join(unknown)
-                               + '. Hỏi lại người dùng tên đầy đủ.')
+                return _answer(error='Chưa lưu gì. Không tìm thấy trong thành viên kênh ' + match.name
+                               + ' (hoặc nhiều người trùng tên): ' + ', '.join(unknown)
+                               + '. Hỏi lại người dùng: đúng dự án chưa, và người phụ trách là ai trong các thành viên.',
+                               members=[p.name for p in people][:40])
             fields.update(await edits.owner_fields(match.id, ids))
 
         if kind == 'them':
@@ -696,6 +704,14 @@ async def update_project_work(
                 return _answer(error='Cần tên việc (title) để thêm.')
             if not await edits.can_edit(match, user, 'them', None, fields):
                 return _answer(error='Người dùng không có quyền thêm việc trong kênh này.')
+            if not confirm:
+                values = '; '.join(f'{edits.LABELS[f]}: {edits._shown(f, v)}' for f, v in fields.items()
+                                   if f in edits.LABELS and f != 'ten' and v not in (None, '', []))
+                return _answer(needs_confirmation=True,
+                               preview=f'Sẽ thêm việc «{fields["ten"]}» vào dự án {match.name}'
+                                       + (f' ({values})' if values else '') + '.',
+                               note='Hỏi người dùng xác nhận đúng dự án và các giá trị; chỉ khi họ đồng ý mới gọi lại '
+                                    'với confirm=true.')
             edit = await edits.add_item(match.id, fields, user=user, via='chat', chat_id=__chat_id__)
             return _answer(ok=True, project=match.name, done=edits.describe(edit), item_id=edit['item_id'],
                            note='Đã lưu và thông báo trong kênh.')

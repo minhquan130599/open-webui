@@ -253,7 +253,13 @@ async def test_the_ai_changes_work_from_the_main_chat(owner, monkeypatch):
     assert (await call(action='delete', item='Báo cáo tuần', confirm=True))['ok']
     row = await Trackers.get_state(channel.id)
     assert [(e['ten'], e['archive_kind']) for e in row.archive] == [('Báo cáo tuần', 'xoa')]
-    added = await call(action='add', title='Gửi hợp đồng', due='2026-12-30')
+    preview = await call(action='add', title='Gửi hợp đồng', due='2026-12-30', status='doing')
+    assert preview['needs_confirmation'] and 'Gửi hợp đồng' not in await _items(channel.id)
+    assert preview['preview'] == f'Sẽ thêm việc «Gửi hợp đồng» vào dự án {channel.name} (hạn: 30/12/2026; trạng thái: đang làm).'
+    missing = await call(action='add', title='Gửi hợp đồng', owners=['Người Lạ'], confirm=True)
+    assert 'Chưa lưu gì' in missing['error'] and 'Lan' in missing['members']
+    assert 'Gửi hợp đồng' not in await _items(channel.id)  # nothing saved without the owner asked for
+    added = await call(action='add', title='Gửi hợp đồng', due='2026-12-30', confirm=True)
     assert added['ok'] and (await _items(channel.id))['Gửi hợp đồng']['han'] == '2026-12-30'
 
 
