@@ -20,6 +20,8 @@
 	export let item: TrackerWorkItem | null = null;
 	// A member at the 'thanh_vien' level changes only the report fields of the work given to them.
 	export let reportOnly = false;
+	// The channel's members, to choose who does the work (not shown with reportOnly).
+	export let members: { id: string; name: string; email?: string }[] = [];
 	export let onClose: () => void = () => {};
 	export let onSaved: () => void = () => {};
 
@@ -37,6 +39,23 @@
 	let trangThai: TrackerWorkItem['trang_thai'] = item?.trang_thai ?? 'chua_bat_dau';
 	let tienDo: string = item?.tien_do === null || item?.tien_do === undefined ? '' : String(item.tien_do);
 	let vuongMac = item?.vuong_mac ?? '';
+	const startOwners = [...(item?.phu_trach_ids ?? [])];
+	let ownerIds: string[] = [...startOwners];
+	let ownerQuery = '';
+	// Names the AI read that match no account: shown, so changing the owners is a deliberate choice.
+	const unlinked = (item?.phu_trach ?? []).filter((n) => !Object.keys(item?.phu_trach_links ?? {}).includes(n));
+	const fold = (text: string) =>
+		(text || '')
+			.toLowerCase()
+			.normalize('NFD')
+			.replace(/[̀-ͯ]/g, '')
+			.replace(/đ/g, 'd');
+	$: shownMembers = members.filter(
+		(m) =>
+			ownerIds.includes(m.id) ||
+			!ownerQuery.trim() ||
+			fold(`${m.name} ${m.email ?? ''}`).includes(fold(ownerQuery.trim()))
+	);
 	let saving = false;
 	let history: TrackerEdit[] | null = null;
 
@@ -49,6 +68,9 @@
 		if (trangThai !== (item?.trang_thai ?? 'chua_bat_dau')) fields.trang_thai = trangThai;
 		if (progress !== (item?.tien_do ?? null)) fields.tien_do = progress;
 		if ((vuongMac.trim() || null) !== (item?.vuong_mac ?? null)) fields.vuong_mac = vuongMac.trim() || null;
+		if (!reportOnly && [...ownerIds].sort().join() !== [...startOwners].sort().join()) {
+			fields.phu_trach_ids = ownerIds;
+		}
 		return fields;
 	};
 
@@ -136,6 +158,48 @@
 				<input type="number" min="0" max="100" class={input} bind:value={tienDo} />
 			</label>
 		</div>
+		{#if !reportOnly && members.length}
+			<div class="flex flex-col gap-1 text-xs text-gray-500">
+				<div class="flex items-center justify-between">
+					<span>{$i18n.t('Owner')}</span>
+					{#if ownerIds.length}
+						<button type="button" class="text-[0.6875rem] hover:underline" on:click={() => (ownerIds = [])}
+							>{$i18n.t('Clear')}</button
+						>
+					{/if}
+				</div>
+				{#if unlinked.length && !ownerIds.length}
+					<div class="text-[0.6875rem] text-amber-700 dark:text-amber-300">
+						{$i18n.t('Read from the messages: {{names}} (not matched to an account)', {
+							names: unlinked.join(', ')
+						})}
+					</div>
+				{/if}
+				{#if members.length > 6}
+					<input
+						class={input}
+						placeholder={$i18n.t('Search members')}
+						bind:value={ownerQuery}
+					/>
+				{/if}
+				<div class="flex max-h-36 flex-col gap-0.5 overflow-y-auto rounded-lg border border-gray-100 p-1 dark:border-gray-800">
+					{#each shownMembers as member (member.id)}
+						<label class="flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-gray-50 dark:hover:bg-gray-800">
+							<input
+								type="checkbox"
+								checked={ownerIds.includes(member.id)}
+								on:change={(e) =>
+									(ownerIds = e.currentTarget.checked
+										? [...ownerIds, member.id]
+										: ownerIds.filter((i) => i !== member.id))}
+							/>
+							<span class="text-gray-800 dark:text-gray-200">{member.name}</span>
+							{#if member.email}<span class="truncate text-[0.6875rem] text-gray-400">{member.email}</span>{/if}
+						</label>
+					{/each}
+				</div>
+			</div>
+		{/if}
 		<label class="flex flex-col gap-1 text-xs text-gray-500">
 			{$i18n.t('Blocker')}
 			<textarea class={input} rows="2" bind:value={vuongMac} maxlength="300"></textarea>

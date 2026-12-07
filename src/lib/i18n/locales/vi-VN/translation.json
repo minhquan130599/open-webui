@@ -5243,5 +5243,7 @@
 	"Reject": "Từ chối",
 	"{{name}} asks to join a channel you manage; open the channel info to approve": "{{name}} xin tham gia một kênh bạn quản lý; mở thông tin kênh để duyệt",
 	"You joined the channel {{name}}": "Bạn đã được thêm vào kênh {{name}}",
-	"Your request to join {{name}} was not approved": "Yêu cầu tham gia kênh {{name}} chưa được duyệt"
+	"Your request to join {{name}} was not approved": "Yêu cầu tham gia kênh {{name}} chưa được duyệt",
+	"Search members": "Tìm thành viên",
+	"Read from the messages: {{names}} (not matched to an account)": "Đọc từ tin nhắn: {{names}} (chưa khớp tài khoản)"
 }

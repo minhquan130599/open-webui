@@ -5108,5 +5108,7 @@
 	"Reject": "",
 	"{{name}} asks to join a channel you manage; open the channel info to approve": "",
 	"You joined the channel {{name}}": "",
-	"Your request to join {{name}} was not approved": ""
+	"Your request to join {{name}} was not approved": "",
+	"Search members": "",
+	"Read from the messages: {{names}} (not matched to an account)": ""
 }

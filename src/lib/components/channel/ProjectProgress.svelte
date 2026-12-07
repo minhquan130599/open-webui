@@ -1647,6 +1647,9 @@
 		channelId={channel.id}
 		item={editFor === 'new' ? null : editFor}
 		reportOnly={editFor !== 'new' && !manageEdits}
+		members={(team?.members ?? []).filter(
+			(m) => !m.left && (manageEdits || m.id === $user?.id)
+		)}
 		onClose={() => (editFor = null)}
 		onSaved={load}
 	/>
