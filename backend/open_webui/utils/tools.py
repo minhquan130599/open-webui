@@ -936,6 +936,7 @@ async def get_builtin_tools(
             list_my_projects,
             list_my_work,
             search_project_evidence,
+            update_project_work,
         )
 
         builtin_functions.extend(
@@ -947,6 +948,7 @@ async def get_builtin_tools(
                 list_my_work,
                 get_project_timeline,
                 search_project_evidence,
+                update_project_work,
             ]
         )
 

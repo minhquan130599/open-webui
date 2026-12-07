@@ -220,3 +220,38 @@ async def test_who_may_change_the_progress_by_hand(monkeypatch):
     monkeypatch.setattr(edits, 'edit_level', current)
     assert not await edits.can_set_level(channel, owner_, 'thanh_vien')  # only an admin lifts 'admin'
     assert await edits.can_set_level(channel, admin, 'thanh_vien')
+
+
+@pytest.mark.asyncio(loop_scope='module')
+async def test_the_ai_changes_work_from_the_main_chat(owner, monkeypatch):
+    import json
+
+    from open_webui.tracker.models import Trackers
+    from open_webui.tracker.tools import update_project_work
+
+    channel = await _channel(owner)
+    await _post(channel.id, owner.id, 'Việc A hạn 10/12, Báo cáo tuần')
+    await _run(channel.id, {'hang_muc_moi': [{'ten': 'Việc A', 'han': '2026-12-10', 'nguon': ['m1']},
+                                             {'ten': 'Báo cáo tuần', 'nguon': ['m1']}]}, monkeypatch)
+    me = {'id': owner.id}
+
+    async def call(**kwargs):
+        return json.loads(await update_project_work(project=channel.id, __user__=me, __chat_id__='chat-1', **kwargs))
+
+    done = await call(action='update', item='Việc A', due='2026-12-25', status='doing', progress=30)
+    assert done['ok'] and 'hạn 10/12/2026 → 25/12/2026' in done['done']
+    after = (await _items(channel.id))['Việc A']
+    assert (after['han'], after['trang_thai'], after['tien_do']) == ('2026-12-25', 'dang_lam', 30)
+    log = await edits.history(channel.id)
+    assert (log[-1]['via'], log[-1]['chat_id']) == ('chat', 'chat-1')
+
+    assert 'error' in await call(action='update', item='Việc không có', progress=10)
+    assert 'error' in await call(action='update', item='Việc A', owners=['Người Lạ'])
+    preview = await call(action='delete', item='Báo cáo tuần')
+    assert preview['needs_confirmation'] and 'Báo cáo tuần' in preview['preview']
+    assert 'Báo cáo tuần' in await _items(channel.id)  # nothing done before the user agrees
+    assert (await call(action='delete', item='Báo cáo tuần', confirm=True))['ok']
+    row = await Trackers.get_state(channel.id)
+    assert [(e['ten'], e['archive_kind']) for e in row.archive] == [('Báo cáo tuần', 'xoa')]
+    added = await call(action='add', title='Gửi hợp đồng', due='2026-12-30')
+    assert added['ok'] and (await _items(channel.id))['Gửi hợp đồng']['han'] == '2026-12-30'

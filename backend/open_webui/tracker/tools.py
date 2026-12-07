@@ -596,3 +596,146 @@ async def export_project_report(
     except Exception as e:
         log.exception(f'export_project_report error: {e}')
         return JSONCodec.dumps({'error': str(e)})
+
+
+WRITE_ACTIONS = {'update': 'sua', 'add': 'them', 'close': 'dong', 'cancel': 'huy', 'delete': 'xoa', 'reopen': 'mo_lai'}
+CONFIRM_ACTIONS = ('dong', 'huy', 'xoa')  # hard to undo: shown first, done when the user says yes
+STATUS_IN = {'todo': 'chua_bat_dau', 'doing': 'dang_lam', 'blocked': 'bi_chan', 'paused': 'tam_dung', 'done': 'hoan_thanh'}
+
+
+def _find_items(item: str, entries: list[dict]) -> list[dict]:
+    """The entries an item reference names: its id, else every entry whose name has all the words given."""
+    item = (item or '').strip().lstrip('#')
+    exact = [e for e in entries if e.get('id') == item]
+    if exact:
+        return exact
+    words = query_words(item)
+    return [e for e in entries if words and matches_all(words, e.get('ten') or '')]
+
+
+def _answer(**data) -> str:
+    return JSONCodec.dumps(data, ensure_ascii=False)
+
+
+async def update_project_work(
+    project: str,
+    action: str,
+    item: Optional[str] = None,
+    title: Optional[str] = None,
+    due: Optional[str] = None,
+    due_time: Optional[str] = None,
+    status: Optional[str] = None,
+    progress: Optional[int] = None,
+    blocker: Optional[str] = None,
+    owners: Optional[list[str]] = None,
+    confirm: bool = False,
+    __request__: Request = None,
+    __user__: dict = None,
+    __chat_id__: str = None,
+) -> str:
+    """
+    Change a project's work items when the user asks to (one channel = one project): update an item's due date,
+    status, progress, blocker, owners or title, add a work item, or close / cancel / delete / reopen one. The change is
+    saved in the project's progress under the user's name, kept when the tracker reads the channel again, and
+    announced in the channel; nothing has to be posted in the channel. Only call it when the user asks for a change,
+    never to answer a question. The user's own permission applies.
+
+    Find the item with get_project_status first and pass its exact name (or id) as item. close / cancel / delete are
+    done in two steps: call once without confirm, show the user what will change, and call again with confirm=true
+    only after the user agrees. Never guess a value the user did not give.
+
+    :param project: Channel ID or channel name of the project
+    :param action: update | add | close | cancel | delete | reopen (delete: the item is not real work)
+    :param item: The work item's exact name or id (not for add)
+    :param title: New name (update), or the name of the new item (add)
+    :param due: Due date YYYY-MM-DD (empty string clears it)
+    :param due_time: Due time HH:MM
+    :param status: todo | doing | blocked | paused | done
+    :param progress: Progress 0-100
+    :param blocker: What the work waits on (empty string clears it)
+    :param owners: Names of the channel members who do it (replaces the owners)
+    :param confirm: true only after the user agreed to close / cancel / delete
+    :return: What was changed, or what is still needed
+    """
+    from open_webui.models.users import Users
+    from open_webui.tracker import edits
+    from open_webui.tracker.people import channel_people, match_person
+
+    if not __user__:
+        return _answer(error='User context not available')
+    kind = WRITE_ACTIONS.get(str(action or '').strip().lower())
+    if kind is None:
+        return _answer(error='action must be one of: ' + ', '.join(WRITE_ACTIONS))
+    try:
+        match, error = await _resolve_project(project, __user__.get('id'), __chat_id__)
+        if error:
+            return error
+        user = await Users.get_user_by_id(__user__.get('id'))
+        row = await Trackers.get_state(match.id)
+        state = load_state(row.state if row else None)
+
+        given = {'ten': title, 'han': due, 'han_gio': due_time, 'trang_thai': STATUS_IN.get(str(status or '').lower(), status),
+                 'tien_do': progress, 'vuong_mac': blocker}
+        fields = edits.clean_fields({k: v for k, v in given.items() if v is not None and not (k == 'trang_thai' and v == '')})
+        if owners is not None:
+            people = await channel_people(match)
+            ids, unknown = [], []
+            for name in owners:
+                person = match_person(name, people)
+                if person:
+                    ids.append(person)
+                else:
+                    unknown.append(name)
+            if unknown:
+                return _answer(error='Không tìm thấy trong kênh (hoặc nhiều người trùng tên): ' + ', '.join(unknown)
+                               + '. Hỏi lại người dùng tên đầy đủ.')
+            fields.update(await edits.owner_fields(match.id, ids))
+
+        if kind == 'them':
+            if not fields.get('ten'):
+                return _answer(error='Cần tên việc (title) để thêm.')
+            if not await edits.can_edit(match, user, 'them', None, fields):
+                return _answer(error='Người dùng không có quyền thêm việc trong kênh này.')
+            edit = await edits.add_item(match.id, fields, user=user, via='chat', chat_id=__chat_id__)
+            return _answer(ok=True, project=match.name, done=edits.describe(edit), item_id=edit['item_id'],
+                           note='Đã lưu và thông báo trong kênh.')
+
+        if kind == 'mo_lai':
+            pool = [{'id': e.get('id'), 'ten': e.get('ten')} for e in (row.archive if row else None) or []]
+        else:
+            pool = [{'id': i.id, 'ten': i.ten} for i in state.hang_muc]
+        found = _find_items(item or '', pool)
+        if not found:
+            where = 'các việc đã đóng' if kind == 'mo_lai' else 'tiến độ'
+            return _answer(error=f'Không có việc "{item}" trong {where} của dự án {match.name}. Xem lại bằng get_project_status.')
+        if len(found) > 1:
+            return _answer(error='Nhiều việc khớp, hỏi người dùng chọn một rồi gọi lại với id.', candidates=found[:10])
+        target = found[0]
+        target_item = next((i for i in state.hang_muc if i.id == target['id']), None)
+        if not await edits.can_edit(match, user, kind, target_item, fields if kind == 'sua' else None):
+            return _answer(error='Người dùng không có quyền làm thay đổi này trong kênh này.')
+
+        if kind == 'sua':
+            if not fields:
+                return _answer(error='Không có giá trị nào để sửa.')
+            edit = await edits.edit_item(match.id, target['id'], fields, user=user, via='chat', chat_id=__chat_id__)
+            if edit is None:
+                return _answer(ok=True, note='Việc đã có đúng các giá trị này, không cần sửa.')
+            return _answer(ok=True, project=match.name, done=edits.describe(edit), note='Đã lưu và thông báo trong kênh.')
+        if kind in CONFIRM_ACTIONS and not confirm:
+            word = {'dong': 'đóng (coi như hoàn thành)', 'huy': 'hủy', 'xoa': 'xóa (không phải việc thật, bỏ khỏi báo cáo)'}[kind]
+            return _answer(needs_confirmation=True, preview=f'Sẽ {word} việc «{target["ten"]}» trong dự án {match.name}.',
+                           note='Hỏi người dùng xác nhận; chỉ khi họ đồng ý mới gọi lại với confirm=true.')
+        if kind == 'mo_lai':
+            edit = await edits.reopen(match.id, target['id'], user=user, via='chat', chat_id=__chat_id__)
+            done = [edit] if edit else []
+        else:
+            done = await edits.archive(match.id, [target['id']], kind, user=user, via='chat', chat_id=__chat_id__)
+        if not done:
+            return _answer(error='Không làm được (việc có thể vừa được người khác thay đổi).')
+        return _answer(ok=True, project=match.name, done=edits.describe(done[0]), note='Đã lưu và thông báo trong kênh.')
+    except edits.EditError as e:
+        return _answer(error=str(e))
+    except Exception as e:
+        log.exception(f'update_project_work error: {e}')
+        return _answer(error=str(e))
