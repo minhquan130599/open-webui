@@ -1041,11 +1041,13 @@ async def check_delta(
     # The validator must not reintroduce a contradictory status after the first check.
     for entry, _, _ in conflicts:
         entry.trang_thai, entry.tien_do = None, None
-    for entry in delta.cap_nhat:
-        item = items_by_id.get(entry.id)
-        text = '\n'.join(readable[r].content or '' for r in entry.nguon if r in readable)
-        if item and len(item.phu_trach) > 1 and entry.trang_thai == 'hoan_thanh' and partial_self_report(text):
-            entry.trang_thai, entry.tien_do = None, None
+    for entry in [*delta.cap_nhat, *delta.hang_muc_moi]:
+        messages = [readable[r] for r in entry.nguon if r in readable]
+        text = '\n'.join(m.content or '' for m in messages)
+        if partial_self_report(text):
+            people = {m.user_name for m in messages if m.user_name}
+            entry.partial_self = True
+            entry.bao_cao_boi = next(iter(people)) if len(people) == 1 else None
             entry.ket_qua = entry.ket_qua or text[:300]
             counts['hoan_thanh_mot_nguoi'] = counts.get('hoan_thanh_mot_nguoi', 0) + 1
     await _confirm_done(channel, [c for c in done_claims if id(c[0]) not in drop_new and c[0].trang_thai == 'hoan_thanh'], readable, counts, record)

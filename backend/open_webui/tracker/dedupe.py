@@ -113,24 +113,9 @@ def _same(answer: Optional[dict]) -> bool:
 
 
 def merge(keep, drop) -> None:
-    """drop's work into keep: sources, details, and each value from the item that got it on the later day."""
-    keep.nguon = _add_sources(keep.nguon, drop.nguon)
-    for detail in drop.chi_tiet:
-        if detail not in keep.chi_tiet:
-            keep.chi_tiet = [*keep.chi_tiet, detail][-DETAILS_KEPT:]
-    for field in VALUE_FIELDS:
-        if _has_value(drop, field) and (not _has_value(keep, field) or (drop.moc.get(field) or '') > (keep.moc.get(field) or '')):
-            setattr(keep, field, getattr(drop, field))
-            if drop.moc.get(field):
-                keep.moc[field] = drop.moc[field]
-            if field == 'phu_trach':
-                keep.phu_trach_links = {**keep.phu_trach_links, **drop.phu_trach_links}
-                keep.chua_giao = False
-            if field == 'trang_thai':
-                keep.hoan_thanh_luc = drop.hoan_thanh_luc
-            if field == 'han':
-                keep.han_gio = drop.han_gio
-    keep.cap_nhat_luc = max(keep.cap_nhat_luc or '', drop.cap_nhat_luc or '') or None
+    from open_webui.tracker.reducer import merge_items
+
+    merge_items(keep, drop)
 
 
 DONE_DAYS = 7  # work done within this many days is looked over too: the same work recorded twice is often closed twice

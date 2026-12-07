@@ -868,18 +868,19 @@ def _update_from_row(
     for detail in row.get('chi_tiet') or []:
         if detail not in item.chi_tiet:
             item.chi_tiet = [*item.chi_tiet, detail][-DETAILS_KEPT:]
+    from types import SimpleNamespace
+    from open_webui.tracker.reducer import apply_patch
+    sources = _sources(row, message_id)
+    # Explicit chat overrides use the message day; ordinary file fields use the report day.
     if row.get('han') and (row.get('han_tu_tin') or fresh('han')):
-        item.han = row['han']
-        _mark(item, day if row.get('han_tu_tin') else as_of, 'han')
-    if row.get('trang_thai') and fresh('trang_thai'):
-        _set_status(item, row['trang_thai'], day)
-        _mark(item, as_of, 'trang_thai')
-    if row.get('tien_do') is not None and fresh('tien_do'):
-        item.tien_do = row['tien_do']
-        _mark(item, as_of, 'tien_do')
-    if row.get('vuong_mac') and fresh('vuong_mac'):
-        item.vuong_mac = row['vuong_mac']
-        _mark(item, as_of, 'vuong_mac')
+        apply_patch(item, SimpleNamespace(han=row['han'], han_gio=row.get('han_gio')),
+                    day, day if row.get('han_tu_tin') else as_of, sources)
+    patch = SimpleNamespace(
+        trang_thai=row.get('trang_thai') if row.get('trang_thai') and fresh('trang_thai') else None,
+        tien_do=row.get('tien_do') if row.get('tien_do') is not None and fresh('tien_do') else None,
+        vuong_mac=row.get('vuong_mac') if row.get('vuong_mac') and fresh('vuong_mac') else None,
+    )
+    apply_patch(item, patch, day, as_of, sources)
     if kept_newer and counts is not None:
         counts['giu_gia_tri_moi_hon'] = counts.get('giu_gia_tri_moi_hon', 0) + 1
     item.nguon = _add_sources(item.nguon, _sources(row, message_id))

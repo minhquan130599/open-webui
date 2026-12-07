@@ -1205,11 +1205,12 @@ def _assign_owners(delta, ref_sources: dict, ctx, counts: dict, state=None, unso
             change.phu_trach = None
             continue
         kind = change.giao_cho.kieu if change.giao_cho else 'ten'
-        replace = kind in ('chuc_vu', 'ca_nhom', 'tu_nhan') or bool(change.giao_cho and change.giao_cho.thay_the)
+        replace = bool(change.giao_cho and change.giao_cho.thay_the)
         if not replace:
             # Adding people ("thêm @X hỗ trợ"), or a change the model did not mark as a handover: nobody is dropped.
             resolved.names = list(dict.fromkeys([*current_owners.get(change.id, []), *resolved.names]))
         change.phu_trach = resolved.names
+        current_owners[change.id] = list(resolved.names)
         changes[change.id] = resolved
     return changes
 
@@ -1525,6 +1526,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         pending: list[dict] = []
         promoted: set[str] = set()
         answers: list[dict] = []
+        event_journal: list[dict] = []
         while groups:
             group = groups.pop(0)
             # The day these messages were sent: "today" for the model (relative dates such as "thứ 6 tuần này") and
@@ -1637,7 +1639,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             await _second_look(channel.name, delta, readable, raw, counts, answers, day)
             llm.note_time('xem_lai_tin', time.monotonic() - looking)
             promoted |= _promote_waiting(state, delta)
-            ref_sources, ref_days, sender_of = {}, {}, {}
+            ref_sources, ref_days, ref_versions, sender_of = {}, {}, {}, {}
             for ref, source in ref_map.items():
                 message = by_message.get(source)
                 if message is None:
@@ -1647,6 +1649,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 # Each change is dated by the message it comes from (an edit: when it was made; a deletion: today).
                 ref_days[ref] = (day if message.deleted or (message.edited and not message.edited_at)
                                  else format_time(message.edited_at if message.edited else message.created_at, TZ)[:10])
+                if not message.deleted and not (message.edited and not message.edited_at):
+                    from datetime import datetime
+                    ns = message.edited_at if message.edited else message.created_at
+                    ref_versions[ref] = datetime.fromtimestamp(ns / 1_000_000_000, TZ).strftime('%Y-%m-%dT%H:%M:%S.%f')
                 ref_sources[ref] = assign.Source(
                     text='\n'.join([message.content or '', *message.attachments]),
                     sender_id=sender_of[ref],
@@ -1686,10 +1692,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 ctx.config = await channel_config.update(channel_id, lambda c: channel_config.learn_roles(c, roles_now))
                 learned += roles_now
             unsourced: list = []
+            delta.cap_nhat.sort(key=lambda c: max((ref_versions.get(r, ref_days.get(r, day)) for r in c.nguon), default=day))
             changed_groups = _assign_owners(delta, ref_sources, ctx, counts, state, unsourced)
             pending += [_pending_entry(new, group, day) for new in unsourced]
             state, merged = apply_delta(
-                state, delta, ref_map, day, archived_keys, archive_by_id, group_ns, reopened, ref_days, review=pending
+                state, delta, ref_map, day, archived_keys, archive_by_id, group_ns, reopened, ref_days, review=pending,
+                ref_versions=ref_versions, journal=event_journal
             )
             # A message asked to cancel an item ("Trạng thái: Hủy"): the item waits for a manager, who confirms by
             # deleting it there or adds it back; it is out of the progress and the reports meanwhile.
@@ -1779,6 +1787,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 **({'viec_bo_theo_tep': marked_removed} if marked_removed else {}),
                 **({'vai_tro_moi': learned} if learned else {}),
                 **({'tra_loi_model': _clip_answers(answers)} if answers else {}),
+                'event_journal': event_journal,
                 **({'cho_xac_nhan': [p['ten'] for p in pending]} if pending else {}),
                 # Seconds per step (model calls by purpose, waiting for a free model slot, file reading, row
                 # choice, embeddings) and in all, to see where a run's time goes.

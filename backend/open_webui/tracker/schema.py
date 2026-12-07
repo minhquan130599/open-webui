@@ -208,11 +208,15 @@ class WorkItem(_Entry):
     # The day each value holds for (YYYY-MM-DD), field -> day: the day of the message that said it, or the day a file
     # reports on. A file read later that reports on an earlier day does not overwrite a newer value (filerows).
     moc: dict[str, str] = Field(default_factory=dict)
+    bang_chung: dict[str, list[str]] = Field(default_factory=dict)
+    ngay_bat_dau: Optional[str] = None
+    moc_ban_giao: list[dict] = Field(default_factory=list)
+    ket_qua_ca_nhan: dict[str, dict] = Field(default_factory=dict)
 
     @field_validator('moc', mode='before')
     @classmethod
     def _value_days(cls, value):
-        return {str(k): str(v)[:10] for k, v in (value or {}).items() if k and v} if isinstance(value, dict) else {}
+        return {str(k): str(v)[:26] for k, v in (value or {}).items() if k and v} if isinstance(value, dict) else {}
 
     @field_validator('phu_trach_ids', mode='before')
     @classmethod
@@ -439,6 +443,8 @@ class NewItem(WorkItem):
     de_nghi_huy: Optional[str] = Field(default=None, exclude=True)
     event_key: Optional[str] = Field(default=None, exclude=True)
     event_target: Optional[str] = Field(default=None, exclude=True)
+    partial_self: bool = Field(default=False, exclude=True)
+    bao_cao_boi: Optional[str] = Field(default=None, exclude=True)
     go_vuong_mac: bool = Field(default=False, exclude=True)
 
     @field_validator('ket_qua', 'tiep_theo', 'dau_ra', mode='before')
@@ -521,6 +527,10 @@ class ItemChange(BaseModel):
     dau_ra: Optional[str] = None
     phoi_hop: list[str] = Field(default_factory=list)
     ly_do_huy: Optional[str] = None
+    ngay_bat_dau: Optional[str] = None
+    moc_ban_giao: list[dict] = Field(default_factory=list)
+    partial_self: bool = False
+    bao_cao_boi: Optional[str] = None
 
     @field_validator('han_gio', mode='before')
     @classmethod
@@ -651,6 +661,7 @@ def from_answer(data, *, atomic: bool = False):
             'tien_do': task.get('progress'), 'vuong_mac': task.get('blocker'), 'nguon': task.get('source'),
             'giao_cho': _owner(task.get('owner')), 'han_gio': task.get('due_time'), 'ket_qua': task.get('result'),
             'tiep_theo': task.get('next'), 'dau_ra': task.get('output'), 'phoi_hop': task.get('helpers'),
+            'ngay_bat_dau': task.get('start'), 'moc_ban_giao': task.get('milestones'),
         })
         if task.get('blocker_cleared') in (True, 'true', 'True') and not entry.get('vuong_mac'):
             entry['go_vuong_mac'] = True
@@ -730,6 +741,8 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
   "title": "tên việc (new task; for a listed task only to rename it)",
   "due": "YYYY-MM-DD, only when the message states a deadline",
   "due_time": "HH:MM, only when the deadline has a time",
+  "start": "YYYY-MM-DD only for an explicit start date",
+  "milestones": [{"title": "tên mốc", "date": "YYYY-MM-DD"}],
   "status": "todo|doing|blocked|paused|done|cancelled, only when the message says so",
   "cancel_reason": "căn cứ / lý do hủy, with status cancelled",
   "progress": "number 0-100, only when the message gives a percentage",
@@ -1012,13 +1025,13 @@ def _mark(item: WorkItem, day: Optional[str], *fields: str) -> None:
     if not day:
         return
     for field in fields:
-        if (item.moc.get(field) or '') <= day[:10]:
-            item.moc[field] = day[:10]
+        if not newer_than(item, field, day):
+            item.moc[field] = day[:26]
 
 
 def newer_than(item: WorkItem, field: str, day: Optional[str]) -> bool:
     """The item's value of this field was said on a later day than `day` (a file reporting on an earlier day)."""
-    return bool(day) and (item.moc.get(field) or '') > day[:10]
+    return bool(day) and (item.moc.get(field) or '') > day[:26]
 
 
 def _set_status(item: WorkItem, status: Optional[str], today: str) -> None:
@@ -1057,6 +1070,8 @@ def apply_delta(
     reopened: Optional[set[str]] = None,
     ref_days: Optional[dict[str, str]] = None,
     review: Optional[list[dict]] = None,
+    ref_versions: Optional[dict[str, str]] = None,
+    journal: Optional[list[dict]] = None,
 ) -> tuple['ProjectState', set[str]]:
     """Fold one batch's changes into the state. Returns (new state, ids merged away).
 
@@ -1076,51 +1091,41 @@ def apply_delta(
         days = [ref_days[r] for r in refs if ref_days and r in ref_days]
         return max(days) if days else today
 
-    def fresh(item: WorkItem, field: str, day: str) -> bool:
-        # A value the item got on a later day (a newer version of its table, a later message) is not overwritten by
-        # an older message read after it (an edited to-do of 01/12 read again after the 02/12 plan file took KIS back
-        # from "đang làm 40%, hạn 15/12" to "chưa bắt đầu, hạn 01/12"); filerows does the same for files.
-        linked = ('trang_thai', 'tien_do') if field in ('trang_thai', 'tien_do') else (field,)
-        return not any(newer_than(item, f, day) for f in linked)
+    from open_webui.tracker.reducer import apply_patch, merge_items
 
-    for change in delta.cap_nhat:
+    def version_of(refs: list[str]) -> str:
+        versions = [ref_versions[r] for r in refs if ref_versions and r in ref_versions]
+        return max(versions) if versions else day_of(refs)
+
+    def record(entry, item, outcome):
+        if journal is not None:
+            journal.append({
+                'target': item.id if item else None, 'outcome': outcome,
+                'sources': _map_refs(entry.nguon, ref_map),
+                'version': version_of(entry.nguon),
+                'proposal': entry.model_dump(mode='json', exclude_defaults=True),
+            })
+
+    for change in sorted(delta.cap_nhat, key=lambda c: version_of(c.nguon)):
         item = by_id.get(change.id)
         if not item:
-            continue  # unknown id: the LLM invented or garbled it
+            record(change, None, 'unresolved')
+            continue
         day = day_of(change.nguon)
-        if change.ten and normalize_key(change.ten) != normalize_key(item.ten):
-            by_key.pop(normalize_key(item.ten), None)
+        version = version_of(change.nguon)
+        old_key = normalize_key(item.ten)
+        if change.ten and not newer_than(item, 'ten', version):
             item.ten = change.ten
+            _mark(item, version, 'ten')
+            by_key.pop(old_key, None)
             by_key[normalize_key(item.ten)] = item
-        if change.phu_trach is not None and fresh(item, 'phu_trach', day):
-            item.phu_trach = change.phu_trach
-            item.chua_giao = item.chua_giao and not change.phu_trach
-            _mark(item, day, 'phu_trach')
         if (change.trang_thai or '').lower() in CANCELLED:
-            # A message asks to cancel the work: never done by the model; the item waits for a manager (service).
-            delta.huy.append({'id': item.id, 'ly_do': change.ly_do_huy or '', 'nguon': list(change.nguon)})
-        elif change.trang_thai and fresh(item, 'trang_thai', day):
-            _set_status(item, change.trang_thai, day)
-            _mark(item, day, 'trang_thai')
-        if change.tien_do is not None and fresh(item, 'tien_do', day):
-            item.tien_do = change.tien_do
-            _mark(item, day, 'tien_do')
-        if change.han and fresh(item, 'han', day):
-            item.han = due_date(change.han, day) or item.han
-            _mark(item, day, 'han')
-        if change.han_gio and fresh(item, 'han', day):
-            item.han_gio = change.han_gio
-        if not fresh(item, 'vuong_mac', day):
-            pass
-        elif change.vuong_mac is not None:
-            item.vuong_mac = change.vuong_mac or None
-            _mark(item, day, 'vuong_mac')
-        elif change.go_vuong_mac:
-            item.vuong_mac = None
-            _mark(item, day, 'vuong_mac')
-        item.chi_tiet = report_details(item.chi_tiet, day, change.ket_qua, change.tiep_theo, change.phoi_hop, change.dau_ra)
-        item.nguon = _add_sources(item.nguon, _map_refs(change.nguon, ref_map))
-        item.cap_nhat_luc = max(item.cap_nhat_luc or '', day)
+            if not newer_than(item, 'trang_thai', version):
+                delta.huy.append({'id': item.id, 'ly_do': change.ly_do_huy or '', 'nguon': list(change.nguon)})
+        elif change.trang_thai and not newer_than(item, 'trang_thai', version):
+            delta.huy[:] = [h for h in delta.huy if h['id'] != item.id]
+        apply_patch(item, change, day, version, _map_refs(change.nguon, ref_map), owner_mode='replace')
+        record(change, item, 'applied')
 
     merged_away: set[str] = set()
     for merge in delta.gop:
@@ -1131,24 +1136,7 @@ def apply_delta(
             source = by_id.get(source_id)
             if not source or source is target:
                 continue
-            target.nguon = _add_sources(source.nguon, target.nguon)
-            target.chi_tiet = list(dict.fromkeys([*target.chi_tiet, *source.chi_tiet]))[-MAX_DETAILS:]
-            for field in VALUE_FIELDS:
-                if _has_value(source, field) and (
-                    not _has_value(target, field) or (source.moc.get(field) or '') > (target.moc.get(field) or '')
-                ):
-                    setattr(target, field, getattr(source, field))
-                    if source.moc.get(field):
-                        target.moc[field] = source.moc[field]
-                    if field == 'han':
-                        target.han_gio = source.han_gio
-                    elif field == 'trang_thai':
-                        target.hoan_thanh_luc = source.hoan_thanh_luc
-                    elif field == 'phu_trach':
-                        target.phu_trach_links = dict(source.phu_trach_links)
-                        target.phu_trach_ids = list(source.phu_trach_ids)
-                        target.chua_giao = source.chua_giao
-            target.cap_nhat_luc = max(target.cap_nhat_luc or '', source.cap_nhat_luc or '') or None
+            merge_items(target, source)
             merged_away.add(source_id)
             by_id.pop(source_id, None)
             by_key.pop(normalize_key(source.ten), None)
@@ -1157,36 +1145,9 @@ def apply_delta(
     archived_by_name = {normalize_key(e.get('ten') or ''): e for e in archive.values()}
 
     def update(existing: WorkItem, new: 'NewItem', sources: list[str]) -> None:
-        day = day_of(new.nguon)
-        if new.phu_trach and fresh(existing, 'phu_trach', day):
-            if new.event_target and not (new.giao_cho and new.giao_cho.thay_the):
-                existing.phu_trach = list(dict.fromkeys([*existing.phu_trach, *new.phu_trach]))
-            else:
-                existing.phu_trach = new.phu_trach
-            existing.chua_giao = False
-            existing.nhom = new.nhom
-            existing.ben_ngoai = new.ben_ngoai
-            _mark(existing, day, 'phu_trach')
-        if new.trang_thai and fresh(existing, 'trang_thai', day):
-            _set_status(existing, new.trang_thai, day)
-            _mark(existing, day, 'trang_thai')
-        if new.tien_do is not None and fresh(existing, 'tien_do', day):
-            existing.tien_do = new.tien_do
-            _mark(existing, day, 'tien_do')
-        if due_date(new.han, day) and fresh(existing, 'han', day):
-            existing.han = due_date(new.han, day)
-            _mark(existing, day, 'han')
-        if fresh(existing, 'han', day):
-            existing.han_gio = new.han_gio or existing.han_gio
-        if new.vuong_mac and fresh(existing, 'vuong_mac', day):
-            existing.vuong_mac = new.vuong_mac
-            _mark(existing, day, 'vuong_mac')
-        elif new.go_vuong_mac and fresh(existing, 'vuong_mac', day):
-            existing.vuong_mac = None
-            _mark(existing, day, 'vuong_mac')
-        existing.chi_tiet = report_details(existing.chi_tiet, day, new.ket_qua, new.tiep_theo, new.phoi_hop, new.dau_ra)
-        existing.nguon = _add_sources(existing.nguon, sources)
-        existing.cap_nhat_luc = max(existing.cap_nhat_luc or '', day)
+        replace_owner = bool(new.giao_cho and new.giao_cho.thay_the)
+        apply_patch(existing, new, day_of(new.nguon), version_of(new.nguon), sources,
+                    owner_mode='replace' if replace_owner else 'add')
 
     def create(new: 'NewItem', sources: list[str], note: Optional[str] = None) -> WorkItem:
         day = day_of(new.nguon)
@@ -1204,7 +1165,8 @@ def apply_delta(
                 'hoan_thanh_luc': day if new.trang_thai == 'hoan_thanh' else None,
             }
         )
-        _mark(item, day, *(f for f in VALUE_FIELDS if _has_value(item, f)))
+        _mark(item, version_of(new.nguon), *(f for f in VALUE_FIELDS if _has_value(item, f)))
+        apply_patch(item, new, day, version_of(new.nguon), sources, owner_mode='replace')
         state.hang_muc.append(item)
         by_id[item.id] = item
         by_key[normalize_key(item.ten)] = item
@@ -1254,7 +1216,7 @@ def apply_delta(
         return create(new, sources)
 
     targets: dict[str, WorkItem] = {}
-    for new in delta.hang_muc_moi:
+    for new in sorted(delta.hang_muc_moi, key=lambda n: (version_of(n.nguon), bool(n.event_target))):
         if new.event_target:
             item = targets.get(new.event_target)
             if item is None:
@@ -1266,12 +1228,16 @@ def apply_delta(
                         ly_do='Không còn đầu việc gốc đã xác minh',
                         chi_tiet=[new.model_dump_json(exclude_none=True)[:300]],
                     ).model_dump())
+                record(new, None, 'review')
                 continue
             update(item, new, _map_refs(new.nguon, ref_map))
         else:
             item = place(new)
+        record(new, item, 'applied' if item is not None else 'not_materialized')
         if item is not None and new.event_key:
             targets[new.event_key] = item
+        if item is not None and new.trang_thai and new.de_nghi_huy is None and not newer_than(item, 'trang_thai', version_of(new.nguon)):
+            delta.huy[:] = [h for h in delta.huy if h['id'] != item.id]
         if item is not None and new.de_nghi_huy is not None:
             # Asked to be cancelled by a later message of the batch: waits for a manager like any cancel (service).
             delta.huy.append({'id': item.id, 'ly_do': new.de_nghi_huy, 'nguon': list(new.nguon)})
