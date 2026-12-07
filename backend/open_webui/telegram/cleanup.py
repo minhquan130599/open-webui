@@ -1,6 +1,7 @@
 """Auto-delete of the chat history with the users' bots, after the hours the administrator set for everybody
-(telegram.delete_after_hours, default 24; 0 = never). The messages the bot sent and the owner's own messages to it are
-deleted from Telegram, and the local records of them (chat log, message map) are forgotten.
+(telegram.delete_after_hours, default 24; 0 = never). The messages the bot sent are deleted from Telegram (the owner's
+own messages stay: they are not logged for now, bot.DELETE_OWNER_MESSAGES), and the local records of them (chat log,
+message map) are forgotten.
 
 Telegram lets a bot delete a message only while it is younger than 48 hours, so the setting is at most 47 hours and
 this runs every few minutes; a message that got older meanwhile (the app was stopped) cannot be deleted any more
