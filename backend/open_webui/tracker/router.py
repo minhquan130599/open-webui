@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.models.channels import Channels
 from open_webui.models.users import Users
-from open_webui.tracker import media, mywork, reminders, team
+from open_webui.tracker import edits, media, mywork, reminders, team
 from open_webui.tracker.config import ENABLE_PROJECT_TRACKER
 from open_webui.tracker.models import TrackerItemModel, Trackers
 from open_webui.tracker.schema import drop_marked_files, load_state, render_state_markdown
@@ -36,7 +36,7 @@ class TrackerStateResponse(BaseModel):
 
 class ArchiveForm(BaseModel):
     ids: list[str]
-    kind: Literal['dong', 'huy']
+    kind: Literal['dong', 'huy', 'xoa']
 
 
 async def _can_manage(channel, user) -> bool:
@@ -90,9 +90,10 @@ async def _get_managed_channel(channel_id: str, user):
 
 @router.post('/channels/{channel_id}/items/archive')
 async def archive_work_items(channel_id: str, form: ArchiveForm, user=Depends(get_verified_user)):
-    """Close ('dong') or cancel ('huy') work items; they leave the panel, reports and the LLM's view."""
+    """Close ('dong'), cancel ('huy') or delete ('xoa': not real work, left out of reports) work items; they leave the
+    panel and the LLM's view. Logged (tracker.edits)."""
     await _get_managed_channel(channel_id, user)
-    return {'archived': await Trackers.archive_items(channel_id, form.ids, form.kind, user.id)}
+    return {'archived': len(await edits.archive(channel_id, form.ids, form.kind, user=user))}
 
 
 @router.post('/channels/{channel_id}/items/close-done')
@@ -105,13 +106,13 @@ async def close_done_work_items(channel_id: str, user=Depends(get_verified_user)
         if row
         else []
     )
-    return {'archived': await Trackers.archive_items(channel_id, [i for i in done if i], 'dong', user.id)}
+    return {'archived': len(await edits.archive(channel_id, [i for i in done if i], 'dong', user=user))}
 
 
 @router.post('/channels/{channel_id}/items/{item_id}/reopen')
 async def reopen_work_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
     await _get_managed_channel(channel_id, user)
-    if not await Trackers.reopen_item(channel_id, item_id):
+    if not await edits.reopen(channel_id, item_id, user=user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
     return {'status': True}
 
@@ -120,7 +121,7 @@ async def reopen_work_item(channel_id: str, item_id: str, user=Depends(get_verif
 async def confirm_pending_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
     """A work item read without a source message joins the progress (open, nobody assigned yet)."""
     await _get_managed_channel(channel_id, user)
-    result = await Trackers.resolve_pending(channel_id, item_id, True, user.id)
+    result = await edits.resolve_pending(channel_id, item_id, True, user=user)
     if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
     return {'status': True, 'id': result}
@@ -130,7 +131,7 @@ async def confirm_pending_item(channel_id: str, item_id: str, user=Depends(get_v
 async def cancel_pending_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
     """Confirm a message's request to cancel: the waiting item is archived as cancelled, as cancelling by hand is."""
     await _get_managed_channel(channel_id, user)
-    if not await Trackers.cancel_pending(channel_id, item_id, user.id):
+    if not await edits.cancel_pending(channel_id, item_id, user=user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
     return {'status': True}
 
@@ -138,7 +139,7 @@ async def cancel_pending_item(channel_id: str, item_id: str, user=Depends(get_ve
 @router.delete('/channels/{channel_id}/pending/{item_id}')
 async def delete_pending_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
     await _get_managed_channel(channel_id, user)
-    if await Trackers.resolve_pending(channel_id, item_id, False, user.id) is None:
+    if await edits.resolve_pending(channel_id, item_id, False, user=user) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
     return {'status': True}
 
@@ -152,7 +153,7 @@ class PendingManyForm(BaseModel):
 async def resolve_pending_items(channel_id: str, form: PendingManyForm, user=Depends(get_verified_user)):
     """Add several waiting items to the progress at once, or delete them (a file's planned steps)."""
     await _get_managed_channel(channel_id, user)
-    done = [i for i in form.ids if await Trackers.resolve_pending(channel_id, i, form.confirm, user.id) is not None]
+    done = [i for i in form.ids if await edits.resolve_pending(channel_id, i, form.confirm, user=user) is not None]
     return {'status': True, 'count': len(done)}
 
 
@@ -162,27 +163,76 @@ class DueForm(BaseModel):
 
 @router.post('/channels/{channel_id}/items/{item_id}/due')
 async def set_work_item_due(channel_id: str, item_id: str, form: DueForm, user=Depends(get_verified_user)):
-    """Set an item's due date by hand (an open item, or one still waiting for confirmation)."""
-    import datetime as dt
-
+    """Set an item's due date by hand (an open item, or one still waiting for confirmation). Logged."""
     await _get_managed_channel(channel_id, user)
-    due = (form.han or '').strip() or None
-    if due:
-        try:
-            due = dt.date.fromisoformat(due).isoformat()
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Ngày không hợp lệ (YYYY-MM-DD)')
+    return await _edit(channel_id, item_id, {'han': form.han}, user)
 
-    def change(state) -> bool:
-        for entry in [*state.hang_muc, *state.cho_xac_nhan]:
-            if entry.id == item_id:
-                entry.han = due
-                return True
-        return False
 
-    if not await Trackers.edit_state(channel_id, change):
+async def _edit(channel_id: str, item_id: str, fields: dict, user) -> dict:
+    try:
+        if 'phu_trach' not in fields:
+            fields = edits.clean_fields(fields)
+        edit = await edits.edit_item(channel_id, item_id, fields, user=user)
+    except edits.EditError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+    except LookupError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
-    return {'status': True}
+    return {'status': True, 'edit': edit}
+
+
+class ItemEditForm(BaseModel):
+    ten: Optional[str] = None
+    han: Optional[str] = None
+    han_gio: Optional[str] = None
+    trang_thai: Optional[str] = None
+    tien_do: Optional[int] = None
+    vuong_mac: Optional[str] = None
+    phu_trach_ids: Optional[list[str]] = None  # owners as accounts
+
+
+@router.post('/channels/{channel_id}/items/{item_id}/edit')
+async def edit_work_item(channel_id: str, item_id: str, form: ItemEditForm, user=Depends(get_verified_user)):
+    """Change an item's fields by hand (only the fields sent). Logged and kept through later runs and rebuilds; a
+    message sent later that says otherwise still wins."""
+    await _get_managed_channel(channel_id, user)
+    given = form.model_dump(exclude_unset=True)
+    try:
+        fields = edits.clean_fields(given)
+        if 'phu_trach_ids' in given:
+            fields.update(await edits.owner_fields(channel_id, given['phu_trach_ids'] or []))
+    except edits.EditError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+    return await _edit(channel_id, item_id, fields, user)
+
+
+class ItemAddForm(ItemEditForm):
+    ten: str
+    chi_tiet: Optional[list[str]] = None
+
+
+@router.post('/channels/{channel_id}/items')
+async def add_work_item(channel_id: str, form: ItemAddForm, user=Depends(get_verified_user)):
+    """Add a work item by hand. Logged; made again by every rebuild."""
+    await _get_managed_channel(channel_id, user)
+    given = form.model_dump(exclude_unset=True)
+    try:
+        fields = edits.clean_fields(given)
+        if given.get('phu_trach_ids'):
+            fields.update(await edits.owner_fields(channel_id, given['phu_trach_ids']))
+        fields['chi_tiet'] = [str(d)[:300] for d in given.get('chi_tiet') or []][:4]
+        edit = await edits.add_item(channel_id, fields, user=user)
+    except edits.EditError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+    except LookupError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    return {'status': True, 'id': edit['item_id'], 'edit': edit}
+
+
+@router.get('/channels/{channel_id}/edits')
+async def get_work_item_edits(channel_id: str, item_id: Optional[str] = None, user=Depends(get_verified_user)):
+    """The changes people made by hand, newest first: all of the channel's, or one item's."""
+    await _get_readable_channel(channel_id, user)
+    return list(reversed(await edits.history(channel_id, item_id=item_id)))
 
 
 class FileMarkForm(BaseModel):
@@ -295,9 +345,14 @@ async def set_channel_left_out(channel_id: str, form: IdsForm, user=Depends(get_
 @router.post('/channels/{channel_id}/items/{item_id}/assign')
 async def assign_work_item(channel_id: str, item_id: str, form: AssignForm, user=Depends(get_verified_user)):
     await _get_managed_channel(channel_id, user)
-    if not await team.assign_item(channel_id, item_id, form.user_ids, form.remember):
+    try:
+        fields = await edits.owner_fields(channel_id, form.user_ids)
+    except edits.EditError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
-    return {'status': True}
+    result = await _edit(channel_id, item_id, fields, user)
+    if form.remember and len(fields['phu_trach_ids']) == 1:
+        await team.remember_alias(channel_id, form.remember, fields['phu_trach_ids'][0])
+    return result
 
 
 @router.delete('/channels/{channel_id}/aliases/{name}')

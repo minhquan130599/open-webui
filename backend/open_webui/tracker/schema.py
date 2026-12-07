@@ -1186,7 +1186,7 @@ def apply_delta(
     def closed_note(entry: dict, how: str) -> str:
         when = entry.get('archived_at')
         day = datetime.datetime.fromtimestamp(when / 1e9).strftime('%d/%m/%Y') if when else '?'
-        kind = 'hủy' if entry.get('archive_kind') == 'huy' else 'đóng'
+        kind = 'hủy' if entry.get('archive_kind') in ('huy', 'xoa') else 'đóng'
         return f'{how} việc đã {kind} ngày {day}: {entry.get("ten")}'
 
     def after_closing(entry: dict) -> bool:
@@ -1417,7 +1417,7 @@ def state_for_prompt(
             day = datetime.datetime.fromtimestamp(when / 1e9).strftime('%Y-%m-%d') if when else '-'
             lines.append(
                 f'- #{entry.get("id")} | {entry.get("ten")} | {", ".join(entry.get("phu_trach") or []) or "-"} | '
-                f'{"hủy" if entry.get("archive_kind") == "huy" else "đóng"} {day}'
+                f'{"hủy" if entry.get("archive_kind") in ("huy", "xoa") else "đóng"} {day}'
                 + (f' | {origins[entry["id"]]}' if entry.get('id') in origins else '')
             )
     for title, entries, fmt in (

@@ -210,14 +210,21 @@ async def assign_item(channel_id: str, item_id: str, user_ids: list[str], rememb
 
     if not await Trackers.edit_state(channel_id, change):
         return False
-    # Remembered only for a name nobody in the channel shares: "Trà My" when two members are called Trà My would
-    # send every later "Trà My" to one of them.
-    if remember and len(chosen) == 1 and normalize_key(remember) and not await _shared_name(channel_id, remember):
+    if remember and len(chosen) == 1:
+        await remember_alias(channel_id, remember, chosen[0])
+    return True
 
-        def alias(config):
-            config['bi_danh'][normalize_key(remember)] = chosen[0]
 
-        await channel_config.update(channel_id, alias)
+async def remember_alias(channel_id: str, name: str, user_id: str) -> bool:
+    """That name means this account in the channel from now on. Remembered only for a name nobody in the channel
+    shares: "Trà My" when two members are called Trà My would send every later "Trà My" to one of them."""
+    if not normalize_key(name) or await _shared_name(channel_id, name):
+        return False
+
+    def alias(config):
+        config['bi_danh'][normalize_key(name)] = user_id
+
+    await channel_config.update(channel_id, alias)
     return True
 
 

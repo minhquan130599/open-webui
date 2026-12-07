@@ -1,0 +1,474 @@
+"""Changes people make to a channel's progress by hand (the progress panel, or the AI in the main chat): kept as a log,
+applied to the state, and applied again whenever the tracker recomputes the state, so no run or rebuild loses them.
+
+The log is a tracker_item row per edit (source_type 'edit', id 'edit:<uuid>'), like the channel's settings ("cfg:"):
+a rebuild only drops the 'message_batch' rows, so the log outlives it.
+
+    data = {
+        'action':   'sua' (change fields) | 'them' (add an item) | 'dong' | 'huy' | 'xoa' | 'mo_lai'
+                    | 'duyet_cho' (a waiting entry joins the progress) | 'bo_cho' (a waiting entry deleted)
+                    | 'huy_cho' (a request to cancel confirmed) | 'sua_cho' (a waiting entry changed: not replayed),
+        'item_id':  the item's id when edited,
+        'fields':   {field: new value} (sua, them; duyet_cho: the item it became),
+        'before':   {field: old value},
+        'item_ref': {'ten': name, 'nguon': sources} of the item when edited, to find it again after a rebuild,
+        'user_id', 'user_name', 'via': 'ui' | 'chat', 'chat_id', 'day': YYYY-MM-DD (tracker timezone),
+        'notice_id': the message announcing it in the channel, if any,
+    }
+
+A later message wins over an edit: when the log is applied again, a field is left as the tracker read it when a
+message sent after the edit is among the sources of that value (WorkItem.bang_chung); a message sent before the edit
+never undoes it. An edit whose item cannot be found again (a rebuild read the work differently) waits for a manager.
+"""
+
+import logging
+import time
+import uuid
+from typing import Optional
+
+from sqlalchemy import select
+
+from open_webui.internal.db import get_async_db_context
+from open_webui.models.messages import Message
+from open_webui.tracker.models import TrackerItem
+from open_webui.tracker.schema import (
+    PendingItem,
+    ProjectState,
+    VALUE_FIELDS,
+    WorkItem,
+    _mark,
+    _set_status,
+    load_state,
+    new_item_id,
+    normalize_key,
+)
+
+log = logging.getLogger(__name__)
+
+SOURCE_TYPE = 'edit'
+# Fields a person can change by hand; phu_trach comes with the accounts it was given to.
+FIELDS = ('ten', 'han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'phu_trach')
+LINKED = {'trang_thai': ('trang_thai', 'tien_do'), 'tien_do': ('trang_thai', 'tien_do'), 'han_gio': ('han',)}
+ACTIONS = ('sua', 'sua_cho', 'them', 'dong', 'huy', 'xoa', 'mo_lai', 'duyet_cho', 'bo_cho', 'huy_cho')
+LABELS = {'ten': 'tên', 'han': 'hạn', 'han_gio': 'giờ', 'trang_thai': 'trạng thái', 'tien_do': 'tiến độ',
+          'vuong_mac': 'vướng mắc', 'phu_trach': 'người phụ trách'}
+STATUS_WORDS = {'chua_bat_dau': 'chưa bắt đầu', 'dang_lam': 'đang làm', 'bi_chan': 'bị chặn', 'tam_dung': 'tạm dừng',
+                'hoan_thanh': 'hoàn thành'}
+ACTION_WORDS = {'them': 'thêm việc', 'dong': 'đóng việc', 'huy': 'hủy việc', 'xoa': 'xóa việc', 'mo_lai': 'mở lại việc',
+                'duyet_cho': 'đưa vào tiến độ việc chờ duyệt', 'bo_cho': 'bỏ việc chờ duyệt',
+                'huy_cho': 'xác nhận hủy việc chờ duyệt'}
+
+
+def today() -> str:
+    from open_webui.tracker.config import TRACKER_TIMEZONE
+    from open_webui.tracker.prompts import format_time, get_tz
+
+    return format_time(time.time_ns(), get_tz(TRACKER_TIMEZONE))[:10]
+
+
+def item_ref(item) -> dict:
+    return {'ten': item.ten, 'nguon': list(item.nguon if isinstance(item, WorkItem) else item.tin_lien_quan or item.nguon)}
+
+
+def _shown(field: str, value) -> str:
+    if value in (None, '', []):
+        return '(trống)'
+    if field == 'trang_thai':
+        return STATUS_WORDS.get(value, str(value))
+    if field == 'tien_do':
+        return f'{value}%'
+    if field == 'phu_trach':
+        return ', '.join(value)
+    if field == 'han':
+        parts = str(value).split('-')
+        return f'{parts[2]}/{parts[1]}/{parts[0]}' if len(parts) == 3 else str(value)
+    return str(value)
+
+
+def describe(edit: dict) -> str:
+    """One line for people: what was changed, on which work."""
+    name = (edit.get('item_ref') or {}).get('ten') or (edit.get('fields') or {}).get('ten') or ''
+    action = edit.get('action')
+    if action in ('sua', 'sua_cho'):
+        before, after = edit.get('before') or {}, edit.get('fields') or {}
+        changes = [f'{LABELS.get(f, f)} {_shown(f, before.get(f))} → {_shown(f, v)}'
+                   for f, v in after.items() if f in LABELS and f not in ('phu_trach_ids', 'phu_trach_links')]
+        return f'sửa «{name}»: ' + '; '.join(changes)
+    return f'{ACTION_WORDS.get(action, action)} «{name}»'
+
+
+async def record(
+    channel_id: str, action: str, *, user_id: str, user_name: str = '', item_id: Optional[str] = None,
+    fields: Optional[dict] = None, before: Optional[dict] = None, ref: Optional[dict] = None, via: str = 'ui',
+    chat_id: Optional[str] = None, edit_id: Optional[str] = None,
+) -> dict:
+    """Keep one edit in the log; returns it (with its id and time). edit_id: the id the values were already marked
+    with (WorkItem.bang_chung), when they were written before the edit was logged."""
+    now = time.time_ns()
+    edit = {
+        'id': edit_id or f'edit:{uuid.uuid4()}', 'action': action, 'item_id': item_id, 'fields': fields or {}, 'before': before or {},
+        'item_ref': ref or {}, 'user_id': user_id, 'user_name': user_name, 'via': via, 'chat_id': chat_id,
+        'day': today(), 'created_at': now,
+    }
+    async with get_async_db_context() as db:
+        db.add(TrackerItem(
+            id=edit['id'], channel_id=channel_id, source_type=SOURCE_TYPE, source_ids=[item_id] if item_id else [],
+            period_start=now, period_end=now, summary=describe(edit), data=edit, created_at=now,
+        ))
+        await db.commit()
+    log.info('Tracker: %s (%s) %s in %s', user_name or user_id, via, describe(edit), channel_id)
+    return edit
+
+
+async def set_notice(edit_id: str, message_id: str) -> None:
+    async with get_async_db_context() as db:
+        row = await db.get(TrackerItem, edit_id)
+        if row is not None:
+            row.data = {**(row.data or {}), 'notice_id': message_id}
+            await db.commit()
+
+
+async def history(channel_id: str, item_id: Optional[str] = None, since: int = 0, limit: int = 500) -> list[dict]:
+    """The channel's edits, oldest first (item_id: only those about this item)."""
+    async with get_async_db_context() as db:
+        query = select(TrackerItem).where(
+            TrackerItem.channel_id == channel_id, TrackerItem.source_type == SOURCE_TYPE, TrackerItem.created_at > since
+        ).order_by(TrackerItem.created_at).limit(limit)
+        rows = (await db.execute(query)).scalars().all()
+    edits = [{**(r.data or {}), 'id': r.id, 'created_at': r.created_at, 'text': r.summary} for r in rows]
+    return [e for e in edits if not item_id or e.get('item_id') == item_id]
+
+
+def _sources(entry) -> set[str]:
+    values = entry.nguon if isinstance(entry, WorkItem) else entry.get('nguon') or []
+    return {s for s in values if str(s).startswith(('msg:', 'file:', 'table:'))}
+
+
+def locate(state: ProjectState, edit: dict) -> Optional[WorkItem]:
+    """The open item an edit is about: by its id, else (a rebuild gave the work a new id) the one item with the same
+    name that shares a message or file row with it, else the one item with that name, else the one item sharing a
+    source. Several candidates and nothing to tell them apart: None (one message often gives several pieces of work,
+    an edit of one must not land on another). Only sources and names are compared, never what the words mean."""
+    wanted = edit.get('item_id')
+    for item in state.hang_muc:
+        if wanted and item.id == wanted:
+            return item
+    ref = edit.get('item_ref') or {}
+    sources = set(s for s in ref.get('nguon') or [] if str(s).startswith(('msg:', 'file:', 'table:')))
+    name = normalize_key(ref.get('ten') or '')
+    named = [i for i in state.hang_muc if name and normalize_key(i.ten) == name]
+    sharing = [i for i in state.hang_muc if sources & _sources(i)]
+    for group in ([i for i in named if i in sharing], named, sharing):
+        if len(group) == 1:
+            return group[0]
+        if len(group) > 1:
+            return None
+    return None
+
+
+def _later_message(item: WorkItem, field: str, edit: dict, msg_times: dict[str, int]) -> bool:
+    """A message sent after the edit is a source of the item's value of this field (or of a field read with it)."""
+    for linked in LINKED.get(field, (field,)):
+        for source in item.bang_chung.get(linked) or []:
+            if str(source).startswith('msg:') and msg_times.get(source[4:], 0) > (edit.get('created_at') or 0):
+                return True
+    return False
+
+
+def set_fields(item: WorkItem, fields: dict, day: str, source: str, edit: Optional[dict] = None,
+               msg_times: Optional[dict] = None) -> list[str]:
+    """Write the edited fields on the item (each marked as said on the edit's day, its source the edit). With edit and
+    msg_times (applying the log again), a field a later message changed keeps the message's value. Returns the fields
+    written."""
+    written = []
+    for field, value in fields.items():
+        if field not in FIELDS:
+            continue
+        if edit is not None and _later_message(item, field, edit, msg_times or {}):
+            continue
+        if field == 'trang_thai':
+            _set_status(item, value, day)
+        elif field == 'phu_trach':
+            item.phu_trach = list(value or [])
+            item.phu_trach_ids = list(fields.get('phu_trach_ids') or [])
+            item.phu_trach_links = dict(fields.get('phu_trach_links') or {})
+            item.chua_giao = not item.phu_trach
+            item.nhom, item.ben_ngoai, item.doi_nhom = None, [], []
+        else:
+            setattr(item, field, value)
+        if field == 'han':
+            item.han_gio = fields.get('han_gio')
+        mark = 'han' if field == 'han_gio' else field
+        if mark in VALUE_FIELDS or mark == 'ten':
+            _mark(item, day, mark, sources=[source])
+        written.append(field)
+    if written:
+        item.cap_nhat_luc = max(item.cap_nhat_luc or '', day)
+    return written
+
+
+def new_item(fields: dict, day: str, source: str, item_id: Optional[str] = None) -> WorkItem:
+    item = WorkItem(id=item_id or new_item_id(), ten=str(fields.get('ten') or '').strip(), nguon=[source], tao_luc=day,
+                    cap_nhat_luc=day, trang_thai='chua_bat_dau', chua_giao=True)
+    set_fields(item, {k: v for k, v in fields.items() if k != 'ten'}, day, source)
+    item.chi_tiet = [*(fields.get('chi_tiet') or [])][:4]
+    return item
+
+
+def apply(state: ProjectState, edit: dict, msg_times: dict[str, int], archived_ids: set[str]) -> Optional[bool]:
+    """Apply one logged edit again to a recomputed state. True: applied; False: nothing to do (already so, or a later
+    message said otherwise); None: its work could not be found (the caller lets a manager see it)."""
+    action, day, source = edit.get('action'), edit.get('day') or today(), edit.get('id') or ''
+    fields = dict(edit.get('fields') or {})
+    if action in ('them', 'duyet_cho'):
+        if action == 'duyet_cho':
+            # The waiting entry it came from is read again by a rebuild: it leaves the waiting list again.
+            sources = set((edit.get('item_ref') or {}).get('nguon') or [])
+            name = normalize_key((edit.get('item_ref') or {}).get('ten') or '')
+            state.cho_xac_nhan = [p for p in state.cho_xac_nhan
+                                  if not (sources & set(p.tin_lien_quan) or (name and normalize_key(p.ten) == name))]
+            if locate(state, {'item_ref': {'ten': fields.get('ten'), 'nguon': list(sources)}}) is not None:
+                return False  # the messages made it an item this time
+        item_id = edit.get('item_id')
+        if item_id in archived_ids or any(i.id == item_id for i in state.hang_muc):
+            return False
+        item = new_item(fields, day, source, item_id)
+        if action == 'duyet_cho':  # its messages stay its sources, as when it was confirmed
+            item.nguon = list(dict.fromkeys([*((edit.get('item_ref') or {}).get('nguon') or []), source]))
+        state.hang_muc.append(item)
+        return True
+    if action in ('bo_cho', 'huy_cho'):
+        sources = set((edit.get('item_ref') or {}).get('nguon') or [])
+        name = normalize_key((edit.get('item_ref') or {}).get('ten') or '')
+        before = len(state.cho_xac_nhan)
+        state.cho_xac_nhan = [p for p in state.cho_xac_nhan
+                              if not (sources & set(p.tin_lien_quan) or (name and normalize_key(p.ten) == name))]
+        return len(state.cho_xac_nhan) != before
+    if action != 'sua':
+        return False  # closing, cancelling, deleting and reopening live in the archive, which every run keeps
+    if edit.get('item_id') in archived_ids:
+        return False  # the work was closed or cancelled since
+    item = locate(state, edit)
+    if item is None:
+        return None
+    return bool(set_fields(item, fields, day, source, edit, msg_times))
+
+
+def _unmatched_entry(edit: dict) -> dict:
+    ref = edit.get('item_ref') or {}
+    return PendingItem(
+        id=new_item_id(), ten=f'Sửa tay chưa áp lại được: {ref.get("ten") or ""}'[:200], chua_giao=True,
+        tao_luc=edit.get('day'), cap_nhat_luc=today(), tin_lien_quan=[s for s in ref.get('nguon') or [] if str(s).startswith('msg:')],
+        ly_do=f'{edit.get("user_name") or "Người dùng"} đã {describe(edit)} ({edit.get("day")}); sau khi tổng hợp lại không '
+              'tìm thấy việc này, hãy sửa lại bằng tay.',
+    ).model_dump()
+
+
+async def replay(channel_id: str, state: dict, archive: Optional[list], since: int = 0) -> dict:
+    """The state with the channel's edits made after `since` (ns) applied again, oldest first."""
+    edits = await history(channel_id, since=since, limit=5000)
+    if not edits or not state:
+        return state
+    loaded = load_state(state)
+    archived_ids = {e.get('id') for e in archive or [] if e.get('id')}
+    ids = {s[4:] for i in loaded.hang_muc for values in i.bang_chung.values() for s in values if str(s).startswith('msg:')}
+    msg_times: dict[str, int] = {}
+    if ids:
+        async with get_async_db_context() as db:
+            rows = (await db.execute(select(Message.id, Message.created_at).where(Message.id.in_(list(ids))))).all()
+        msg_times = {r.id: r.created_at for r in rows}
+    unmatched = []
+    for edit in edits:
+        try:
+            if apply(loaded, edit, msg_times, archived_ids) is None:
+                unmatched.append(_unmatched_entry(edit))
+        except Exception as error:  # one bad entry never blocks the run
+            log.warning('Tracker: edit %s could not be applied again in %s: %s', edit.get('id'), channel_id, error)
+    result = {**state, **loaded.model_dump()}
+    if unmatched:
+        known = {p.get('ten') for p in result.get('cho_xac_nhan') or []}
+        result['cho_xac_nhan'] = [*(result.get('cho_xac_nhan') or []), *[u for u in unmatched if u['ten'] not in known]]
+    return result
+
+
+# ---- Edits made now (the progress panel, the AI's tool): applied to the stored state, then logged. ----
+
+class EditError(ValueError):
+    """An edit that cannot be made (a bad value, nothing to change): the message is shown to the person."""
+
+
+def clean_fields(fields: dict) -> dict:
+    """The editable fields with their values checked (a date, a status, a percentage); raises EditError. Owners are
+    given as accounts (owner_fields), not here."""
+    import datetime as dt
+
+    from open_webui.tracker.schema import STATUSES, clean_time
+
+    out = {}
+    for field, value in (fields or {}).items():
+        if field not in FIELDS or field == 'phu_trach':
+            continue
+        if field == 'ten':
+            value = ' '.join(str(value or '').split())[:300]
+            if not value:
+                raise EditError('Tên việc không được để trống')
+        elif field == 'han':
+            value = str(value or '').strip() or None
+            if value:
+                try:
+                    value = dt.date.fromisoformat(value).isoformat()
+                except ValueError:
+                    raise EditError('Ngày không hợp lệ (YYYY-MM-DD)')
+        elif field == 'han_gio':
+            value = clean_time(value) if value else None
+        elif field == 'trang_thai':
+            value = WorkItem._status(value) if value else None
+            if value not in STATUSES:
+                raise EditError('Trạng thái không hợp lệ')
+        elif field == 'tien_do':
+            if value in (None, ''):
+                value = None
+            else:
+                try:
+                    value = int(value)
+                except (TypeError, ValueError):
+                    raise EditError('Tiến độ phải là số từ 0 đến 100')
+                if not 0 <= value <= 100:
+                    raise EditError('Tiến độ phải là số từ 0 đến 100')
+        elif field == 'vuong_mac':
+            value = ' '.join(str(value or '').split())[:300] or None
+        out[field] = value
+    return out
+
+
+async def owner_fields(channel_id: str, user_ids: list[str]) -> dict:
+    """Owners given as accounts: the names shown for them in the channel, their ids and links."""
+    from open_webui.tracker.team import _names
+
+    names = await _names(user_ids, channel_id)
+    chosen = [i for i in user_ids if i in names]
+    if user_ids and not chosen:
+        raise EditError('Không tìm thấy người được chọn')
+    return {'phu_trach': [names[i] for i in chosen], 'phu_trach_ids': chosen,
+            'phu_trach_links': {names[i]: i for i in chosen}}
+
+
+async def edit_item(channel_id: str, item_id: str, fields: dict, *, user, via: str = 'ui',
+                    chat_id: Optional[str] = None) -> Optional[dict]:
+    """Change fields of an open item, or of a waiting entry (logged as 'sua_cho', not applied again: a waiting list is
+    read again by a rebuild). Returns the logged edit, None when nothing changed; raises EditError / LookupError."""
+    from open_webui.tracker.models import Trackers
+
+    if not any(f in FIELDS for f in fields or {}):
+        raise EditError('Không có gì để sửa')
+    day, source, found = today(), f'edit:{uuid.uuid4()}', {}
+
+    def change(state) -> bool:
+        for item in state.hang_muc:
+            if item.id == item_id:
+                before = {f: getattr(item, f) for f in fields if f in FIELDS}
+                changed = {f: v for f, v in fields.items() if f not in FIELDS or before.get(f) != v}
+                found.update(before=before, ref=item_ref(item), fields=changed)
+                if not any(f in FIELDS for f in changed):
+                    return False
+                set_fields(item, changed, day, source)
+                return True
+        for entry in state.cho_xac_nhan:
+            if entry.id == item_id:
+                found.update(pending=True, before={f: getattr(entry, f, None) for f in fields if f in FIELDS},
+                             ref=item_ref(entry), fields=dict(fields))
+                for f, v in fields.items():
+                    if f in FIELDS:
+                        setattr(entry, f, v)
+                return True
+        found['missing'] = True
+        return False
+
+    if not await Trackers.edit_state(channel_id, change):
+        if not found or found.get('missing'):
+            raise LookupError('item')
+        return None
+    return await record(
+        channel_id, 'sua_cho' if found.get('pending') else 'sua', user_id=user.id, user_name=user.name or '',
+        item_id=item_id, fields=found['fields'], before=found['before'], ref=found['ref'], via=via, chat_id=chat_id,
+        edit_id=source,
+    )
+
+
+async def add_item(channel_id: str, fields: dict, *, user, via: str = 'ui', chat_id: Optional[str] = None) -> dict:
+    """A work item added by hand (no message says it): kept, and made again by every rebuild."""
+    from open_webui.tracker.models import Trackers
+
+    if not str(fields.get('ten') or '').strip():
+        raise EditError('Tên việc không được để trống')
+    day, source = today(), f'edit:{uuid.uuid4()}'
+    item = new_item(fields, day, source)
+
+    def change(state) -> bool:
+        state.hang_muc.append(item)
+        return True
+
+    if not await Trackers.edit_state(channel_id, change):
+        raise LookupError('tracker')
+    kept = {k: v for k, v in fields.items() if k in FIELDS or k in ('phu_trach_ids', 'phu_trach_links', 'chi_tiet')}
+    return await record(channel_id, 'them', user_id=user.id, user_name=user.name or '', item_id=item.id, fields=kept,
+                        ref=item_ref(item), via=via, chat_id=chat_id, edit_id=source)
+
+
+async def archive(channel_id: str, item_ids: list[str], kind: str, *, user, via: str = 'ui',
+                  chat_id: Optional[str] = None) -> list[dict]:
+    """Close ('dong'), cancel ('huy') or delete ('xoa': not real work, left out of reports) open items."""
+    from open_webui.tracker.models import Trackers
+
+    row = await Trackers.get_state(channel_id)
+    items = {i.id: i for i in load_state(row.state if row else None).hang_muc}
+    if not await Trackers.archive_items(channel_id, item_ids, kind, user.id):
+        return []
+    row = await Trackers.get_state(channel_id)
+    archived = {e.get('id') for e in (row.archive if row else None) or []}
+    return [await record(channel_id, kind, user_id=user.id, user_name=user.name or '', item_id=i,
+                         ref=item_ref(items[i]), via=via, chat_id=chat_id)
+            for i in dict.fromkeys(item_ids) if i in items and i in archived]
+
+
+async def reopen(channel_id: str, item_id: str, *, user, via: str = 'ui', chat_id: Optional[str] = None) -> Optional[dict]:
+    from open_webui.tracker.models import Trackers
+
+    row = await Trackers.get_state(channel_id)
+    entry = next((e for e in (row.archive if row else None) or [] if e.get('id') == item_id), None)
+    if entry is None or not await Trackers.reopen_item(channel_id, item_id):
+        return None
+    return await record(channel_id, 'mo_lai', user_id=user.id, user_name=user.name or '', item_id=item_id,
+                        ref={'ten': entry.get('ten'), 'nguon': entry.get('nguon') or []}, via=via, chat_id=chat_id)
+
+
+async def cancel_pending(channel_id: str, item_id: str, *, user, via: str = 'ui', chat_id: Optional[str] = None) -> bool:
+    """A message's request to cancel, confirmed: the waiting entry goes to the archive as cancelled. Logged as
+    'huy_cho', so a rebuild that reads the request again leaves it out of the waiting list."""
+    from open_webui.tracker.models import Trackers
+
+    row = await Trackers.get_state(channel_id)
+    entry = next((p for p in load_state(row.state if row else None).cho_xac_nhan if p.id == item_id), None)
+    if entry is None or not await Trackers.cancel_pending(channel_id, item_id, user.id):
+        return False
+    await record(channel_id, 'huy_cho', user_id=user.id, user_name=user.name or '', item_id=item_id,
+                 ref=item_ref(entry), via=via, chat_id=chat_id)
+    return True
+
+
+async def resolve_pending(channel_id: str, item_id: str, confirm: bool, *, user, via: str = 'ui',
+                          chat_id: Optional[str] = None) -> Optional[str]:
+    """A waiting entry joins the progress (confirm) or is deleted; logged, so a rebuild (which reads the waiting list
+    again) does the same. Returns the new item's id ('' when deleted), None when it is not waiting."""
+    from open_webui.tracker.models import Trackers
+
+    row = await Trackers.get_state(channel_id)
+    entry = next((p for p in load_state(row.state if row else None).cho_xac_nhan if p.id == item_id), None)
+    result = await Trackers.resolve_pending(channel_id, item_id, confirm, user.id)
+    if result is None or entry is None:
+        return result
+    fields = {f: getattr(entry, f) for f in ('ten', 'han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'phu_trach')
+              if getattr(entry, f, None) not in (None, '', [])}
+    await record(channel_id, 'duyet_cho' if confirm else 'bo_cho', user_id=user.id, user_name=user.name or '',
+                 item_id=result or item_id, fields=fields if confirm else {}, ref=item_ref(entry), via=via, chat_id=chat_id)
+    return result

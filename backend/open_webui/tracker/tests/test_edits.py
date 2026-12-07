@@ -1,0 +1,155 @@
+"""Changes made by hand are logged and survive what the tracker recomputes: a run computing while the edit was made,
+a rebuild reading the channel again from the first message. A message sent after an edit still wins; one sent before
+never undoes it. Uses the test database (never W's)."""
+import time
+import uuid
+
+import pytest
+import pytest_asyncio
+
+from open_webui.tracker import edits, llm, service
+from open_webui.tracker.schema import StateDelta
+
+
+@pytest_asyncio.fixture(loop_scope='module')
+async def owner():
+    from open_webui.models.users import Users
+
+    return await Users.insert_new_user(str(uuid.uuid4()), 'Lan', f'{uuid.uuid4().hex}@test.local', role='admin')
+
+
+async def _channel(user):
+    from open_webui.models.channels import Channels, CreateChannelForm
+
+    return await Channels.insert_new_channel(CreateChannelForm(name=f'ed-{uuid.uuid4().hex[:6]}'), user.id)
+
+
+async def _post(channel_id: str, user_id: str, content: str):
+    from open_webui.models.messages import MessageForm, Messages
+    from open_webui.tracker.models import Trackers
+
+    message = await Messages.insert_new_message(MessageForm(content=content), channel_id, user_id)
+    await Trackers.mark_dirty(channel_id)
+    time.sleep(0.002)
+    return message
+
+
+async def _run(channel_id: str, answer, monkeypatch):
+    from open_webui.tracker.models import Trackers
+
+    async def update(messages, **kwargs):
+        value = answer() if callable(answer) else answer
+        if hasattr(value, '__await__'):
+            value = await value
+        return StateDelta.model_validate(value)
+
+    async def check(*args, **kwargs):  # the check's questions: everything confirmed
+        return []
+
+    monkeypatch.setattr(llm, 'generate_state_update', update)
+    monkeypatch.setattr(service.check, 'check_delta', check)
+    claimed = await Trackers.claim_due(now=time.time_ns(), batch_size=1000, idle_ns=0, lease_ns=60 * 10**9, max_active=10)
+    for c in claimed:
+        if c[0] == channel_id:
+            await service.process_channel(*c)
+
+
+async def _items(channel_id: str) -> dict:
+    from open_webui.tracker.models import Trackers
+
+    row = await Trackers.get_state(channel_id)
+    return {i['ten']: i for i in row.state['hang_muc']}
+
+
+@pytest.mark.asyncio(loop_scope='module')
+async def test_an_edit_made_while_a_run_computes_is_kept(owner, monkeypatch):
+    channel = await _channel(owner)
+    await _post(channel.id, owner.id, 'Việc A hạn 10/12')
+    await _run(channel.id, {'hang_muc_moi': [{'ten': 'Việc A', 'han': '2026-12-10', 'nguon': ['m1']}]}, monkeypatch)
+    item = (await _items(channel.id))['Việc A']
+
+    await _post(channel.id, owner.id, 'Việc A đã làm 50%')
+
+    async def second():
+        # The owner moves the deadline while the run is reading.
+        await edits.edit_item(channel.id, item['id'], {'han': '2026-12-20'}, user=owner)
+        return {'cap_nhat': [{'id': item['id'], 'tien_do': 50, 'nguon': ['m1']}]}
+
+    await _run(channel.id, second, monkeypatch)
+    after = (await _items(channel.id))['Việc A']
+    assert (after['han'], after['tien_do']) == ('2026-12-20', 50)
+    log = await edits.history(channel.id)
+    assert [(e['action'], e['fields'], e['before']) for e in log] == [('sua', {'han': '2026-12-20'}, {'han': '2026-12-10'})]
+    assert after['bang_chung']['han'] == [log[0]['id']]
+
+
+@pytest.mark.asyncio(loop_scope='module')
+async def test_a_rebuild_keeps_edits_and_added_work_but_a_later_message_wins(owner, monkeypatch):
+    from open_webui.tracker import files_admin
+
+    channel = await _channel(owner)
+    await _post(channel.id, owner.id, 'Việc A hạn 10/12, việc B hạn 11/12')
+    first = {'hang_muc_moi': [{'ten': 'Việc A', 'han': '2026-12-10', 'nguon': ['m1']},
+                              {'ten': 'Việc B', 'han': '2026-12-11', 'nguon': ['m1']}]}
+    await _run(channel.id, first, monkeypatch)
+    items = await _items(channel.id)
+    await edits.edit_item(channel.id, items['Việc A']['id'], {'han': '2026-12-20'}, user=owner)
+    await edits.edit_item(channel.id, items['Việc B']['id'], {'han': '2026-12-21'}, user=owner)
+    added = await edits.add_item(channel.id, {'ten': 'Việc tay', 'han': '2026-12-30'}, user=owner)
+    time.sleep(0.002)
+    await _post(channel.id, owner.id, 'Việc B dời hạn sang 15/12')  # after the edit: wins
+    second = {'cap_nhat': [{'id': items['Việc B']['id'], 'han': '2026-12-15', 'nguon': ['m1']}]}
+    await _run(channel.id, second, monkeypatch)
+    assert (await _items(channel.id))['Việc B']['han'] == '2026-12-15'
+
+    # Read again from the first message: new ids, the first message's deadlines again.
+    await files_admin.rebuild_channel(channel.id)
+
+    def again():
+        return {'hang_muc_moi': [{'ten': 'Việc A', 'han': '2026-12-10', 'nguon': ['m1']},
+                                 {'ten': 'Việc B', 'han': '2026-12-15', 'nguon': ['m2']}]}
+
+    for _ in range(3):
+        await _run(channel.id, again, monkeypatch)
+    after = await _items(channel.id)
+    assert after['Việc A']['han'] == '2026-12-20'  # the edit, made after the message saying 10/12
+    assert after['Việc B']['han'] == '2026-12-15'  # the later message, not the edit
+    assert after['Việc tay']['han'] == '2026-12-30' and after['Việc tay']['id'] == added['item_id']
+
+
+@pytest.mark.asyncio(loop_scope='module')
+async def test_an_edit_whose_work_is_gone_after_a_rebuild_waits_for_a_manager(owner, monkeypatch):
+    from open_webui.tracker import files_admin
+    from open_webui.tracker.models import Trackers
+
+    channel = await _channel(owner)
+    await _post(channel.id, owner.id, 'Việc X')
+    await _run(channel.id, {'hang_muc_moi': [{'ten': 'Việc X', 'nguon': ['m1']}]}, monkeypatch)
+    await edits.edit_item(channel.id, (await _items(channel.id))['Việc X']['id'], {'tien_do': 30}, user=owner)
+    await files_admin.rebuild_channel(channel.id)
+    for _ in range(3):
+        await _run(channel.id, {'khong_viec': {'m1': 'không có việc'}}, monkeypatch)
+    row = await Trackers.get_state(channel.id)
+    assert not row.state['hang_muc']
+    assert [p['ten'] for p in row.state['cho_xac_nhan']] == ['Sửa tay chưa áp lại được: Việc X']
+
+
+@pytest.mark.asyncio(loop_scope='module')
+async def test_closing_deleting_and_waiting_entries_are_logged(owner, monkeypatch):
+    from open_webui.tracker.models import Trackers
+
+    channel = await _channel(owner)
+    await _post(channel.id, owner.id, 'Việc A, việc B')
+    await _run(channel.id, {'hang_muc_moi': [{'ten': 'Việc A', 'nguon': ['m1']}, {'ten': 'Việc B', 'nguon': ['m1']}]},
+               monkeypatch)
+    items = await _items(channel.id)
+    assert len(await edits.archive(channel.id, [items['Việc A']['id']], 'xoa', user=owner)) == 1
+    assert await edits.reopen(channel.id, items['Việc A']['id'], user=owner)
+    log = await edits.history(channel.id)
+    assert [e['action'] for e in log] == ['xoa', 'mo_lai']
+    assert log[0]['text'] == 'xóa việc «Việc A»'
+    with pytest.raises(edits.EditError):
+        edits.clean_fields({'tien_do': 120})
+    with pytest.raises(LookupError):
+        await edits.edit_item(channel.id, 'khong-co', {'tien_do': 10}, user=owner)
+    assert (await Trackers.get_state(channel.id)).archive is None

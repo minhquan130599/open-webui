@@ -164,7 +164,8 @@ async def _project_data(
 
     sources = [(item.model_dump(), None) for item in state.hang_muc]
     if include_closed:
-        sources += [(entry, entry.get('archive_kind') or 'dong') for entry in archive]
+        # Deleted items ('xoa') were not real work: never in a report.
+        sources += [(entry, entry.get('archive_kind') or 'dong') for entry in archive if entry.get('archive_kind') != 'xoa']
     if person:
         person_key = ' '.join(normalize_key(person).split())
         sources = [(s, a) for s, a in sources if _owner_matches(person_key, s.get('phu_trach') or [])]

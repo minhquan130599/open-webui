@@ -1370,6 +1370,7 @@ async def _marks_from_chat(channel_id: str, names: list[str], now: int) -> tuple
 
 async def process_channel(channel_id: str, lease_id: str) -> None:
     try:
+        loaded_at = time.time_ns()  # edits by hand after this are applied again to the result (Trackers.complete)
         row = await Trackers.get_state(channel_id)
         channel = await Channels.get_channel_by_id(channel_id)
         # Time per step of this run (llm.note_time), kept in the batch record; a rebuild's model calls wait behind
@@ -1839,6 +1840,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             pending=pending,
             reopened=reopened,
             promoted=promoted,
+            loaded_at=loaded_at,
         )
         log.info(
             'Tracker updated channel %s with %s messages, %s deletions in %.1fs',

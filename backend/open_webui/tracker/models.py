@@ -455,9 +455,13 @@ class TrackerTable:
         pending: Optional[list[dict]] = None,
         reopened: Optional[set[str]] = None,
         promoted: Optional[set[str]] = None,
+        loaded_at: Optional[int] = None,
         db: Optional[AsyncSession] = None,
     ) -> bool:
         """Store a processed batch if the lease is still ours, and requeue if messages remain.
+
+        loaded_at: when the run read the state (ns); edits made by hand since then are applied again to its result
+        (tracker.edits), and every edit once more when a rebuild is swapped in.
 
         retry_after_ns > 0 means the remaining messages are waiting on something (file extraction), so the
         channel is retried after that delay instead of immediately. reread_done: files read again in this run.
@@ -491,6 +495,12 @@ class TrackerTable:
                     row.archive = kept or None
             if row.rebuild is not None:
                 self._store_rebuild(row, state, watermark, edit_watermark, remaining, pending, now, channel_id, promoted)
+                if row.rebuild is None and row.state:
+                    # Swapped in: the summary was read again from the first message; every edit made by hand is
+                    # applied again (a message sent after an edit still wins, tracker.edits).
+                    from open_webui.tracker import edits
+
+                    row.state = await edits.replay(channel_id, row.state, row.archive)
             elif state is not None:
                 # Closes/reopens by the channel owner may have happened while the LLM was running.
                 merged = reconcile(state, row.state, row.archive, merged_away or set())
@@ -502,6 +512,11 @@ class TrackerTable:
                     marked = load_state(merged)
                     drop_marked_files(marked, skip)
                     merged = {**merged, **marked.model_dump()}
+                if loaded_at:
+                    # Edits made by hand while the run was reading (its result was computed without them).
+                    from open_webui.tracker import edits
+
+                    merged = await edits.replay(channel_id, merged, row.archive, since=loaded_at)
                 row.state = merged
                 row.version = (row.version or 0) + 1
                 row.processed_at = now

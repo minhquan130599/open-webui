@@ -314,7 +314,7 @@ async def _closed_block(closed: list[dict], part: list[dict]) -> str:
         entry = closed[index]
         when = entry.get('archived_at')
         day = dt.datetime.fromtimestamp(when / 1e9).strftime('%Y-%m-%d') if when else '-'
-        line = f'{entry.get("id")} | {_clip(entry.get("ten"), 120)} | {"hủy" if entry.get("archive_kind") == "huy" else "đóng"} {day}'
+        line = f'{entry.get("id")} | {_clip(entry.get("ten"), 120)} | {"hủy" if entry.get("archive_kind") in ("huy", "xoa") else "đóng"} {day}'
         if used + len(line) > CLOSED_SHOWN_CHARS:
             break
         lines.append(line)
@@ -759,7 +759,7 @@ def _reopen(state, row: dict, entry: dict, message_id: str, day: str, ctx, sende
     when = entry.get('archived_at')
     closed_on = dt.datetime.fromtimestamp(when / 1e9).strftime('%d/%m/%Y') if when else '?'
     item.ten = entry.get('ten') or item.ten
-    item.chi_tiet = [*item.chi_tiet[:5], f'Mở lại việc đã {"hủy" if entry.get("archive_kind") == "huy" else "đóng"} ngày {closed_on}: {entry.get("ten")}']
+    item.chi_tiet = [*item.chi_tiet[:5], f'Mở lại việc đã {"hủy" if entry.get("archive_kind") in ("huy", "xoa") else "đóng"} ngày {closed_on}: {entry.get("ten")}']
     state.hang_muc.append(item)
 
 
