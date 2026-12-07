@@ -35,6 +35,9 @@ from open_webui.telegram.settings import get_settings
 log = logging.getLogger(__name__)
 
 POLL_LOCK = 'telegram_poll'
+# The owner's messages to the bot are not logged for the auto-delete (cleanup.py) for now: only the bot's own messages
+# are deleted from the chat. True logs them again, and both are deleted.
+DELETE_OWNER_MESSAGES = False
 LEASE_SECONDS = 75
 REFRESH_SECONDS = 15  # the list of bots is read again this often (and the lease renewed)
 POLL_SECONDS = 25
@@ -355,8 +358,9 @@ async def _on_message(app, settings: dict, bot: BotModel, token: str, message: d
     if not chat.get('id') or not sender.get('id'):
         return
     text = (message.get('text') or message.get('caption') or '').strip()
-    # The owner's messages are deleted from the chat with the bot's ones, when the owner chose so (cleanup.py).
-    await api.remember(token, chat['id'], message)
+    # Only the bot's own messages are auto-deleted for now (cleanup.py): the owner's messages stay in the chat.
+    if DELETE_OWNER_MESSAGES:
+        await api.remember(token, chat['id'], message)
     if not bot.started:
         await Bots.mark_started(bot.bot_id)
     ctx = Ctx(app, settings, bot, token, chat['id'], sender)
