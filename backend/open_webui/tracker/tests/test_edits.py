@@ -179,3 +179,44 @@ async def test_each_change_is_announced_in_the_channel_and_never_read_as_work(ow
     await edits.edit_item(channel.id, item['id'], {'tien_do': 50}, user=owner)
     after = await Messages.get_messages_by_channel_id(channel.id, 0, 10)
     assert sum(1 for m in after if (m.meta or {}).get('tracker_edit')) == 1
+
+
+@pytest.mark.asyncio(loop_scope='module')
+async def test_who_may_change_the_progress_by_hand(monkeypatch):
+    from types import SimpleNamespace
+
+    from open_webui.tracker import team
+    from open_webui.tracker.schema import WorkItem
+
+    channel = SimpleNamespace(id='c1', user_id='owner')
+    admin, owner_, manager = (SimpleNamespace(id=i, role=r) for i, r in (('a', 'admin'), ('owner', 'user'), ('m', 'user')))
+    member = SimpleNamespace(id='u', role='user')
+    mine = WorkItem(id='i1', ten='Việc của u', phu_trach=['U'], phu_trach_ids=['u'])
+    theirs = WorkItem(id='i2', ten='Việc của người khác', phu_trach=['V'], phu_trach_ids=['v'])
+
+    async def manages(ch, user):
+        return user.id in ('owner', 'm')
+
+    monkeypatch.setattr(team, 'can_manage', manages)
+    for level, allowed in (('admin', {'a'}), ('quan_ly', {'a', 'owner', 'm'}), ('thanh_vien', {'a', 'owner', 'm'})):
+        async def at(channel_id, level=level):
+            return level
+
+        monkeypatch.setattr(edits, 'edit_level', at)
+        for person in (admin, owner_, manager, member):
+            assert await edits.can_edit(channel, person, 'xoa', theirs) == (person.id in allowed), (level, person.id)
+        member_may = level == 'thanh_vien'
+        assert await edits.can_edit(channel, member, 'sua', mine, {'tien_do': 50}) == member_may
+        assert not await edits.can_edit(channel, member, 'sua', theirs, {'tien_do': 50})
+        assert not await edits.can_edit(channel, member, 'sua', mine, {'phu_trach_ids': ['v']})
+        assert await edits.can_edit(channel, member, 'them', None, {'ten': 'Mới'}) == member_may
+    assert await edits.can_set_level(channel, owner_, 'quan_ly')  # the owner chooses, short of 'admin'
+    assert not await edits.can_set_level(channel, owner_, 'admin')
+    assert not await edits.can_set_level(channel, manager, 'quan_ly')
+
+    async def current(channel_id):
+        return 'admin'
+
+    monkeypatch.setattr(edits, 'edit_level', current)
+    assert not await edits.can_set_level(channel, owner_, 'thanh_vien')  # only an admin lifts 'admin'
+    assert await edits.can_set_level(channel, admin, 'thanh_vien')

@@ -32,6 +32,11 @@ class TrackerStateResponse(BaseModel):
     archive: list[dict] = []
     # The viewer owns the channel or is an admin: may close, cancel and reopen items.
     can_manage: bool = False
+    # Changes by hand (tracker.edits.can_edit): the channel's level, whether the viewer may change items (all of them
+    # when can_manage; at the 'thanh_vien' level a member only the work given to them), and may choose the level.
+    edit_level: str = 'quan_ly'
+    can_edit: bool = False
+    can_set_level: bool = False
 
 
 class ArchiveForm(BaseModel):
@@ -61,7 +66,8 @@ async def get_channel_state(channel_id: str, user=Depends(get_verified_user)):
     channel = await _get_readable_channel(channel_id, user)
     row = await Trackers.get_state(channel_id)
     if not row:
-        return TrackerStateResponse(channel_id=channel_id, can_manage=await _can_manage(channel, user))
+        return TrackerStateResponse(channel_id=channel_id, can_manage=await _can_manage(channel, user),
+                                    **await _edit_rights(channel, user))
     if row.state and any(not item.get('id') for item in row.state.get('hang_muc') or []):
         await Trackers.ensure_item_ids(channel_id)  # state stored before items had ids
         row = await Trackers.get_state(channel_id)
@@ -78,7 +84,29 @@ async def get_channel_state(channel_id: str, user=Depends(get_verified_user)):
         last_error=row.last_error if user.role == 'admin' else None,
         archive=sorted(row.archive or [], key=lambda e: e.get('archived_at') or 0, reverse=True),
         can_manage=await _can_manage(channel, user),
+        **await _edit_rights(channel, user),
     )
+
+
+async def _edit_rights(channel, user) -> dict:
+    level = await edits.edit_level(channel.id)
+    return {'edit_level': level, 'can_edit': await edits.can_edit(channel, user),
+            'can_set_level': await edits.can_set_level(channel, user, level)}
+
+
+async def _get_editable_channel(channel_id: str, user, action: str, item_ids=(), fields: Optional[dict] = None):
+    """The channel, when this person may make this change by hand on these items (tracker.edits.can_edit)."""
+    channel = await _get_readable_channel(channel_id, user)
+    if item_ids:
+        row = await Trackers.get_state(channel_id)
+        state = load_state(row.state if row else None)
+        found = {i.id: i for i in [*state.hang_muc, *state.cho_xac_nhan]}
+        for item_id in item_ids:
+            if not await edits.can_edit(channel, user, action, found.get(item_id), fields or {}):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
+    elif not await edits.can_edit(channel, user, action, None, fields):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
+    return channel
 
 
 async def _get_managed_channel(channel_id: str, user):
@@ -92,14 +120,14 @@ async def _get_managed_channel(channel_id: str, user):
 async def archive_work_items(channel_id: str, form: ArchiveForm, user=Depends(get_verified_user)):
     """Close ('dong'), cancel ('huy') or delete ('xoa': not real work, left out of reports) work items; they leave the
     panel and the LLM's view. Logged (tracker.edits)."""
-    await _get_managed_channel(channel_id, user)
+    await _get_editable_channel(channel_id, user, form.kind)
     return {'archived': len(await edits.archive(channel_id, form.ids, form.kind, user=user))}
 
 
 @router.post('/channels/{channel_id}/items/close-done')
 async def close_done_work_items(channel_id: str, user=Depends(get_verified_user)):
     """Close every completed work item at once."""
-    await _get_managed_channel(channel_id, user)
+    await _get_editable_channel(channel_id, user, 'dong')
     row = await Trackers.get_state(channel_id)
     done = (
         [i.get('id') for i in (row.state or {}).get('hang_muc') or [] if i.get('trang_thai') == 'hoan_thanh']
@@ -111,7 +139,7 @@ async def close_done_work_items(channel_id: str, user=Depends(get_verified_user)
 
 @router.post('/channels/{channel_id}/items/{item_id}/reopen')
 async def reopen_work_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
-    await _get_managed_channel(channel_id, user)
+    await _get_editable_channel(channel_id, user, 'mo_lai')
     if not await edits.reopen(channel_id, item_id, user=user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
     return {'status': True}
@@ -120,7 +148,7 @@ async def reopen_work_item(channel_id: str, item_id: str, user=Depends(get_verif
 @router.post('/channels/{channel_id}/pending/{item_id}/confirm')
 async def confirm_pending_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
     """A work item read without a source message joins the progress (open, nobody assigned yet)."""
-    await _get_managed_channel(channel_id, user)
+    await _get_editable_channel(channel_id, user, 'duyet_cho')
     result = await edits.resolve_pending(channel_id, item_id, True, user=user)
     if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
@@ -130,7 +158,7 @@ async def confirm_pending_item(channel_id: str, item_id: str, user=Depends(get_v
 @router.post('/channels/{channel_id}/pending/{item_id}/cancel')
 async def cancel_pending_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
     """Confirm a message's request to cancel: the waiting item is archived as cancelled, as cancelling by hand is."""
-    await _get_managed_channel(channel_id, user)
+    await _get_editable_channel(channel_id, user, 'huy_cho')
     if not await edits.cancel_pending(channel_id, item_id, user=user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
     return {'status': True}
@@ -138,7 +166,7 @@ async def cancel_pending_item(channel_id: str, item_id: str, user=Depends(get_ve
 
 @router.delete('/channels/{channel_id}/pending/{item_id}')
 async def delete_pending_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
-    await _get_managed_channel(channel_id, user)
+    await _get_editable_channel(channel_id, user, 'bo_cho')
     if await edits.resolve_pending(channel_id, item_id, False, user=user) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
     return {'status': True}
@@ -152,7 +180,7 @@ class PendingManyForm(BaseModel):
 @router.post('/channels/{channel_id}/pending/resolve')
 async def resolve_pending_items(channel_id: str, form: PendingManyForm, user=Depends(get_verified_user)):
     """Add several waiting items to the progress at once, or delete them (a file's planned steps)."""
-    await _get_managed_channel(channel_id, user)
+    await _get_editable_channel(channel_id, user, 'duyet_cho' if form.confirm else 'bo_cho')
     logged: list = []
     done = [i for i in form.ids
             if await edits.resolve_pending(channel_id, i, form.confirm, user=user, notify=False, out=logged) is not None]
@@ -167,7 +195,7 @@ class DueForm(BaseModel):
 @router.post('/channels/{channel_id}/items/{item_id}/due')
 async def set_work_item_due(channel_id: str, item_id: str, form: DueForm, user=Depends(get_verified_user)):
     """Set an item's due date by hand (an open item, or one still waiting for confirmation). Logged."""
-    await _get_managed_channel(channel_id, user)
+    await _get_editable_channel(channel_id, user, 'sua', [item_id], {'han': form.han})
     return await _edit(channel_id, item_id, {'han': form.han}, user)
 
 
@@ -197,8 +225,8 @@ class ItemEditForm(BaseModel):
 async def edit_work_item(channel_id: str, item_id: str, form: ItemEditForm, user=Depends(get_verified_user)):
     """Change an item's fields by hand (only the fields sent). Logged and kept through later runs and rebuilds; a
     message sent later that says otherwise still wins."""
-    await _get_managed_channel(channel_id, user)
     given = form.model_dump(exclude_unset=True)
+    await _get_editable_channel(channel_id, user, 'sua', [item_id], given)
     try:
         fields = edits.clean_fields(given)
         if 'phu_trach_ids' in given:
@@ -216,8 +244,8 @@ class ItemAddForm(ItemEditForm):
 @router.post('/channels/{channel_id}/items')
 async def add_work_item(channel_id: str, form: ItemAddForm, user=Depends(get_verified_user)):
     """Add a work item by hand. Logged; made again by every rebuild."""
-    await _get_managed_channel(channel_id, user)
     given = form.model_dump(exclude_unset=True)
+    await _get_editable_channel(channel_id, user, 'them', (), given)
     try:
         fields = edits.clean_fields(given)
         if given.get('phu_trach_ids'):
@@ -321,6 +349,32 @@ class OwnerForm(BaseModel):
     user_id: str
 
 
+class EditSettingsForm(BaseModel):
+    quyen_sua: Optional[Literal['admin', 'quan_ly', 'thanh_vien']] = None  # None: the system default
+    thong_bao_sua: Optional[bool] = None
+
+
+@router.post('/channels/{channel_id}/edit-settings')
+async def set_edit_settings(channel_id: str, form: EditSettingsForm, user=Depends(get_verified_user)):
+    """Who may change the progress by hand, and whether changes are announced in the channel. The owner and admins;
+    only an admin sets or lifts the 'admin' level."""
+    from open_webui.tracker import channel_config
+
+    channel = await _get_readable_channel(channel_id, user)
+    given = form.model_dump(exclude_unset=True)
+    if 'quyen_sua' in given and not await edits.can_set_level(channel, user, given['quyen_sua']):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
+    if 'thong_bao_sua' in given and not (user.role == 'admin' or channel.user_id == user.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
+
+    def change(config):
+        config.update(given)
+
+    config = await channel_config.update(channel_id, change)
+    return {'quyen_sua': config['quyen_sua'], 'thong_bao_sua': config['thong_bao_sua'],
+            'edit_level': await edits.edit_level(channel_id)}
+
+
 @router.get('/channels/{channel_id}/team')
 async def get_channel_team(channel_id: str, user=Depends(get_verified_user)):
     """Members (owner, managers, left-out, left the company), the role table and aliases of a channel."""
@@ -347,7 +401,7 @@ async def set_channel_left_out(channel_id: str, form: IdsForm, user=Depends(get_
 
 @router.post('/channels/{channel_id}/items/{item_id}/assign')
 async def assign_work_item(channel_id: str, item_id: str, form: AssignForm, user=Depends(get_verified_user)):
-    await _get_managed_channel(channel_id, user)
+    await _get_editable_channel(channel_id, user, 'sua', [item_id], {'phu_trach_ids': form.user_ids})
     try:
         fields = await edits.owner_fields(channel_id, form.user_ids)
     except edits.EditError:

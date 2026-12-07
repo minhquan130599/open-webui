@@ -291,6 +291,55 @@ async def replay(channel_id: str, state: dict, archive: Optional[list], since: i
     return result
 
 
+# ---- Who may change the progress by hand: a level per channel (channel_config.quyen_sua), else the system's. ----
+
+LEVEL_WORDS = {'admin': 'Chỉ admin', 'quan_ly': 'Admin, chủ kênh và quản lý kênh', 'thanh_vien': 'Mọi thành viên'}
+# What a member may do at the 'thanh_vien' level: report on the work given to them, and add work.
+MEMBER_FIELDS = ('trang_thai', 'tien_do', 'vuong_mac', 'han', 'han_gio')
+MEMBER_ACTIONS = ('sua', 'them')
+
+
+async def edit_level(channel_id: str) -> str:
+    from open_webui.tracker import channel_config
+    from open_webui.tracker.config import TRACKER_EDIT_LEVEL
+
+    return (await channel_config.get(channel_id)).get('quyen_sua') or TRACKER_EDIT_LEVEL
+
+
+async def can_edit(channel, user, action: str = 'sua', item: Optional[WorkItem] = None,
+                   fields: Optional[dict] = None) -> bool:
+    """May this person make this change? admin: admins only; quan_ly: admins, the owner and the channel's managers;
+    thanh_vien: also every member, for the work given to them (status, progress, blocker, deadline) and new work.
+    item None with action 'sua': may they change some items (to show the buttons)."""
+    from open_webui.tracker import team
+
+    if user.role == 'admin':
+        return True
+    level = await edit_level(channel.id)
+    if level == 'admin':
+        return False
+    if await team.can_manage(channel, user):
+        return True
+    if level != 'thanh_vien' or action not in MEMBER_ACTIONS:
+        return False
+    if action == 'them':
+        return not fields or not fields.get('phu_trach_ids') or fields.get('phu_trach_ids') == [user.id]
+    if item is None:
+        return fields is None
+    if user.id not in (item.phu_trach_ids or []) and user.id not in (item.phu_trach_links or {}).values():
+        return False
+    return all(f in MEMBER_FIELDS for f in (fields or {}) if f in FIELDS or f.startswith('phu_trach'))
+
+
+async def can_set_level(channel, user, level: Optional[str]) -> bool:
+    """The owner and admins choose the channel's level; only an admin sets or lifts 'admin'."""
+    if user.role == 'admin':
+        return True
+    if channel.user_id != user.id:
+        return False
+    return level != 'admin' and await edit_level(channel.id) != 'admin'
+
+
 # ---- The channel is told: one message per action, so its members follow changes made outside the conversation. ----
 
 def notice_text(changes: list[dict], user_name: str) -> str:

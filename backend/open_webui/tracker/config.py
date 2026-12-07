@@ -13,6 +13,12 @@ def _int_env(name: str, default: int, minimum: int = 1) -> int:
 
 
 ENABLE_PROJECT_TRACKER = _bool_env('ENABLE_PROJECT_TRACKER', False)
+# Who may change a channel's progress by hand when the channel did not choose (tracker.edits.can_edit):
+# 'admin' admins only, 'quan_ly' admins + the channel's owner and managers, 'thanh_vien' also every member for the
+# work given to them.
+TRACKER_EDIT_LEVEL = os.getenv('TRACKER_EDIT_LEVEL', 'quan_ly').strip().lower()
+if TRACKER_EDIT_LEVEL not in ('admin', 'quan_ly', 'thanh_vien'):
+    TRACKER_EDIT_LEVEL = 'quan_ly'
 
 # 'app' runs the worker loop inside every Open WebUI process; 'external' expects
 # `python -m open_webui.tracker.worker` to run in its own container.
