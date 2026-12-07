@@ -689,6 +689,8 @@ async def _reread_rejected(
         again.chua_ro = {ref: info for ref, info in (again.chua_ro or {}).items() if ref in wanted}
         answers.append({'doc_lai_tin_bi_bac': sorted(wanted), 'thay_doi': _answer_record(again)})
         _closed_as_relations(again, archive_by_id, state.hang_muc)
+        from open_webui.tracker.resolver import recover_ids
+        await recover_ids(again, state.hang_muc, readable, ref_map, relevance, llm, counts)
         _unknown_ids_as_new(again, {i.id for i in state.hang_muc}, counts, readable=readable,
                             state_items=state.hang_muc, ref_map=ref_map, day=day, pending=pending)
         pending += await check.check_delta(
@@ -759,6 +761,9 @@ async def _second_look(
 
     asked = [ref for ref in delta.khong_viec if ref in readable
              and _worth_second_look(raw.get(readable[ref].id), readable[ref].content)][:SECOND_LOOK_MAX]
+    from open_webui.tracker.semantic_audit import select_suspicious
+    rest = [r for r in delta.khong_viec if r in readable and r not in asked]
+    asked += await select_suspicious(rest, readable, relevance, llm, SECOND_LOOK_MAX - len(asked))
     if not asked:
         return
     semaphore = asyncio.Semaphore(SECOND_LOOK_PARALLEL)
@@ -1696,6 +1701,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                         new.nguon = [only]
             withdrawn += _withdraw(state, delta, ref_map, {m.id for m in group if m.edited}, counts, pending)
             _closed_as_relations(delta, archive_by_id, state.hang_muc)
+            from open_webui.tracker.resolver import recover_ids
+            await recover_ids(delta, state.hang_muc, readable, ref_map, relevance, llm, counts)
             _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts, readable=readable,
                                 state_items=state.hang_muc, ref_map=ref_map, day=day, pending=pending)
             coverage.scope_sources(delta, units, readable, ref_map, ref_sources, ref_days, ref_versions)

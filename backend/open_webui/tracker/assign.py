@@ -129,6 +129,12 @@ def verify_person(
     if not candidates:
         compact = key.replace(' ', '')
         candidates = [p for p in ctx.people if p.email and normalize_key(p.email.split('@')[0]).replace(' ', '') == compact]
+    if not candidates:
+        from open_webui.tracker.fuzzy import similarity, source_name_match
+        # A typo is accepted only with one unambiguous multi-token account AND a near-literal source name.
+        near = [p for p in ctx.people if similarity(name, display_name(p.name)) >= .92]
+        if len(near) == 1 and source_name_match(name, text):
+            candidates = near
     if len(candidates) > 1:
         return (name.strip(), None) if already else None
     person = candidates[0] if candidates else None
@@ -147,6 +153,9 @@ def verify_person(
     # "anh Nghĩa" for Vy Trung Nghĩa, when nobody else in the channel is called Nghĩa.
     same_name = [p for p in ctx.people if normalize_key(display_name(p.name)).split()[-1:] == given[-1:]]
     if given and len(same_name) == 1 and f' {given[-1]} ' in words:
+        return found
+    from open_webui.tracker.fuzzy import source_name_match, similarity
+    if source_name_match(name, text) and sum(similarity(name, display_name(p.name)) >= .92 for p in ctx.people) == 1:
         return found
     return None
 
@@ -210,7 +219,8 @@ def resolve(
                 result.names.append(shown)
                 result.links[shown] = i
     elif kind == 'tu_nhan':
-        sender = next((s.sender_id for s in sources if s.sender_id in ctx.by_id), None)
+        senders = {s.sender_id for s in sources if s.sender_id in ctx.by_id}
+        sender = next(iter(senders)) if len(senders)==1 else None
         if sender:
             shown = shown_name(ctx.by_id[sender], ctx.people)
             result.names, result.links = [shown], {shown: sender}

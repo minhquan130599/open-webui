@@ -12,7 +12,11 @@ def codes(text):
 
 def incompatible(a, b):
     a, b = codes(a), codes(b)
-    return bool(a and b and a.isdisjoint(b))
+    if not a or not b or not a.isdisjoint(b):
+        return False
+    # Similar-looking codes may be typos: retain them as candidates for semantic review.
+    from difflib import SequenceMatcher
+    return all(SequenceMatcher(None,x,y,autojunk=False).ratio() < .90 for x in a for y in b)
 
 
 def lexical_ranks(query, candidates):
@@ -31,9 +35,11 @@ def lexical_ranks(query, candidates):
 
 
 def fuse(query, candidates, dense, k):
+    from open_webui.tracker.fuzzy import ranks
     lexical = lexical_ranks(query, candidates)
+    fuzzy = ranks(query, candidates, max(k * 3, 12))
     scores = {}
-    for ranked in (dense, lexical):
+    for ranked in (dense, lexical, fuzzy):
         for rank, idx in enumerate(ranked[:max(k * 3, 12)], 1):
             idx = int(idx)
             if not incompatible(query, candidates[idx]):

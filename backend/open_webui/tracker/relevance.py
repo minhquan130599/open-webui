@@ -179,10 +179,8 @@ async def nearest(queries: list[str], candidates: list[str], k: int) -> Optional
     if not queries or not candidates:
         return None
     scores = await _matrix(candidates, queries)
-    if scores is None:
-        return None
     from open_webui.tracker.identity import fuse
-    return [fuse(query, candidates, list(scores[:, q].argsort()[::-1][:max(k * 3, 12)]), k)
+    return [fuse(query, candidates, list(scores[:, q].argsort()[::-1][:max(k * 3, 12)]) if scores is not None else [], k)
             for q, query in enumerate(queries)]
 
 
