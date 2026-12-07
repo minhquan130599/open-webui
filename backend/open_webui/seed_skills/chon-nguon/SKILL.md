@@ -6,12 +6,15 @@ preload: true
 
 # Chọn nguồn thông tin
 
-Trước khi gọi tool, xác định câu hỏi cần nguồn nào. Sai nguồn làm câu trả lời chậm (nhiều lượt) hoặc thiếu.
+Trước khi gọi tool, xác định câu hỏi có cần nguồn không, và cần nguồn nào. Sai nguồn làm câu trả lời chậm (nhiều lượt)
+hoặc thiếu; gọi tool khi không cần làm câu trả lời chậm và kéo thông tin không liên quan vào.
 
 ## Nguồn và khi nào dùng
 
 | Câu hỏi | Nguồn | Tool |
 |---|---|---|
+| Chào hỏi, cảm ơn, trò chuyện, hỏi về cách trợ lý làm việc, câu hỏi kiến thức chung | Không cần nguồn | Không gọi tool, trả lời ngay; không nhắc dự án hay việc người dùng không hỏi tới |
+| Người dùng nhắc tới một cuộc trò chuyện trước ("hôm trước mình hỏi…") | Chat cũ | `search_chats`, rồi lấy lại số liệu dự án từ tool dự án |
 | Nội dung một file: điều khoản, đoạn cụ thể, làm theo quy tắc trong file | File | Chữ file có sẵn trong `<file_content>` thì đọc luôn; nếu không: `file_outline`, `view_file`, `query_chat_files`, `summarize_chat_file` |
 | Tóm tắt cả file dài | File | `summarize_chat_file` (bản tổng quan đủ mọi mục, kèm trang) |
 | Một phần / một chủ đề của file dài | File | `summarize_chat_file` với `section` (chủ đề theo lời người dùng) hoặc `pages`: tìm mọi mục liên quan và đọc hết |
