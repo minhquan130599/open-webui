@@ -113,6 +113,10 @@ def merge_items(keep, drop):
             keep.bang_chung[field] = list(drop.bang_chung.get(field, drop.nguon))
             if field == 'han':
                 keep.han_gio = drop.han_gio
+                keep.han_dieu_kien = drop.han_dieu_kien
+            elif field == 'tien_do':
+                keep.tien_do_pham_vi = drop.tien_do_pham_vi
+                keep.tien_do_do_chinh_xac = drop.tien_do_do_chinh_xac
             elif field == 'trang_thai':
                 keep.hoan_thanh_luc = drop.hoan_thanh_luc
             elif field == 'phu_trach':

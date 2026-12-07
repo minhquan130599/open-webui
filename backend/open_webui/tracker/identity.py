@@ -11,6 +11,12 @@ def codes(text):
 
 
 def incompatible(a, b):
+    """Final mutation guard: different explicit IDs need manual reconciliation."""
+    a,b=codes(a),codes(b)
+    return bool(a and b and a.isdisjoint(b))
+
+
+def candidate_conflict(a,b):
     a, b = codes(a), codes(b)
     if not a or not b or not a.isdisjoint(b):
         return False
@@ -30,7 +36,7 @@ def lexical_ranks(query, candidates):
     def score(d):
         norm = 1.2 * (.25 + .75 * sum(d.values()) / avg)
         return sum(idf[t] * d[t] * 2.2 / (d[t] + norm) for t in terms if d[t])
-    scored = [(i, score(d)) for i, d in enumerate(docs) if not incompatible(query, candidates[i])]
+    scored = [(i, score(d)) for i, d in enumerate(docs) if not candidate_conflict(query, candidates[i])]
     return [i for i, s in sorted(scored, key=lambda p: (-p[1], p[0])) if s > 0]
 
 
@@ -42,6 +48,6 @@ def fuse(query, candidates, dense, k):
     for ranked in (dense, lexical, fuzzy):
         for rank, idx in enumerate(ranked[:max(k * 3, 12)], 1):
             idx = int(idx)
-            if not incompatible(query, candidates[idx]):
+            if not candidate_conflict(query, candidates[idx]):
                 scores[idx] = scores.get(idx, 0) + 1 / (60 + rank)
     return sorted(scores, key=lambda i: (-scores[i], i))[:k]

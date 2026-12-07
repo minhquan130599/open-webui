@@ -15,7 +15,7 @@ def direct_fields(entry, item, readable, items):
     if any(getattr(entry, key, None) for key in (
         'giao_cho', 'phu_trach', 'quan_he', 'ly_do_huy', 'go_vuong_mac', 'ket_qua',
         'tiep_theo', 'dau_ra', 'phoi_hop', 'ngay_bat_dau', 'moc_ban_giao', 'han_gio',
-        'partial_self', 'vuong_mac'
+        'partial_self', 'vuong_mac', 'han_dieu_kien', 'owner_remove', 'tien_do_pham_vi'
     )):
         return False
     if entry.ten and fold(entry.ten) != fold(item.ten):

@@ -599,8 +599,8 @@ def _twins(state, archive: Optional[dict] = None, ref_map: Optional[dict] = None
                 found[id(n)] += [a for a in news if a is not n and a.event_key == n.event_target
                                  and all(a is not x for x in found[id(n)])]
             found[id(n)] += closed_from(n)
-            from open_webui.tracker.identity import incompatible
-            found[id(n)] = [i for i in found[id(n)] if not incompatible(n.ten, i.ten)]
+            from open_webui.tracker.identity import candidate_conflict
+            found[id(n)] = [i for i in found[id(n)] if not candidate_conflict(n.ten, i.ten)]
         return {k: v for k, v in found.items() if v}
 
     return twins
@@ -1235,6 +1235,8 @@ def _assign_owners(delta, ref_sources: dict, ctx, counts: dict, state=None, unso
         # Never replaced by nobody unless explicit removal is independently validated.
         if not resolved.names:
             change.phu_trach = None
+            if change.owner_remove:
+                current_owners[change.id] = [n for n in current if n not in change.owner_remove]
             continue
         kind = change.giao_cho.kieu if change.giao_cho else 'ten'
         replace = bool(change.giao_cho and change.giao_cho.thay_the)
@@ -1616,7 +1618,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             try:
                 delta = extract_group(unit_messages, state.hang_muc, day) if not units and len(unit_messages) == len(group) else None
                 if delta is None:
-                    delta = await llm.generate_state_update(chat_messages, refs=refs, item_ids=shown_ids)
+                    from open_webui.tracker.cache import extract_cached
+                    delta = await extract_cached(channel_id, chat_messages, refs, shown_ids,
+                        [(m.id,m.created_at,m.edited_at,m.part) for m in group], llm, counts)
                 else:
                     counts['fast_extracted'] = counts.get('fast_extracted', 0) + len(delta.cap_nhat)
             except llm.TrackerOutputError as e:

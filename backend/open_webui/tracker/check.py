@@ -989,7 +989,7 @@ async def check_delta(
         original = entry.model_dump(mode='json')
         _drop_unconfirmed(entry, answer, keys, counts, refs, readable, semantic=preserve_events)
         if preserve_events:
-            fields = ('tien_do', 'han', 'han_gio', 'trang_thai', 'vuong_mac', 'ngay_bat_dau', 'moc_ban_giao', 'giao_cho')
+            fields = ('tien_do', 'han', 'han_gio', 'han_dieu_kien', 'trang_thai', 'vuong_mac', 'ngay_bat_dau', 'moc_ban_giao', 'giao_cho')
             lost = {k: original.get(k) for k in fields if original.get(k) is not None and original.get(k) != [] and getattr(entry, k, None) in (None, [])}
             if lost:
                 pending.append(_waiting('Thuộc tính cần xác minh: ' + (entry.ten or str(getattr(entry, 'id', '')))[:130], refs, ref_map, day,

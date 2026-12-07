@@ -484,6 +484,7 @@ class TrackerTable:
                 )
             ).scalar() or 0
 
+            before_state = row.state or {}
             if reopened and state is not None:
                 # Closed items a message reopened ("chưa xong, làm tiếp"): out of the archive, so they stay open.
                 kept = [e for e in row.archive or [] if e.get('id') not in reopened]
@@ -531,6 +532,19 @@ class TrackerTable:
 
             if item:
                 db.add(TrackerItem(id=str(uuid.uuid4()), channel_id=channel_id, created_at=now, **item))
+            if item and state is not None and row.rebuild is None:
+                from open_webui.tracker.event_log import batch_record, state_hash
+                previous = (await db.execute(select(TrackerItem).where(
+                    TrackerItem.channel_id == channel_id, TrackerItem.source_type == 'tracker_event_batch'
+                ).order_by(TrackerItem.created_at.desc()).limit(1))).scalar_one_or_none()
+                record = batch_record(before_state, row.state or {}, (item.get('data') or {}).get('event_journal', []),
+                                      (previous.data or {}).get('after_hash') if previous else None)
+                event_key = 'event:' + state_hash({'channel': channel_id, 'version': row.version, 'watermark': watermark,
+                                                 'before': record['before_hash'], 'after': record['after_hash']})
+                if await db.get(TrackerItem, event_key) is None:
+                    db.add(TrackerItem(id=event_key, channel_id=channel_id, source_type='tracker_event_batch',
+                                       source_ids=item.get('source_ids', []), period_start=item['period_start'],
+                                       period_end=item['period_end'], summary='Committed tracker state delta', data=record, created_at=now))
             await db.commit()
             return True
 
@@ -608,7 +622,7 @@ class TrackerTable:
         (another channel may hold the same file) and stay."""
         async with get_async_db_context(db) as db:
             await db.execute(
-                delete(TrackerItem).where(TrackerItem.channel_id == channel_id, TrackerItem.source_type == 'message_batch')
+                delete(TrackerItem).where(TrackerItem.channel_id == channel_id, TrackerItem.source_type.in_(('message_batch', 'tracker_event_batch')))
             )
             await db.execute(delete(TrackerState).where(TrackerState.channel_id == channel_id))
             await db.commit()
@@ -776,6 +790,14 @@ class TrackerTable:
                 await db.commit()
             except IntegrityError:
                 await db.rollback()  # summarized concurrently by another worker; keep theirs
+
+    async def event_batches(self, channel_id: str, after_ns: int = 0, limit: int = 200, db: Optional[AsyncSession] = None) -> list[TrackerItemModel]:
+        """Internal, channel-scoped read-only audit; caller must enforce channel authorization."""
+        async with get_async_db_context(db) as db:
+            result = await db.execute(select(TrackerItem).where(TrackerItem.channel_id == channel_id,
+                TrackerItem.source_type == 'tracker_event_batch', TrackerItem.created_at > after_ns
+            ).order_by(TrackerItem.created_at.asc()).limit(min(max(limit,1),1000)))
+            return [TrackerItemModel.model_validate(row) for row in result.scalars().all()]
 
     async def search_items(
         self, channel_id: str, limit: int = 500, db: Optional[AsyncSession] = None

@@ -1145,7 +1145,7 @@ def apply_delta(
         from open_webui.tracker.identity import incompatible
         if change.ten and incompatible(change.ten, item.ten):
             if review is not None:
-                review.append(to_review(item, 'Cập nhật có mã OPP mâu thuẫn; không áp dụng'))
+                review.append(PendingItem(id=new_item_id(), ten=f'Mã OPP cần xác minh: {change.ten}'[:200], tin_lien_quan=_map_refs(change.nguon,ref_map), ly_do='Cập nhật có mã OPP mâu thuẫn; không áp dụng').model_dump())
             record(change, None, 'review')
             continue
         if change.ten and not newer_than(item, 'ten', version):
