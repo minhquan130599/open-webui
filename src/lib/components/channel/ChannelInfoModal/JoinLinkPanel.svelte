@@ -30,7 +30,7 @@
 				getJoinLink(localStorage.token, channelId),
 				getJoinRequests(localStorage.token, channelId)
 			]);
-			link = current.token ? joinLinkUrl(current.token) : null;
+			link = current.token ? (current.url ?? joinLinkUrl(current.token)) : null;
 			requests = waiting;
 		} catch (e) {
 			console.error(e);
@@ -50,7 +50,8 @@
 
 	const makeLink = () =>
 		run(async () => {
-			link = joinLinkUrl((await newJoinLink(localStorage.token, channelId)).token);
+			const made = await newJoinLink(localStorage.token, channelId);
+			link = made.url ?? joinLinkUrl(made.token);
 			await copy();
 		});
 

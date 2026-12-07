@@ -1106,10 +1106,17 @@ export type JoinRequest = {
 
 export const joinLinkUrl = (joinToken: string) => `${location.origin}/channels/join/${joinToken}`;
 
-export const getJoinLink = async (token: string, channelId: string): Promise<{ token: string | null }> =>
+// url: on the WebUI URL set by the admin (the public domain), else on the address the request came to.
+export const getJoinLink = async (
+	token: string,
+	channelId: string
+): Promise<{ token: string | null; url?: string | null }> =>
 	joinRequest(token, `/${channelId}/join-link`);
 
-export const newJoinLink = async (token: string, channelId: string): Promise<{ token: string }> =>
+export const newJoinLink = async (
+	token: string,
+	channelId: string
+): Promise<{ token: string; url?: string | null }> =>
 	joinRequest(token, `/${channelId}/join-link`, 'POST');
 
 export const turnOffJoinLink = async (token: string, channelId: string): Promise<{ token: null }> =>

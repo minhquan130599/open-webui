@@ -74,12 +74,19 @@ def test_only_the_owner_managers_and_admins_approve_and_approving_adds_the_membe
     monkeypatch.setattr(routes, 'add_channel_members', add)
     monkeypatch.setattr(routes, 'emit_to_users', emit)
 
+    async def config_get(key, *args, **kwargs):
+        return 'https://ai.example.vn/' if key == 'webui.url' else None
+
+    monkeypatch.setattr(routes.Config, 'get', config_get)
+
     asker = SimpleNamespace(id='u1', role='user', name='Bình')
     stranger = SimpleNamespace(id='u2', role='user', name='Lạ')
     owner = SimpleNamespace(id='owner', role='user', name='Chủ')
 
     async def run():
-        token = (await routes.new_join_link(None, channel.id, owner, None))['token']
+        made = await routes.new_join_link(None, channel.id, owner, None)
+        token = made['token']
+        assert made['url'] == f'https://ai.example.vn/channels/join/{token}'  # the WebUI URL, not the address used
         with pytest.raises(routes.HTTPException):
             await routes.new_join_link(None, channel.id, stranger, None)  # not a manager
         assert (await routes.get_join_page(None, token, asker, None))['status'] == 'can_request'

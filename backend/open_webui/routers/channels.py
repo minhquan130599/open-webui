@@ -247,12 +247,24 @@ async def _managed_channel(request: Request, id: str, user, db) -> ChannelModel:
     return channel
 
 
+async def _join_url(request, token: Optional[str]) -> Optional[str]:
+    """The link to send: on the WebUI URL set in Admin → Settings → General (the public domain), else on the address
+    this request came to (a link made while the page is opened by IP would otherwise carry that IP)."""
+    if not token:
+        return None
+    base = str(await Config.get('webui.url') or '').strip().rstrip('/')
+    if not base and request is not None:
+        base = str(request.base_url).rstrip('/')
+    return f'{base}/channels/join/{token}'
+
+
 @router.get('/{id}/join-link')
 async def get_join_link(request: Request, id: str, user=Depends(get_verified_user),
                         db: AsyncSession = Depends(get_async_session)):
-    """The channel's active join link (token), or null. The owner, its managers and admins."""
+    """The channel's active join link (token and url), or null. The owner, its managers and admins."""
     await _managed_channel(request, id, user, db)
-    return {'token': await ChannelJoins.active_link(id, db=db)}
+    token = await ChannelJoins.active_link(id, db=db)
+    return {'token': token, 'url': await _join_url(request, token)}
 
 
 @router.post('/{id}/join-link')
@@ -260,7 +272,8 @@ async def new_join_link(request: Request, id: str, user=Depends(get_verified_use
                         db: AsyncSession = Depends(get_async_session)):
     """A new join link; the previous one stops working."""
     await _managed_channel(request, id, user, db)
-    return {'token': await ChannelJoins.new_link(id, user.id, db=db)}
+    token = await ChannelJoins.new_link(id, user.id, db=db)
+    return {'token': token, 'url': await _join_url(request, token)}
 
 
 @router.delete('/{id}/join-link')
