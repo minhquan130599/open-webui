@@ -32,6 +32,7 @@ from open_webui.models.channels import (
     ChannelWebhookModel,
     CreateChannelForm,
 )
+from open_webui.models.channel_joins import ChannelJoins
 from open_webui.models.config import Config
 from open_webui.models.groups import Groups
 from open_webui.models.messages import (
@@ -214,6 +215,147 @@ async def check_channels_access(request: Request, user: Optional[UserModel] = No
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=ERROR_MESSAGES.UNAUTHORIZED,
             )
+
+
+# Join links ("Chia sẻ kênh"): anyone signed in who opens a channel's link may ask to join; its owner, managers and
+# admins approve or reject (can_manage_members). Direct messages have no link.
+
+
+async def _is_channel_member(channel: ChannelModel, user, db=None) -> bool:
+    if channel.type == 'group':
+        return await Channels.is_user_channel_member(channel.id, user.id, db=db)
+    return user.role == 'admin' or channel.user_id == user.id or await channel_has_access(user.id, channel, 'read', db=db)
+
+
+async def _member_managers(channel: ChannelModel, db=None) -> list[str]:
+    """The people who decide requests to join: the owner and the channel's managers (admins see them when they open
+    the channel)."""
+    members = await Channels.get_members_by_channel_id(channel.id, db=db)
+    ids = {m.user_id for m in members if getattr(m, 'role', None) == 'manager' and m.user_id}
+    if channel.user_id:
+        ids.add(channel.user_id)
+    return list(ids)
+
+
+async def _managed_channel(request: Request, id: str, user, db) -> ChannelModel:
+    await check_channels_access(request, user)
+    channel = await Channels.get_channel_by_id(id, db=db)
+    if not channel:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    if channel.type == 'dm' or not await can_manage_members(channel, user, db=db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.DEFAULT())
+    return channel
+
+
+@router.get('/{id}/join-link')
+async def get_join_link(request: Request, id: str, user=Depends(get_verified_user),
+                        db: AsyncSession = Depends(get_async_session)):
+    """The channel's active join link (token), or null. The owner, its managers and admins."""
+    await _managed_channel(request, id, user, db)
+    return {'token': await ChannelJoins.active_link(id, db=db)}
+
+
+@router.post('/{id}/join-link')
+async def new_join_link(request: Request, id: str, user=Depends(get_verified_user),
+                        db: AsyncSession = Depends(get_async_session)):
+    """A new join link; the previous one stops working."""
+    await _managed_channel(request, id, user, db)
+    return {'token': await ChannelJoins.new_link(id, user.id, db=db)}
+
+
+@router.delete('/{id}/join-link')
+async def turn_off_join_link(request: Request, id: str, user=Depends(get_verified_user),
+                             db: AsyncSession = Depends(get_async_session)):
+    await _managed_channel(request, id, user, db)
+    await ChannelJoins.turn_off_link(id, db=db)
+    return {'token': None}
+
+
+async def _channel_of_link(request: Request, token: str, user, db) -> ChannelModel:
+    await check_channels_access(request, user)
+    channel_id = await ChannelJoins.channel_of(token, db=db)
+    channel = await Channels.get_channel_by_id(channel_id, db=db) if channel_id else None
+    if not channel or channel.type == 'dm':
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                            detail='Link tham gia không còn hiệu lực. Hãy xin quản lý kênh gửi link mới.')
+    return channel
+
+
+@router.get('/join/{token}')
+async def get_join_page(request: Request, token: str, user=Depends(get_verified_user),
+                        db: AsyncSession = Depends(get_async_session)):
+    """What a join link opens: the channel's name and description, and where this person stands
+    (member | pending | can_request)."""
+    channel = await _channel_of_link(request, token, user, db)
+    if await _is_channel_member(channel, user, db=db):
+        state = 'member'
+    elif await ChannelJoins.pending(channel.id, user.id, db=db):
+        state = 'pending'
+    else:
+        state = 'can_request'
+    return {'channel': {'id': channel.id, 'name': channel.name, 'description': channel.description,
+                        'type': channel.type}, 'status': state}
+
+
+class JoinRequestForm(BaseModel):
+    note: Optional[str] = None
+
+
+@router.post('/join/{token}')
+async def request_to_join(request: Request, token: str, form_data: JoinRequestForm,
+                          user=Depends(get_verified_user), db: AsyncSession = Depends(get_async_session)):
+    """Ask to join the channel of this link; its owner and managers are told at once."""
+    channel = await _channel_of_link(request, token, user, db)
+    if await _is_channel_member(channel, user, db=db):
+        return {'status': 'member', 'channel_id': channel.id}
+    note = ' '.join((form_data.note or '').split())[:300] or None
+    await ChannelJoins.request(channel.id, user.id, note, db=db)
+    await emit_to_users(
+        'events:channel',
+        {'channel_id': channel.id, 'data': {'type': 'channel:join_request', 'data': {'user_id': user.id, 'name': user.name}}},
+        await _member_managers(channel, db=db),
+    )
+    return {'status': 'pending', 'channel_id': channel.id}
+
+
+@router.get('/{id}/join-requests')
+async def get_join_requests(request: Request, id: str, user=Depends(get_verified_user),
+                            db: AsyncSession = Depends(get_async_session)):
+    """Pending requests to join, oldest first, with who asks."""
+    await _managed_channel(request, id, user, db)
+    requests = await ChannelJoins.pending(id, db=db)
+    users = {u.id: u for u in await Users.get_users_by_user_ids([r.user_id for r in requests if r.user_id], db=db)}
+    return [{'user_id': r.user_id, 'name': users[r.user_id].name if r.user_id in users else r.user_id,
+             'email': users[r.user_id].email if r.user_id in users else '', 'note': r.note, 'created_at': r.created_at}
+            for r in requests]
+
+
+class JoinDecisionForm(BaseModel):
+    approve: bool
+
+
+@router.post('/{id}/join-requests/{user_id}')
+async def decide_join_request(request: Request, id: str, user_id: str, form_data: JoinDecisionForm,
+                              user=Depends(get_verified_user), db: AsyncSession = Depends(get_async_session)):
+    """Approve (the person becomes a member, as when added by hand) or reject a request to join."""
+    channel = await _managed_channel(request, id, user, db)
+    if not await ChannelJoins.pending(id, user_id, db=db):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    if form_data.approve:
+        try:
+            await add_channel_members(request, channel, user, [user_id], [], db=db)
+        except HTTPException:
+            raise
+        except Exception as e:
+            log.exception(e)
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=ERROR_MESSAGES.DEFAULT())
+    await ChannelJoins.decide(id, user_id, form_data.approve, user.id, db=db)
+    await emit_to_users(
+        'events:channel',
+        {'channel_id': id, 'data': {'type': 'channel:join_decided', 'data': {'approved': form_data.approve, 'name': channel.name}}},
+        [user_id],
+    )
+    return {'status': 'approved' if form_data.approve else 'rejected'}
 
 
 # Get Chat List
@@ -709,6 +851,30 @@ async def update_is_active_member_by_id_and_user_id(
 # Add Members By Id
 
 
+async def add_channel_members(request, channel: ChannelModel, actor, user_ids: list[str], group_ids: list[str],
+                              db: Optional[AsyncSession] = None):
+    """Add people (and groups) to a group or standard channel, as `actor` (who must be allowed to manage its
+    members): what "Add members" does, and approving a request to join."""
+    if channel.type != 'group':
+        # A standard channel's members are the people its access grants let in.
+        await add_member_grants(channel, actor, user_ids, group_ids, db=db)
+    memberships = await Channels.add_members_to_channel(channel.id, actor.id, user_ids, group_ids, db=db)
+    participant_ids = [member.user_id for member in memberships if member.user_id]
+    if participant_ids:
+        # The channel appears in their list at once (a standard channel too, for people added by hand or approved).
+        await emit_to_users('events:channel', {'data': {'type': 'channel:created'}}, participant_ids)
+        await enter_room_for_users(f'channel:{channel.id}', participant_ids)
+    await publish_event(
+        request,
+        EVENTS.CHANNEL_MEMBER_ADDED,
+        actor=actor,
+        subject_id=channel.id,
+        data={'user_ids': user_ids, 'group_ids': group_ids},
+    )
+    await tracker_hooks.on_channel_members_changed(channel.id)
+    return memberships
+
+
 class UpdateMembersForm(BaseModel):
     user_ids: list[str] = []
     group_ids: list[str] = []
@@ -734,30 +900,7 @@ async def add_members_by_id(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.DEFAULT())
 
     try:
-        if channel.type != 'group':
-            # A standard channel's members are the people its access grants let in.
-            await add_member_grants(channel, user, form_data.user_ids, form_data.group_ids, db=db)
-        memberships = await Channels.add_members_to_channel(
-            channel.id, user.id, form_data.user_ids, form_data.group_ids, db=db
-        )
-        if channel.type in ['group', 'dm']:
-            participant_ids = [member.user_id for member in memberships]
-            await emit_to_users(
-                'events:channel',
-                {'data': {'type': 'channel:created'}},
-                participant_ids,
-            )
-            await enter_room_for_users(f'channel:{channel.id}', participant_ids)
-
-        await publish_event(
-            request,
-            EVENTS.CHANNEL_MEMBER_ADDED,
-            actor=user,
-            subject_id=channel.id,
-            data={'user_ids': form_data.user_ids, 'group_ids': form_data.group_ids},
-        )
-        await tracker_hooks.on_channel_members_changed(channel.id)
-        return memberships
+        return await add_channel_members(request, channel, user, form_data.user_ids, form_data.group_ids, db=db)
     except HTTPException:
         raise
     except Exception as e:

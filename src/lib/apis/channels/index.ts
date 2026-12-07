@@ -1072,3 +1072,66 @@ export const updateChannelAccessGrants = async (token: string, id: string, acces
 
 	return res;
 };
+
+// ---- Join links ("Chia sẻ kênh"): anyone signed in who opens the link may ask to join; the owner, managers and
+// admins approve or reject. A token is "<channel id>.<secret>"; the page is /channels/join/<token>.
+
+const joinRequest = async (token: string, path: string, method = 'GET', body?: unknown) => {
+	const res = await fetch(`${WEBUI_API_BASE_URL}/channels${path}`, {
+		method,
+		headers: {
+			Accept: 'application/json',
+			authorization: `Bearer ${token}`,
+			...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+		},
+		...(body === undefined ? {} : { body: JSON.stringify(body) })
+	});
+	const json = await res.json().catch(() => ({}));
+	if (!res.ok) throw json?.detail ?? res.statusText;
+	return json;
+};
+
+export type JoinPage = {
+	channel: { id: string; name: string; description?: string | null; type?: string | null };
+	status: 'member' | 'pending' | 'can_request';
+};
+
+export type JoinRequest = {
+	user_id: string;
+	name: string;
+	email: string;
+	note: string | null;
+	created_at: number; // ns
+};
+
+export const joinLinkUrl = (joinToken: string) => `${location.origin}/channels/join/${joinToken}`;
+
+export const getJoinLink = async (token: string, channelId: string): Promise<{ token: string | null }> =>
+	joinRequest(token, `/${channelId}/join-link`);
+
+export const newJoinLink = async (token: string, channelId: string): Promise<{ token: string }> =>
+	joinRequest(token, `/${channelId}/join-link`, 'POST');
+
+export const turnOffJoinLink = async (token: string, channelId: string): Promise<{ token: null }> =>
+	joinRequest(token, `/${channelId}/join-link`, 'DELETE');
+
+export const getJoinPage = async (token: string, joinToken: string): Promise<JoinPage> =>
+	joinRequest(token, `/join/${encodeURIComponent(joinToken)}`);
+
+export const requestToJoin = async (
+	token: string,
+	joinToken: string,
+	note?: string
+): Promise<{ status: 'member' | 'pending'; channel_id: string }> =>
+	joinRequest(token, `/join/${encodeURIComponent(joinToken)}`, 'POST', { note: note || null });
+
+export const getJoinRequests = async (token: string, channelId: string): Promise<JoinRequest[]> =>
+	joinRequest(token, `/${channelId}/join-requests`);
+
+export const decideJoinRequest = async (
+	token: string,
+	channelId: string,
+	userId: string,
+	approve: boolean
+): Promise<{ status: 'approved' | 'rejected' }> =>
+	joinRequest(token, `/${channelId}/join-requests/${encodeURIComponent(userId)}`, 'POST', { approve });

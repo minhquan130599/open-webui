@@ -866,6 +866,22 @@
 			return;
 		}
 
+		// Someone asked to join a channel this person manages (link "Chia sẻ kênh"), or a request of theirs was decided.
+		if (event.data?.type === 'channel:join_request') {
+			toast.info(
+				$i18n.t('{{name}} asks to join a channel you manage; open the channel info to approve', {
+					name: event.data?.data?.name ?? ''
+				})
+			);
+			return;
+		}
+		if (event.data?.type === 'channel:join_decided') {
+			const name = event.data?.data?.name ?? '';
+			if (event.data?.data?.approved) toast.success($i18n.t('You joined the channel {{name}}', { name }));
+			else toast.info($i18n.t('Your request to join {{name}} was not approved', { name }));
+			return;
+		}
+
 		// handle channel created event
 		if (event.data?.type === 'channel:created') {
 			const res = await getChannels(localStorage.token).catch(async (error) => {

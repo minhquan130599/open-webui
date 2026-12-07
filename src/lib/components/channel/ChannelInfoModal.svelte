@@ -14,6 +14,7 @@
 	import Lock from '../icons/Lock.svelte';
 	import UserList from './ChannelInfoModal/UserList.svelte';
 	import AddMembersModal from './ChannelInfoModal/AddMembersModal.svelte';
+	import JoinLinkPanel from './ChannelInfoModal/JoinLinkPanel.svelte';
 
 	export let show = false;
 	export let channel: any = null;
@@ -147,6 +148,9 @@
 						}}
 					>
 						<div class="flex min-h-0 flex-col w-full pb-2">
+							{#if canManage && show}
+								<JoinLinkPanel channelId={channel.id} onMembersChanged={updateMembers} />
+							{/if}
 							<UserList
 								{channel}
 								apps={joinedApps}
