@@ -639,6 +639,10 @@ async def generate_state_update(
 
     async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
         for attempt in range(2):
+            from open_webui.tracker.token_budget import fits
+
+            if not fits(conversation, max_tokens):
+                raise TrackerOutputError(f'Update call does not fit the context with {max_tokens} tokens to answer')
             payload = _payload(conversation, max_tokens)
             # Streamed so a proxy waiting for the first byte (nginx 504 after ~60 s) does not cut a long update.
             payload.update(stream=True, stream_options={'include_usage': True})

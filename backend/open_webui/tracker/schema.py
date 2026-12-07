@@ -137,6 +137,7 @@ class _Entry(BaseModel):
 
 
 MAX_DETAILS = 8
+FIELD_SOURCES = 5  # sources kept per value (WorkItem.bang_chung)
 
 
 def clean_time(value) -> Optional[str]:
@@ -208,11 +209,19 @@ class WorkItem(_Entry):
     # The day each value holds for (YYYY-MM-DD), field -> day: the day of the message that said it, or the day a file
     # reports on. A file read later that reports on an earlier day does not overwrite a newer value (filerows).
     moc: dict[str, str] = Field(default_factory=dict)
+    # The sources each value was taken from, field -> sources (msg:…, file:…): what said the owner, the deadline, the
+    # status the item has now, where nguon lists every source that ever touched the item.
+    bang_chung: dict[str, list[str]] = Field(default_factory=dict)
 
     @field_validator('moc', mode='before')
     @classmethod
     def _value_days(cls, value):
         return {str(k): str(v)[:10] for k, v in (value or {}).items() if k and v} if isinstance(value, dict) else {}
+
+    @field_validator('bang_chung', mode='before')
+    @classmethod
+    def _value_sources(cls, value):
+        return {str(k): _clean_list(v)[-FIELD_SOURCES:] for k, v in (value or {}).items() if k and v} if isinstance(value, dict) else {}
 
     @field_validator('phu_trach_ids', mode='before')
     @classmethod
@@ -981,8 +990,12 @@ def _has_value(item: WorkItem, field: str) -> bool:
     return value not in (None, '', []) and not (field == 'trang_thai' and value == 'chua_bat_dau')
 
 
-def _mark(item: WorkItem, day: Optional[str], *fields: str) -> None:
-    """The day these values of the item hold for (WorkItem.moc); never moved back to an earlier day."""
+def _mark(item: WorkItem, day: Optional[str], *fields: str, sources: Optional[list[str]] = None) -> None:
+    """The day these values of the item hold for (WorkItem.moc); never moved back to an earlier day. sources: what
+    the values were just taken from (WorkItem.bang_chung)."""
+    if sources:
+        for field in fields:
+            item.bang_chung[field] = list(dict.fromkeys(sources))[-FIELD_SOURCES:]
     if not day:
         return
     for field in fields:
@@ -1061,6 +1074,7 @@ def apply_delta(
         if not item:
             continue  # unknown id: the LLM invented or garbled it
         day = day_of(change.nguon)
+        sources = _map_refs(change.nguon, ref_map)
         if change.ten and normalize_key(change.ten) != normalize_key(item.ten):
             by_key.pop(normalize_key(item.ten), None)
             item.ten = change.ten
@@ -1068,31 +1082,31 @@ def apply_delta(
         if change.phu_trach is not None:
             item.phu_trach = change.phu_trach
             item.chua_giao = item.chua_giao and not change.phu_trach
-            _mark(item, day, 'phu_trach')
+            _mark(item, day, 'phu_trach', sources=sources)
         if (change.trang_thai or '').lower() in CANCELLED:
             # A message asks to cancel the work: never done by the model; the item waits for a manager (service).
             delta.huy.append({'id': item.id, 'ly_do': change.ly_do_huy or '', 'nguon': list(change.nguon)})
         elif change.trang_thai and fresh(item, 'trang_thai', day):
             _set_status(item, change.trang_thai, day)
-            _mark(item, day, 'trang_thai')
+            _mark(item, day, 'trang_thai', sources=sources)
         if change.tien_do is not None and fresh(item, 'tien_do', day):
             item.tien_do = change.tien_do
-            _mark(item, day, 'tien_do')
+            _mark(item, day, 'tien_do', sources=sources)
         if change.han and fresh(item, 'han', day):
             item.han = due_date(change.han, day) or item.han
-            _mark(item, day, 'han')
+            _mark(item, day, 'han', sources=sources)
         if change.han_gio and fresh(item, 'han', day):
             item.han_gio = change.han_gio
         if not fresh(item, 'vuong_mac', day):
             pass
         elif change.vuong_mac is not None:
             item.vuong_mac = change.vuong_mac or None
-            _mark(item, day, 'vuong_mac')
+            _mark(item, day, 'vuong_mac', sources=sources)
         elif change.go_vuong_mac:
             item.vuong_mac = None
-            _mark(item, day, 'vuong_mac')
+            _mark(item, day, 'vuong_mac', sources=sources)
         item.chi_tiet = report_details(item.chi_tiet, day, change.ket_qua, change.tiep_theo, change.phoi_hop, change.dau_ra)
-        item.nguon = _add_sources(item.nguon, _map_refs(change.nguon, ref_map))
+        item.nguon = _add_sources(item.nguon, sources)
         item.cap_nhat_luc = day
 
     merged_away: set[str] = set()
@@ -1120,21 +1134,21 @@ def apply_delta(
             existing.chua_giao = False
             existing.nhom = new.nhom
             existing.ben_ngoai = new.ben_ngoai
-            _mark(existing, day, 'phu_trach')
+            _mark(existing, day, 'phu_trach', sources=sources)
         if new.trang_thai and fresh(existing, 'trang_thai', day):
             _set_status(existing, new.trang_thai, day)
-            _mark(existing, day, 'trang_thai')
+            _mark(existing, day, 'trang_thai', sources=sources)
         if new.tien_do is not None and fresh(existing, 'tien_do', day):
             existing.tien_do = new.tien_do
-            _mark(existing, day, 'tien_do')
+            _mark(existing, day, 'tien_do', sources=sources)
         if due_date(new.han, day) and fresh(existing, 'han', day):
             existing.han = due_date(new.han, day)
-            _mark(existing, day, 'han')
+            _mark(existing, day, 'han', sources=sources)
         if fresh(existing, 'han', day):
             existing.han_gio = new.han_gio or existing.han_gio
         if new.vuong_mac and fresh(existing, 'vuong_mac', day):
             existing.vuong_mac = new.vuong_mac
-            _mark(existing, day, 'vuong_mac')
+            _mark(existing, day, 'vuong_mac', sources=sources)
         existing.chi_tiet = report_details(existing.chi_tiet, day, new.ket_qua, new.tiep_theo, new.phoi_hop, new.dau_ra)
         existing.nguon = _add_sources(existing.nguon, sources)
         existing.cap_nhat_luc = day
@@ -1155,7 +1169,7 @@ def apply_delta(
                 'hoan_thanh_luc': day if new.trang_thai == 'hoan_thanh' else None,
             }
         )
-        _mark(item, day, *(f for f in VALUE_FIELDS if _has_value(item, f)))
+        _mark(item, day, *(f for f in VALUE_FIELDS if _has_value(item, f)), sources=sources)
         state.hang_muc.append(item)
         by_id[item.id] = item
         by_key[normalize_key(item.ten)] = item

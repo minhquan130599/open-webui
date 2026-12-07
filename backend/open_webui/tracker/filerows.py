@@ -813,7 +813,7 @@ def _item_from_row(
     )
     from open_webui.tracker.schema import VALUE_FIELDS, _has_value, _mark
 
-    _mark(item, report_day or day, *(f for f in VALUE_FIELDS if _has_value(item, f)))
+    _mark(item, report_day or day, *(f for f in VALUE_FIELDS if _has_value(item, f)), sources=item.nguon)
     return item
 
 
@@ -835,6 +835,7 @@ def _update_from_row(
     from open_webui.tracker.schema import _add_sources, _mark, _set_status, newer_than
 
     as_of = report_day or day
+    sources = _sources(row, message_id)
     kept_newer = []
 
     def fresh(field: str) -> bool:
@@ -853,7 +854,7 @@ def _update_from_row(
             set(owners.names) != set(item.phu_trach) or set(owners.external) != set(item.ben_ngoai)
         ):
             _give(item, owners)
-            _mark(item, day if row.get('phu_trach_tu_tin') else as_of, 'phu_trach')
+            _mark(item, day if row.get('phu_trach_tu_tin') else as_of, 'phu_trach', sources=sources)
     if _same_table(item, row) and row.get('ten'):
         # A newer version of the table the item was read from: the item is that row now, named and described as the
         # row says (khcv: a monthly item matched to the first of its two new step rows kept the monthly name and
@@ -865,19 +866,19 @@ def _update_from_row(
             item.chi_tiet = [*item.chi_tiet, detail][-DETAILS_KEPT:]
     if row.get('han') and (row.get('han_tu_tin') or fresh('han')):
         item.han = row['han']
-        _mark(item, day if row.get('han_tu_tin') else as_of, 'han')
+        _mark(item, day if row.get('han_tu_tin') else as_of, 'han', sources=sources)
     if row.get('trang_thai') and fresh('trang_thai'):
         _set_status(item, row['trang_thai'], day)
-        _mark(item, as_of, 'trang_thai')
+        _mark(item, as_of, 'trang_thai', sources=sources)
     if row.get('tien_do') is not None and fresh('tien_do'):
         item.tien_do = row['tien_do']
-        _mark(item, as_of, 'tien_do')
+        _mark(item, as_of, 'tien_do', sources=sources)
     if row.get('vuong_mac') and fresh('vuong_mac'):
         item.vuong_mac = row['vuong_mac']
-        _mark(item, as_of, 'vuong_mac')
+        _mark(item, as_of, 'vuong_mac', sources=sources)
     if kept_newer and counts is not None:
         counts['giu_gia_tri_moi_hon'] = counts.get('giu_gia_tri_moi_hon', 0) + 1
-    item.nguon = _add_sources(item.nguon, _sources(row, message_id))
+    item.nguon = _add_sources(item.nguon, sources)
     item.cap_nhat_luc = max(item.cap_nhat_luc or '', day)
 
 

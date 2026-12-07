@@ -52,8 +52,10 @@ def _identity(item) -> str:
 
 
 async def candidate_pairs(items: list) -> list[tuple]:
-    """The pairs of open items closest to each other, closest first: each item with its nearest other item."""
+    """The pairs of open items closest to each other, closest first: each item with its nearest other item. Two items
+    of different opportunity codes (identity.incompatible) are never a pair."""
     from open_webui.tracker import relevance
+    from open_webui.tracker.identity import incompatible
     from open_webui.tracker.schema import _words
 
     if len(items) < 2:
@@ -63,9 +65,9 @@ async def candidate_pairs(items: list) -> list[tuple]:
     pairs: dict[tuple, float] = {}
     if scores is not None:
         for a in range(len(items)):
-            row = [(float(scores[a, b]), b) for b in range(len(items)) if b != a]
-            score, b = max(row)
-            if score >= MIN_MEANING:
+            row = [(float(scores[a, b]), b) for b in range(len(items)) if b != a and not incompatible(texts[a], texts[b])]
+            score, b = max(row, default=(0.0, a))
+            if b != a and score >= MIN_MEANING:
                 pairs[tuple(sorted((a, b)))] = score
     else:
         words = [_words(t) for t in texts]
@@ -73,7 +75,7 @@ async def candidate_pairs(items: list) -> list[tuple]:
             for b in range(a + 1, len(items)):
                 shorter = min(len(words[a]), len(words[b])) or 1
                 share = len(words[a] & words[b]) / shorter
-                if share >= MIN_WORDS:
+                if share >= MIN_WORDS and not incompatible(texts[a], texts[b]):
                     pairs[(a, b)] = share
     ranked = sorted(pairs, key=pairs.get, reverse=True)[:PAIRS_MAX]
     return [(items[a], items[b]) for a, b in ranked]
@@ -123,6 +125,8 @@ def merge(keep, drop) -> None:
             setattr(keep, field, getattr(drop, field))
             if drop.moc.get(field):
                 keep.moc[field] = drop.moc[field]
+            if drop.bang_chung.get(field):
+                keep.bang_chung[field] = list(drop.bang_chung[field])
             if field == 'phu_trach':
                 keep.phu_trach_links = {**keep.phu_trach_links, **drop.phu_trach_links}
                 keep.chua_giao = False

@@ -526,6 +526,7 @@ def _twins(state):
     first plan, and with no listed item to match, nothing asked whether they were one work (cahn26124: "PH04 phát hành
     công văn…" of M6 and "Khách hàng hành công văn…" of M15, two items). Only chooses what is shown."""
     async def nearest(queries: list[str], texts: list[str], k: int) -> list[list[int]]:
+        from open_webui.tracker.identity import incompatible
         from open_webui.tracker.schema import _words
 
         ranked = await relevance.nearest(queries, texts, k)
@@ -535,7 +536,8 @@ def _twins(state):
         ranked = []
         for query in queries:
             asked = _words(query)
-            scored = sorted(range(len(texts)), key=lambda i: len(words[i] & asked), reverse=True)
+            scored = sorted((i for i in range(len(texts)) if not incompatible(query, texts[i])),
+                            key=lambda i: len(words[i] & asked), reverse=True)
             ranked.append([i for i in scored[:k] if len(words[i] & asked) >= TWIN_MIN_WORDS])
         return ranked
 
