@@ -385,7 +385,7 @@ async def get_anthropic_request_target(request: Request, form_data: dict, user: 
 
     model = models.get(model_id)
     if not model or 'urlIdx' not in model:
-        raise HTTPException(status_code=404, detail=ERROR_MESSAGES.MODEL_NOT_FOUND())
+        raise HTTPException(status_code=404, detail=ERROR_MESSAGES.MODEL_UNAVAILABLE)
 
     url, key, api_config = await get_openai_connection(model['urlIdx'])
     prefix_id = api_config.get('prefix_id')
@@ -1468,7 +1468,7 @@ async def generate_chat_completion(
     else:
         raise HTTPException(
             status_code=404,
-            detail=ERROR_MESSAGES.MODEL_NOT_FOUND(),
+            detail=ERROR_MESSAGES.MODEL_UNAVAILABLE,
         )
 
     url, key, api_config = await get_openai_connection(idx)

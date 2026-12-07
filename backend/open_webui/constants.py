@@ -88,6 +88,9 @@ class ERROR_MESSAGES(str, Enum):
     RATE_LIMIT_EXCEEDED = 'API rate limit exceeded'
 
     MODEL_NOT_FOUND = lambda name='': f"Model '{name}' was not found"
+    # A chat asked of a model that no connection serves now (the model server is down, its connection was removed):
+    # what the user reads in the chat instead of "Model '' was not found".
+    MODEL_UNAVAILABLE = 'Model đang gặp vấn đề, vui lòng liên hệ quản trị viên để khắc phục.'
     OPENAI_NOT_FOUND = lambda name='': 'OpenAI API was not found'
     OLLAMA_NOT_FOUND = 'WebUI could not connect to Ollama'
     CREATE_API_KEY_ERROR = 'Oops! Something went wrong while creating your API key. Please try again later. If the issue persists, contact support for assistance.'

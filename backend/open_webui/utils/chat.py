@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from aiocache import cached
 from fastapi import HTTPException, Request, status
+from open_webui.constants import ERROR_MESSAGES
 from open_webui.env import BYPASS_MODEL_ACCESS_CONTROL, GLOBAL_LOG_LEVEL, REDIS_KEY_PREFIX
 from open_webui.functions import generate_function_chat_completion
 from open_webui.models.models import Models
@@ -271,7 +272,7 @@ async def generate_chat_completion(
     # round trips on a Redis-backed model pool.
     model = models.get(model_id)
     if model is None:
-        raise Exception('Model not found')
+        raise Exception(ERROR_MESSAGES.MODEL_UNAVAILABLE)
 
     if getattr(request.state, 'direct', False) and model_id == getattr(request.state, 'model', {}).get('id'):
         return await generate_direct_chat_completion(request, form_data, user=user, models=models)
@@ -416,7 +417,7 @@ async def chat_completed(request: Request, form_data: dict, user: Any):
 
     model_id = data['model']
     if model_id not in models:
-        raise Exception('Model not found')
+        raise Exception(ERROR_MESSAGES.MODEL_UNAVAILABLE)
 
     model = models[model_id]
 
