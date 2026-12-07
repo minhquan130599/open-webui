@@ -1684,6 +1684,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     ly_do='AI chưa ghi nhận kết quả cho tin này',
                 ).model_dump())
             looking = time.monotonic()
+            from open_webui.tracker.semantic_audit import audit_covered
+            await audit_covered(delta, readable, units, ref_map, day, pending, llm, counts, event_journal)
             await _second_look(channel.name, delta, readable, raw, counts, answers, day)
             llm.note_time('xem_lai_tin', time.monotonic() - looking)
             promoted |= _promote_waiting(state, delta)
@@ -1840,7 +1842,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 **({'viec_bo_theo_tep': marked_removed} if marked_removed else {}),
                 **({'vai_tro_moi': learned} if learned else {}),
                 **({'tra_loi_model': _clip_answers(answers)} if answers else {}),
-                'event_journal': event_journal,
+                'event_journal': event_journal + [dict(row, file_id=record.get('file_id'), source='msg:'+record['message_id'])
+                    for record in file_tasks for row in record.get('row_outcomes',[])],
                 **({'cho_xac_nhan': [p['ten'] for p in pending]} if pending else {}),
                 # Seconds per step (model calls by purpose, waiting for a free model slot, file reading, row
                 # choice, embeddings) and in all, to see where a run's time goes.

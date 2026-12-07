@@ -164,13 +164,19 @@ def score_channel(channel: dict, labels: dict, missing: list, run: dict) -> dict
             'hạn': (item.get('han') or None) == (task.get('han') or None),
             'trạng thái': (item.get('trang_thai') or None) == (task.get('trang_thai') or None) if task.get('trang_thai') else True,
         }
+        for label, key_name in (('tiến độ','tien_do'),('vướng mắc','vuong_mac'),('giờ hạn','han_gio')):
+            if key_name in task:
+                expected, actual = task.get(key_name), item.get(key_name)
+                checks[label] = (key(str(expected or '')) == key(str(actual or ''))) if key_name == 'vuong_mac' else expected == actual
         for name, ok in checks.items():
             fields[name][0] += ok
             fields[name][1] += 1
             if not ok:
                 errors.append({'loai': f'sai {name}', 'viec': task.get('ten'), 'lan_chay': {
-                    'người phụ trách': item.get('phu_trach'), 'hạn': item.get('han'), 'trạng thái': item.get('trang_thai')}[name],
-                    'dap_an': {'người phụ trách': task.get('phu_trach'), 'hạn': task.get('han'), 'trạng thái': task.get('trang_thai')}[name]})
+                    'người phụ trách': item.get('phu_trach'), 'hạn': item.get('han'), 'trạng thái': item.get('trang_thai'),
+                    'tiến độ':item.get('tien_do'),'vướng mắc':item.get('vuong_mac'),'giờ hạn':item.get('han_gio')}[name],
+                    'dap_an': {'người phụ trách': task.get('phu_trach'), 'hạn': task.get('han'), 'trạng thái': task.get('trang_thai'),
+                    'tiến độ':task.get('tien_do'),'vướng mắc':task.get('vuong_mac'),'giờ hạn':task.get('han_gio')}[name]})
     for i in rest:
         errors.append({'loai': 'trùng' if i in dups else 'thừa', 'viec': items[i].get('ten'), 'phu_trach': items[i].get('phu_trach')})
     for g, task in enumerate(gold):

@@ -340,57 +340,7 @@ def _items_block(items: list[WorkItem], order: list[int]) -> tuple[str, set[str]
     return '\n'.join(lines) or '(chưa có việc nào)', shown
 
 
-def _ref(value) -> str:
-    return str(value or '').strip()
-
-
-def _id(value) -> str:
-    return str(value or '').strip().lstrip('#')
-
-
-def check_answer(answer: dict, refs: dict, item_ids: set[str], closed_ids: set[str]) -> tuple[dict, dict]:
-    """Every row's one outcome as the model gave it, and the rows whose answer does not hold together.
-
-    decided: {ref: ('new', label) | ('existing', id) | ('closed', id) | ('reopen', id) | ('skip', '')}; a row the
-    model wrote nowhere is skipped, as the prompt tells it ("skip" may also list rows).
-    problems: {ref: what is wrong}: put in two places, an id that is not listed. A ref written twice in the same place
-    counts once. Only the structure of the answer is checked; what a row is stays the model's call."""
-    found: dict[str, set] = {}
-    problems: dict[str, str] = {}
-
-    def put(ref, outcome) -> None:
-        ref = _ref(ref)
-        if ref in refs:
-            found.setdefault(ref, set()).add(outcome)
-
-    for grouped in ('new', 'planned'):
-        groups = answer.get(grouped) or {}
-        if isinstance(groups, list):
-            groups = {'': groups}
-        for label, chosen in (groups.items() if isinstance(groups, dict) else []):
-            for ref in chosen if isinstance(chosen, list) else []:
-                put(ref, (grouped, _ref(label)))
-    for kind, known in (('existing', item_ids), ('closed', closed_ids), ('reopen', closed_ids)):
-        pairs = answer.get(kind) or {}
-        for ref, item_id in (pairs.items() if isinstance(pairs, dict) else []):
-            if _ref(ref) in refs and _id(item_id) not in known:
-                problems[_ref(ref)] = f'id "{_id(item_id)}" không có trong danh sách'
-            put(ref, (kind, _id(item_id)))
-    skipped = answer.get('skip') or []
-    for ref in (skipped if isinstance(skipped, list) else list(skipped) if isinstance(skipped, dict) else []):
-        put(ref, ('skip', ''))
-    decided = {}
-    for ref in refs:
-        outcomes = found.get(ref) or set()
-        if ref in problems:
-            continue
-        if not outcomes:
-            problems[ref] = 'Dòng chưa có kết quả; phải phân loại rõ hoặc ghi skip'
-        elif len(outcomes) > 1:
-            problems[ref] = 'được xếp vào nhiều mục: ' + ', '.join(sorted(f'{k} {v}'.strip() for k, v in outcomes))
-        else:
-            decided[ref] = next(iter(outcomes))
-    return decided, problems
+from open_webui.tracker.row_coverage import _ref, _id, check_answer
 
 
 def _owner_keys(names) -> set[str]:
@@ -694,8 +644,13 @@ def apply_choices(
             decided, unresolved = choice['decided'], choice.get('unresolved') or {}
         else:
             decided, unresolved = check_answer(answer, refs, set(by_id), set(closed_by_id))
+        final = choice['final_outcomes'] = {}
+        for ref in refs:
+            if ref not in decided and ref not in unresolved:
+                unresolved[ref] = 'Dòng không có quyết định sau kiểm chứng'
         counts['unresolved'] += len(unresolved)
         for ref, why in unresolved.items():
+            final[ref] = {'outcome':'review','reason':str(why)}
             if ref in refs:
                 item = _item_from_row(refs[ref], '', message_id, day, ctx, sender_id, report_day)
                 review.append(to_review(item, f'Dòng trong tệp {file_name} chưa xác định được ({why})'))
@@ -703,7 +658,9 @@ def apply_choices(
             if ref not in decided:
                 continue
             kind, value = decided[ref]
+            final[ref] = {'outcome':'review','reason':'Chưa áp dụng dòng'}
             if kind == 'skip':
+                final[ref] = {'outcome':'no_task','reason':str(answer.get('reason') or 'Model phân loại skip')}
                 counts['skip'] += 1
             elif kind in ('new', 'planned'):
                 item = _item_from_row(row, value, message_id, day, ctx, sender_id, report_day)
@@ -715,6 +672,7 @@ def apply_choices(
                     counts['planned'] += 1
                     continue
                 state.hang_muc.append(item)
+                final[ref] = {'outcome':'applied','target':item.id}
                 counts['new'] += 1
             elif kind == 'existing':
                 item = by_id.get(value)
@@ -740,12 +698,15 @@ def apply_choices(
                 _update_from_row(item, row, message_id, day, ctx, sender_id, report_day, counts)
                 if owners and not item.phu_trach and not row.get('phu_trach'):
                     _give(item, owners)
+                final[ref] = {'outcome':'applied','target':item.id}
                 counts['existing'] += 1
             elif kind == 'closed' or (kind == 'reopen' and (closed_by_id.get(value, {}).get('archived_at') or 0) >= sent_ns > 0):
                 # A file sent before the closing cannot reopen the work: its row is the work as it was then.
+                final[ref] = {'outcome':'superseded','target':value}
                 counts['closed'] += 1
             elif kind == 'reopen':
                 _reopen(state, row, closed_by_id[value], message_id, day, ctx, sender_id, owners, report_day)
+                final[ref] = {'outcome':'applied','previous_target':value}
                 counts['reopen'] += 1
     return counts
 
@@ -906,6 +867,8 @@ def record(name: str, kind: dict, choices: list[dict], counts: dict) -> dict:
            if any(c.get('unresolved') for c in choices) else {}),
         # Which row each ref of each answer was (f1 -> "sheet "X" dòng 5"), to check the answers row by row.
         'ma_dong': [{ref: row.get('key') or row.get('noi') or row.get('ten') for ref, row in c['refs'].items()} for c in choices],
+        'row_outcomes': [{**outcome,'row':c['refs'][ref].get('key') or c['refs'][ref].get('noi') or ref}
+                         for c in choices for ref,outcome in c.get('final_outcomes',{}).items()],
     }
 
 

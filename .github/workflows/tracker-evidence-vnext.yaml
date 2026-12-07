@@ -33,4 +33,4 @@ jobs:
           backend/open_webui/tracker/tests/test_fuzzy_semantic.py
           backend/open_webui/tracker/tests/test_semantic_operations.py
           backend/open_webui/tracker/tests/test_event_replay.py
-          -k 'not excel_missing'
+          backend/open_webui/tracker/tests/test_semantic_finalize.py
