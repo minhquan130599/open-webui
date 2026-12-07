@@ -103,7 +103,8 @@ BATCH_PROMPT = """Tin nhắn trong kênh dự án "{channel}":
 {messages}
 </du_lieu>
 Một trợ lý đã đọc các tin trên và đề xuất {count} mục dưới đây. Xét riêng từng đề xuất, theo tin nguồn ghi ở đề xuất
-đó (các tin khác chỉ để hiểu ngữ cảnh), không lấy thông tin của đề xuất này cho đề xuất khác.
+đó; các tin khác để hiểu ngữ cảnh, và để biết trạng thái, hạn mới nhất khi một tin gửi sau nói rõ về chính việc đó.
+Không lấy thông tin của đề xuất này cho đề xuất khác.
 {proposals}
 """ + CHECK_RULES + """
 Trả về đúng một JSON có đủ các mục {labels}; trong mỗi mục viết lý do trước rồi mới trả lời từng ý đúng theo lý do đó:
@@ -122,12 +123,14 @@ KEY_HELP = {
     'trung_voi': '"trung_voi": "mã việc đang có mà việc mới chính là, hoặc rỗng"',
     'trang_thai_tin': '"trang_thai_tin": "chua_bat_dau|dang_lam|bi_chan|tam_dung|hoan_thanh hoặc rỗng"',
     'cau_trang_thai': '"cau_trang_thai": "câu chép nguyên văn hoặc rỗng"',
+    'han_tin': '"han_tin": "YYYY-MM-DD hoặc rỗng"',
+    'cau_han': '"cau_han": "câu chép nguyên văn hoặc rỗng"',
 }
 
 
 IDENTITY_KEYS = ('cung_viec', 'ten', 'trung_voi')  # asked with the item's stored details; the values with the message alone
-STRING_KEYS = ('trung_voi', 'trang_thai_tin', 'cau_trang_thai')  # answered with text, not true / false
-OPTIONAL_KEYS = ('trang_thai_tin', 'cau_trang_thai')  # a batched answer without them is not asked again
+STRING_KEYS = ('trung_voi', 'trang_thai_tin', 'cau_trang_thai', 'han_tin', 'cau_han')  # answered with text
+OPTIONAL_KEYS = ('trang_thai_tin', 'cau_trang_thai', 'han_tin', 'cau_han')  # a batched answer without them is not asked again
 REPORTED_STATUSES = ('chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung', 'hoan_thanh')
 CHECK_BATCH = 4  # proposals asked in one call (8 at once confirmed nearly everything: cahn26124 "theo dõi" done)
 NEIGHBOURS = 3  # open items closest to a new item, shown to ask whether it is one of them
@@ -397,11 +400,19 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
         # the sentence is in the messages (_done_written). A "done" is kept only with such a sentence too. Asked too
         # when no status is proposed for new work or a change of progress: "đang thực hiện 50%" written as progress
         # alone left the work "not started" at 50% (pentest M9).
-        lines.append('- Trạng thái của chính việc này theo tin nguồn mới nhất nói về nó (chua_bat_dau / dang_lam / bi_chan / tam_dung / '
-                     'hoan_thanh; rỗng nếu tin không nói)  → trang_thai_tin')
-        lines.append('- Câu trong tin nguồn báo trạng thái đó của chính việc này, chép nguyên văn (rỗng nếu không có)  '
+        lines.append('- Trạng thái của chính việc này theo tin mới nhất nói về nó, kể cả tin gửi sau không ghi ở đề xuất '
+                     '(chua_bat_dau / dang_lam / bi_chan / tam_dung / hoan_thanh; rỗng nếu không tin nào nói)  → trang_thai_tin')
+        lines.append('- Câu trong tin báo trạng thái đó của chính việc này, chép nguyên văn (rỗng nếu không có)  '
                      '→ cau_trang_thai')
         keys += ['trang_thai_tin', 'cau_trang_thai']
+    if not cancel and (entry.han or item is None):
+        # The deadline the latest message about this work gives, with its sentence copied (cahn26124: "PH04 phát hành
+        # công văn" kept the 23/11 of the first plan, the update model having tied it to M6 and M17 but not to M15,
+        # which moved it to 05/12). Code checks the sentence is in the messages; the message saying it becomes a source.
+        lines.append('- Hạn của chính việc này theo tin mới nhất nói về hạn của nó, kể cả tin gửi sau không ghi ở đề xuất '
+                     '(YYYY-MM-DD; rỗng nếu không tin nào nói)  → han_tin')
+        lines.append('- Câu trong tin nói hạn đó của chính việc này, chép nguyên văn (rỗng nếu không có)  → cau_han')
+        keys += ['han_tin', 'cau_han']
     if entry.tien_do is not None:
         lines.append(f'- Tiến độ: {entry.tien_do}%  → tien_do')
         keys.append('tien_do')
@@ -453,8 +464,60 @@ def _done_written(quote, refs: list[str], readable: dict) -> bool:
     return f' {key} ' in folded
 
 
+def _quoted_in(quote, readable: dict) -> Optional[str]:
+    """The ref of the message the copied sentence is in (accents, case and punctuation aside), the latest one."""
+    from open_webui.tracker.schema import normalize_key
+
+    key = normalize_key(str(quote or ''))
+    if len(key.split()) < 2:
+        return None
+    found = [r for r, m in readable.items()
+             if f' {key} ' in ' ' + normalize_key('\n'.join([m.content or '', *m.attachments])) + ' ']
+    return max(found, key=lambda r: readable[r].created_at) if found else None
+
+
+def _later_value(entry, answer: dict, keys: list[str], counts: dict, refs, readable: dict) -> list[str]:
+    """The status and deadline a message sent after the proposal's own ones gives for this work, by the sentence the
+    check copied (code finds it in the messages): kept, and that message joins the sources. A done still needs its
+    own confirmation (_confirm_done), which then reads that message too."""
+    import datetime
+
+    from open_webui.tracker.schema import due_date
+
+    added: list[str] = []
+    last = max((readable[r].created_at for r in refs if r in readable), default=None)
+    if last is None:
+        return added
+    for value_key, quote_key, field in (('trang_thai_tin', 'cau_trang_thai', 'trang_thai'), ('han_tin', 'cau_han', 'han')):
+        if value_key not in keys:
+            continue
+        ref = _quoted_in(answer.get(quote_key), readable)
+        if ref is None or ref in refs or readable[ref].created_at <= last:
+            continue
+        said = str(answer.get(value_key) or '').strip().lower()
+        if field == 'trang_thai':
+            if said not in REPORTED_STATUSES:
+                continue
+        else:
+            sent = datetime.datetime.fromtimestamp(readable[ref].created_at / 1e9).date().isoformat()
+            said = due_date(said, sent) or ''
+            if not said:
+                continue
+        if getattr(entry, field) != said:
+            setattr(entry, field, said)
+            if field == 'han':
+                entry.han_gio = None
+            counts[f'kiem_tra_tin_sau_{field}'] = counts.get(f'kiem_tra_tin_sau_{field}', 0) + 1
+        answer[field] = True
+        entry.nguon = list(dict.fromkeys([*entry.nguon, ref]))
+        added.append(ref)
+    return added
+
+
 def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=None, readable=None) -> None:
     dropped = []
+    if readable is not None:
+        refs = [*(refs or []), *_later_value(entry, answer, keys, counts, refs or [], readable)]
     if 'trang_thai_tin' in keys and readable is not None:
         quoted = _done_written(answer.get('cau_trang_thai'), refs or [], readable)
         if _confirmed(answer, 'trang_thai') and entry.trang_thai == 'hoan_thanh' and not quoted:
