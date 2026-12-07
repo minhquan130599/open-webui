@@ -35,7 +35,7 @@ from open_webui.tracker.schema import NewItem, PendingItem, WorkItem, new_item_i
 log = logging.getLogger(__name__)
 
 CHECK_PARALLEL = 4
-CHECK_MAX = 80  # per update call (a group of up to 30 messages); more than this is left as proposed (logged)
+CHECK_MAX = 80  # legacy compatibility mode only; production checks all proposals
 MESSAGE_CHARS = 2500
 DETAIL_LINES = 4  # of the item a change is written on, so the model sees what the item covers, not only its name
 ITEM_SOURCES = 3  # messages that wrote the item, shown when asking whether a message is about it
@@ -120,6 +120,8 @@ KEY_HELP = {
     'trang_thai': '"trang_thai": true|false',
     'tien_do': '"tien_do": true|false',
     'go_vuong': '"go_vuong": true|false',
+    'ngay_bat_dau': '"ngay_bat_dau": true|false',
+    'moc_ban_giao': '"moc_ban_giao": true|false',
     'vuong_mac': '"vuong_mac": true|false',
     'trung_voi': '"trung_voi": "mã việc đang có mà việc mới chính là, hoặc rỗng"',
     'trang_thai_tin': '"trang_thai_tin": "chua_bat_dau|dang_lam|bi_chan|tam_dung|hoan_thanh hoặc rỗng"',
@@ -493,8 +495,7 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
             answer['trang_thai'] = True
     if 'nguoi' in keys and not _confirmed(answer, 'nguoi'):
         entry.giao_cho = None
-        if isinstance(entry, NewItem):
-            entry.phu_trach = []
+        entry.phu_trach = [] if isinstance(entry, NewItem) else None
         dropped.append('nguoi')
     if 'han' in keys and not _confirmed(answer, 'han'):
         from open_webui.tracker.evidence import explicit_date, explicit_time
@@ -944,7 +945,7 @@ async def check_delta(
     def keep_done(entry, name, refs, answer) -> None:
         # 100% written in the message (code checked the number, the check confirmed it) is done by definition: the
         # focused re-ask read "Chưa bắt đầu - 100%" by the words (test-k9-meo M12), against the rule that the number wins.
-        if entry.trang_thai == 'hoan_thanh' and 'trang_thai' in (answer or {}) and entry.tien_do != 100:
+        if entry.trang_thai == 'hoan_thanh' and 'trang_thai' in (answer or {}) and (preserve_events or entry.tien_do != 100):
             done_claims.append((entry, name, refs, str(answer.get('cau_trang_thai') or '')))
 
     denied: list = []  # (entry, refs, keys, answer) of new work judged not work, asked again alone

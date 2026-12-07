@@ -921,6 +921,8 @@ def _closed_as_relations(delta, archive, open_items=()) -> None:
             ten=change.ten or closed_name or 'việc đã đóng', viec_cu=change.id, quan_he=change.quan_he or 'cung_viec',
             han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai, tien_do=change.tien_do,
             vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho,
+            ngay_bat_dau=change.ngay_bat_dau, moc_ban_giao=change.moc_ban_giao, unit_refs=change.unit_refs,
+            ket_qua=change.ket_qua, tiep_theo=change.tiep_theo, dau_ra=change.dau_ra, phoi_hop=change.phoi_hop,
         ))
     delta.cap_nhat = kept
 
@@ -1165,6 +1167,10 @@ def _assign_owners(delta, ref_sources: dict, ctx, counts: dict, state=None, unso
     for new in delta.hang_muc_moi:
         refs = [r for r in new.nguon if r in ref_sources]
         guessed = not refs
+        if guessed and unsourced is not None:
+            unsourced.append(new)
+            counts['nguon_chua_xac_minh'] = counts.get('nguon_chua_xac_minh', 0) + 1
+            continue
         if guessed:
             refs = list(ref_sources)
             counts['nguon_theo_luot'] = counts.get('nguon_theo_luot', 0) + 1
@@ -1585,8 +1591,13 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             units = coverage.source_units(unit_messages)
             chat_base = chat_messages
             chat_messages = coverage.annotate(chat_base, units)
+            from open_webui.tracker.fast_validation import extract_group
             try:
-                delta = await llm.generate_state_update(chat_messages, refs=refs, item_ids=shown_ids)
+                delta = extract_group(unit_messages, state.hang_muc, day) if not units and len(unit_messages) == len(group) else None
+                if delta is None:
+                    delta = await llm.generate_state_update(chat_messages, refs=refs, item_ids=shown_ids)
+                else:
+                    counts['fast_extracted'] = counts.get('fast_extracted', 0) + len(delta.cap_nhat)
             except llm.TrackerOutputError as e:
                 if len(group) >= 2:
                     half = len(group) // 2

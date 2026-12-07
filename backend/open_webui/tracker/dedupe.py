@@ -75,7 +75,9 @@ async def candidate_pairs(items: list) -> list[tuple]:
                 share = len(words[a] & words[b]) / shorter
                 if share >= MIN_WORDS:
                     pairs[(a, b)] = share
-    ranked = sorted(pairs, key=pairs.get, reverse=True)[:PAIRS_MAX]
+    from open_webui.tracker.identity import incompatible
+    ranked = sorted((p for p in pairs if not incompatible(items[p[0]].ten, items[p[1]].ten)),
+                    key=pairs.get, reverse=True)[:PAIRS_MAX]
     return [(items[a], items[b]) for a, b in ranked]
 
 

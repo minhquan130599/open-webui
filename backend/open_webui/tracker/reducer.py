@@ -6,6 +6,10 @@ from open_webui.tracker.schema import (
 
 
 def apply_patch(item, patch, day, version, sources, *, owner_mode='add'):
+    from open_webui.tracker.event_log import event_id
+    fingerprint = event_id(patch, sources, version)
+    if fingerprint in item.event_ids:
+        return False
     def fresh(field):
         return not newer_than(item, field, version)
 
@@ -75,6 +79,8 @@ def apply_patch(item, patch, day, version, sources, *, owner_mode='add'):
                                  getattr(patch, 'dau_ra', None))
     item.nguon = _add_sources(item.nguon, list(sources))
     item.cap_nhat_luc = max(item.cap_nhat_luc or '', day)
+    item.event_ids = list(dict.fromkeys([*item.event_ids, fingerprint]))[-512:]
+    return True
 
 
 def merge_items(keep, drop):
@@ -101,4 +107,5 @@ def merge_items(keep, drop):
     for person, info in drop.ket_qua_ca_nhan.items():
         if info.get('version', '') >= keep.ket_qua_ca_nhan.get(person, {}).get('version', ''):
             keep.ket_qua_ca_nhan[person] = info
+    keep.event_ids = list(dict.fromkeys([*keep.event_ids, *drop.event_ids]))[-512:]
     keep.cap_nhat_luc = max(keep.cap_nhat_luc or '', drop.cap_nhat_luc or '') or None

@@ -212,6 +212,7 @@ class WorkItem(_Entry):
     ngay_bat_dau: Optional[str] = None
     moc_ban_giao: list[dict] = Field(default_factory=list)
     ket_qua_ca_nhan: dict[str, dict] = Field(default_factory=dict)
+    event_ids: list[str] = Field(default_factory=list)
 
     @field_validator('moc', mode='before')
     @classmethod
@@ -1097,6 +1098,7 @@ def apply_delta(
         return max(days) if days else today
 
     from open_webui.tracker.reducer import apply_patch, merge_items
+    from open_webui.tracker.event_log import event_id
 
     def version_of(refs: list[str]) -> str:
         versions = [ref_versions[r] for r in refs if ref_versions and r in ref_versions]
@@ -1105,6 +1107,7 @@ def apply_delta(
     def record(entry, item, outcome):
         if journal is not None:
             journal.append({
+                'event_id': event_id(entry, _map_refs(entry.nguon, ref_map), version_of(entry.nguon)),
                 'target': item.id if item else None, 'outcome': outcome,
                 'sources': _map_refs(entry.nguon, ref_map),
                 'version': version_of(entry.nguon),
@@ -1215,6 +1218,17 @@ def apply_delta(
             # ("mo_lai") or asks for it again ("lap_lai") makes a new item, noted with the closed one; the closed item
             # keeps its history in the archive. A message from before the closing changes nothing.
             if new.quan_he == 'mo_lai' and after_closing(entry):
+                if reopened is not None and new.viec_cu not in by_id:
+                    restored = WorkItem.model_validate(entry)
+                    restored.chi_tiet = list(dict.fromkeys([*restored.chi_tiet, closed_note(entry, 'Mở lại')]))[-MAX_DETAILS:]
+                    restored.trang_thai = 'dang_lam'
+                    restored.hoan_thanh_luc = None
+                    state.hang_muc.append(restored)
+                    by_id[restored.id] = restored
+                    by_key[normalize_key(restored.ten)] = restored
+                    reopened.add(restored.id)
+                    update(restored, new, sources)
+                    return restored
                 return create(new.model_copy(update={'ten': new.ten or entry.get('ten') or ''}), sources,
                               closed_note(entry, 'Mở lại'))
             if new.quan_he == 'lap_lai' and after_closing(entry):
@@ -1222,7 +1236,13 @@ def apply_delta(
             return None  # the closed work itself, or a message from before it was closed
         # 2. Same name as an open item.
         if key in by_key:
-            existing = by_key[key]
+            matches = [i for i in by_id.values() if normalize_key(i.ten) == key]
+            if len(matches) != 1:
+                if review is not None:
+                    review.append(PendingItem(ten=f'Cập nhật cần xác minh: {new.ten}'[:200], id=new_item_id(),
+                                              tin_lien_quan=sources, ly_do='Nhiều việc cùng tên', chua_giao=True).model_dump())
+                return None
+            existing = matches[0]
             update(existing, new, sources)
             return existing
         # 3. Same name as a closed item the model did not relate it to: new work when asked after the closing,
@@ -1307,17 +1327,20 @@ def merge_pending(
     open_names = {normalize_key(item.get('ten') or '') for item in merged.get('hang_muc') or []}
     waiting = [
         entry for entry in (current or {}).get('cho_xac_nhan') or []
-        if entry.get('id') not in (promoted or set()) and normalize_key(entry.get('ten') or '') not in open_names
+        if entry.get('id') not in (promoted or set()) and (entry.get('ly_do') or normalize_key(entry.get('ten') or '') not in open_names)
     ]
-    seen = {normalize_key(entry.get('ten') or '') for entry in [*waiting, *(merged.get('hang_muc') or [])]}
+    def review_key(entry):
+        return (normalize_key(entry.get('ten') or ''), tuple(sorted(entry.get('tin_lien_quan') or [])), entry.get('ly_do') or '')
+    seen = {review_key(entry) for entry in waiting}
     closed = {normalize_key(entry.get('ten') or '') for entry in archive or []}
     for entry in new:
         name = normalize_key(entry.get('ten') or '')
         # A new item read without a source that is closed work is not asked about again; an item taken out of the
         # progress (it has a reason) always waits, whatever was closed under its name.
-        if name and name not in seen and (entry.get('ly_do') or name not in closed):
+        key = review_key(entry)
+        if name and key not in seen and (entry.get('ly_do') or (name not in closed and name not in open_names)):
             waiting.append(entry)
-            seen.add(name)
+            seen.add(key)
     return waiting
 
 

@@ -293,8 +293,8 @@ def test_every_row_gets_exactly_one_outcome():
               'skip': ['f5']}
     decided, problems = filerows.check_answer(answer, refs, {'e1'}, set())
     # f1 twice in one place counts once; f6, written nowhere, is skipped as the prompt says.
-    assert decided == {'f1': ('new', 'A'), 'f3': ('existing', 'e1'), 'f5': ('skip', ''), 'f6': ('skip', '')}
-    assert set(problems) == {'f2', 'f4'}
+    assert decided == {'f1': ('new', 'A'), 'f3': ('existing', 'e1'), 'f5': ('skip', '')}
+    assert set(problems) == {'f2', 'f4', 'f6'}
     assert 'nhiều mục' in problems['f2'] and 'zz' in problems['f4']
 
 
@@ -307,7 +307,7 @@ def test_unclear_rows_are_asked_again_and_two_rows_never_share_an_item(monkeypat
     async def fake_ask(prompt, max_tokens):
         asked.append(prompt)
         if len(asked) == 1:  # f1 and f2 both on e1, f3 left out (skipped)
-            return {'reason': 'f3 không phải việc', 'existing': {'f1': 'e1', 'f2': 'e1'}}
+            return {'reason': 'f3 không phải việc', 'existing': {'f1': 'e1', 'f2': 'e1'}, 'skip': ['f3']}
         # Asked in a small question with only that item and the two rows that went to it (r1 = f1, r2 = f2).
         assert 'Bước 1 | phụ trách: -' in prompt and 'ghi từ tin nhắn' in prompt and '[r1]' in prompt and '[r2]' in prompt and '[r3]' not in prompt
         return {'chinh_la': 'r1', 'ly_do': 'r2 là bước khác'}

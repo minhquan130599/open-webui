@@ -19,3 +19,13 @@ def test_explicit_business_identity_conflict():
     assert incompatible('Báo cáo OPP_ALPHA01', 'Báo cáo OPP_BETA01')
     assert not incompatible('Báo cáo', 'Báo cáo OPP_ALPHA01')
     assert fuse('Báo cáo OPP_ALPHA01', ['Báo cáo OPP_BETA01', 'Báo cáo OPP_ALPHA01'], [0, 1], 2) == [1]
+
+
+
+def test_fast_extraction_group_does_not_call_model():
+    from open_webui.tracker.fast_validation import extract_group
+    task = WorkItem(id='a', ten='Báo cáo Alpha')
+    msg = SimpleNamespace(content='Tên việc: Báo cáo Alpha\nTiến độ: 70%\nDeadline: 04/12/2026')
+    delta = extract_group({'m1': msg}, [task], '2026-12-03')
+    assert delta.cap_nhat[0].tien_do == 70
+    assert extract_group({'m1': msg, 'm2': SimpleNamespace(content='xong rồi')}, [task], '2026-12-03') is None

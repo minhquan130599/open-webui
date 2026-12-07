@@ -41,7 +41,7 @@ def direct_fields(entry, item, readable, items):
     if status is not None:
         known = {'dang lam': 'dang_lam', 'chua bat dau': 'chua_bat_dau',
                  'bi chan': 'bi_chan', 'tam dung': 'tam_dung'}
-        if known.get(fold(status)) is None or known[fold(status)] != WorkItem._status(entry.trang_thai):
+        if not entry.trang_thai or known.get(fold(status)) is None or known[fold(status)] != WorkItem._status(entry.trang_thai):
             return False
     elif entry.trang_thai:
         return False
@@ -61,3 +61,44 @@ def direct_fields(entry, item, readable, items):
     elif entry.han:
         return False
     return bool(p is not None or dates or status)
+
+
+
+def extract_group(readable, items, day):
+    """No-model path only if EVERY input is an explicit update to a unique known item.
+    Mixed batches go through the normal extractor, so no conversational context is lost.
+    """
+    from open_webui.tracker.schema import ItemChange, StateDelta
+    by_id = {i.id: i for i in items if i.id}
+    changes = []
+    for ref, msg in readable.items():
+        if any(getattr(msg, k, None) for k in ('edited', 'deleted', 'parent_id', 'files', 'attachments', 'asks_ai', 'part')):
+            return None
+        fields = {}
+        for line in (msg.content or '').strip().splitlines():
+            if not line.strip():
+                continue
+            match = re.fullmatch(r'\s*([^:]+):\s*(.+?)\s*', line)
+            if not match:
+                return None
+            key = fold(match.group(1))
+            if key in fields:
+                return None
+            fields[key] = match.group(2)
+        title = fields.get('ten viec')
+        matches = [i for i in items if title and fold(i.ten) == fold(title)]
+        if len(matches) != 1 or matches[0].trang_thai == 'hoan_thanh':
+            return None
+        p = fields.get('tien do')
+        percent = re.fullmatch(r'(100|\d{1,2})\s*%', p or '')
+        dates = [fields[k] for k in ('han hoan thanh', 'han ban giao', 'deadline') if k in fields]
+        status = {'dang lam': 'dang_lam', 'chua bat dau': 'chua_bat_dau',
+                  'bi chan': 'bi_chan', 'tam dung': 'tam_dung'}.get(fold(fields.get('trang thai', '')))
+        entry = ItemChange(id=matches[0].id, nguon=[ref],
+                           tien_do=int(percent.group(1)) if percent else None,
+                           han=due_date(dates[0], day) if len(dates) == 1 else None,
+                           trang_thai=status)
+        if not direct_fields(entry, matches[0], readable, by_id):
+            return None
+        changes.append(entry)
+    return StateDelta(cap_nhat=changes) if changes else None
