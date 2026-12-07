@@ -654,6 +654,10 @@ def from_answer(data, *, atomic: bool = False):
     with an id it changes that item, without one it is new. Fields the model left out stay out (unchanged)."""
     if not isinstance(data, dict) or not any(key in data for key in _ANSWER_KEYS):
         return data
+    # from_answer is called explicitly in the atomic parser and again by the Pydantic validator.
+    # Never interpret the already-normalized internal shape as another English response.
+    if any(key in data for key in ('hang_muc_moi', 'cap_nhat', 'khong_viec', 'chua_ro', 'tom_tat_lo')):
+        return data
     new, changes = [], []
     by_key: dict[str, dict] = {}  # new tasks of this answer by the key the model gave them ("n1")
     for task in data.get('tasks') or []:
@@ -836,7 +840,8 @@ class StateDelta(BaseModel):
     def _drop_invalid(cls, value):
         if not isinstance(value, list):
             return []
-        return [v for v in value if isinstance(v, dict) and _clean_text(v.get('id', v.get('vao')))]
+        return [v for v in value if (isinstance(v, (ItemChange, ItemMerge, ItemWithdraw))
+                                     or (isinstance(v, dict) and _clean_text(v.get('id', v.get('vao')))))]
 
 
 # What the update model writes and the order the example in the prompt lists it in (answer_shape, generated from
