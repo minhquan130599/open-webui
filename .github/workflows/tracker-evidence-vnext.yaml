@@ -1,7 +1,7 @@
 name: Tracker evidence vNext checks
 on:
   push:
-    branches: [feature/tracker-evidence-vnext]
+    branches: [feature/tracker-evidence-vnext, feature/tracker-semantic-vnext]
     paths: ['backend/open_webui/tracker/**', '.github/workflows/tracker-evidence-vnext.yaml']
   workflow_dispatch:
 permissions:
@@ -29,4 +29,8 @@ jobs:
           backend/open_webui/tracker/tests/test_adaptive_validation.py
           backend/open_webui/tracker/tests/test_token_budget.py
           backend/open_webui/tracker/tests/test_unit_coverage.py
+          backend/open_webui/tracker/tests/test_semantic_evidence.py
+          backend/open_webui/tracker/tests/test_fuzzy_semantic.py
+          backend/open_webui/tracker/tests/test_semantic_operations.py
+          backend/open_webui/tracker/tests/test_event_replay.py
           -k 'not excel_missing'
