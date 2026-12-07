@@ -954,7 +954,7 @@ async def get_builtin_tools(
     skill_ids = sorted(set(extra_params.get('__skill_ids__') or []))
     workspace_skill_ids = [skill_id for skill_id in skill_ids if not skill_id.startswith('terminal:')]
     if is_builtin_tool_enabled('skills'):
-        # The manifest is preloaded as a list_available_skills result; the real tool answers repeat calls.
+        # The manifest is in the system message; the real tool answers when the model asks for it again.
         if metadata.get('skill_manifest'):
             builtin_functions.append(list_available_skills)
         if skill_ids:

@@ -276,7 +276,12 @@ async def list_my_projects(
 ) -> str:
     """
     List projects (channels) the user can access with a short status: overview, number of work items,
-    blocked items, overdue items and risks. Use it for questions spanning several projects.
+    blocked items, overdue items and risks. Use it for questions spanning several projects, and with query to find a
+    project the user names (by customer, place, product or a short name) that is not found by its name.
+    A project is the one asked about only when the result shows it (a short name or another spelling included); unsure:
+    say what was found, by its real name, and ask; nothing: say it was not found among the user's channels. Never give a
+    customer, place or name the user said to another project. When filtering work by customer, place or product, keep
+    only items whose name or details name it; items that may be about another one are reported apart as unclear.
 
     :param query: Optional words to find (customer, place, product, project code…). A project matches when its
         name, description, overview or one work item contains every word, in any order (words typed without
@@ -441,6 +446,9 @@ async def build_project_report(
     progress summary (daily, weekly, monthly, overall, per person, several projects), and for analysis such
     as evaluating each member's performance. Then write the answer yourself following the guide it returns.
     Closed and cancelled items are left out unless include_closed is true.
+    With a list of matching items (status, due date), answer from that list and mention every item in it; when you keep
+    only a part (one unit, one contract), say what was left out. Asked why something is missing: read the result you
+    got again before explaining, do not guess.
 
     :param project: Channel ID or name of the project; empty for every project the user can access
     :param period: day, week, month, quarter, all, or a number of days, for the activity timeline
