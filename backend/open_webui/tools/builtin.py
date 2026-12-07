@@ -1783,8 +1783,10 @@ async def search_chats(
 ) -> str:
     """
     Search the user's previous chat conversations by title and message content,
-    excluding the current chat. Helpful for finding details from earlier
-    conversations when they are not already visible in the current context.
+    excluding the current chat. Use it only when the user refers to an earlier
+    conversation ("hôm trước mình hỏi…", "như lần trước") and the detail is not
+    in the current chat; not for greetings, small talk or questions the project
+    and file tools answer.
     Previous chats include the assistant's earlier answers, which may be wrong: use them to know where to
     look, and take project facts again from the project tools.
     Exact phrase matches are preferred, and descriptive keyword queries are
@@ -4864,7 +4866,8 @@ async def view_skill(
     __metadata__: dict = None,
     __event_call__: callable = None,
 ) -> str:
-    """Read skill instructions and file list. Large skills return an opening preview and next_offset.
+    """Read skill instructions and file list, when the user's request needs what that skill describes (not for greetings
+    or small talk). Large skills return an opening preview and next_offset.
 
     :param id: Skill ID from the available skills manifest.
     """

@@ -14,6 +14,20 @@ from open_webui.utils.misc import get_content_from_message, get_last_user_messag
 
 log = logging.getLogger(__name__)
 
+def _recall_min_score() -> float:
+    """The lowest search score (vector stores give (1 + cosine) / 2) of a memory recalled with a message, from the
+    cosine set in MEMORY_RECALL_MIN_COSINE (bge-m3: unrelated Vietnamese texts ~0.3-0.45, related ones above 0.55)."""
+    import os
+
+    try:
+        cosine = float(os.getenv('MEMORY_RECALL_MIN_COSINE', '0.55'))
+    except ValueError:
+        cosine = 0.55
+    return (1.0 + cosine) / 2.0
+
+
+MEMORY_RECALL_MIN_SCORE = _recall_min_score()
+
 MEMORY_CONTEXT_OPEN = '<memory_context>'
 MEMORY_CONTEXT_CLOSE = '</memory_context>'
 
@@ -342,8 +356,13 @@ async def recall_memories(request, messages: list[dict], user, model: dict | Non
             sections['neighborhood'].append(memory_label(memory))
 
     if results and hasattr(results, 'documents') and results.documents:
+        scores = results.distances[0] if getattr(results, 'distances', None) and results.distances[0] else []
         for doc_idx, doc in enumerate(results.documents[0]):
             if not doc:
+                continue
+            # The k nearest memories are returned whatever the message is: "chào" got 8 project facts of old chats,
+            # which the model then talked about. Only memories close in meaning to what the user wrote are recalled.
+            if doc_idx < len(scores) and scores[doc_idx] is not None and scores[doc_idx] < MEMORY_RECALL_MIN_SCORE:
                 continue
 
             metadata = {}
