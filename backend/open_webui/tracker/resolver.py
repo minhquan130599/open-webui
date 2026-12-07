@@ -1,7 +1,7 @@
 """Recover malformed update IDs without guessing from ordinal or similarity alone."""
 import json
 from open_webui.tracker.schema import item_text
-from open_webui.tracker.identity import incompatible, codes
+from open_webui.tracker.identity import candidate_conflict
 from open_webui.tracker.evidence import exact_candidates
 
 
@@ -30,7 +30,7 @@ async def recover_ids(delta, items, readable, ref_map, relevance, llm, counts):
         parent_sources={f'msg:{readable[r].parent_id}' for r in refs if readable[r].parent_id}
         linked=[i for i,item in enumerate(items) if parent_sources.intersection(item.nguon)]
         indexes=list(dict.fromkeys([*linked,*order]))[:8]
-        candidates=[items[i] for i in indexes if items[i].id and not incompatible(change.ten or text,items[i].ten)]
+        candidates=[items[i] for i in indexes if items[i].id and not candidate_conflict(change.ten or text,items[i].ten)]
         if not candidates:
             continue
         allowed[str(n)]={i.id:i for i in candidates}

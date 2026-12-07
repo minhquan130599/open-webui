@@ -1713,12 +1713,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     if not any(r in ref_sources for r in new.nguon):
                         new.nguon = [only]
             withdrawn += _withdraw(state, delta, ref_map, {m.id for m in group if m.edited}, counts, pending)
+            coverage.scope_sources(delta, units, readable, ref_map, ref_sources, ref_days, ref_versions)
             _closed_as_relations(delta, archive_by_id, state.hang_muc)
             from open_webui.tracker.resolver import recover_ids
             await recover_ids(delta, state.hang_muc, readable, ref_map, relevance, llm, counts)
             _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts, readable=readable,
                                 state_items=state.hang_muc, ref_map=ref_map, day=day, pending=pending)
-            coverage.scope_sources(delta, units, readable, ref_map, ref_sources, ref_days, ref_versions)
             # Every proposed item and change is looked at once more, alone, before anything is applied: only the
             # owner, deadline, status, progress and target item the model confirms are kept (check.py).
             checking = time.monotonic()
@@ -1746,11 +1746,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             delta.cap_nhat.sort(key=lambda c: max((ref_versions.get(r, ref_days.get(r, day)) for r in c.nguon), default=day))
             changed_groups = _assign_owners(delta, ref_sources, ctx, counts, state, unsourced)
             pending += [_pending_entry(new, group, day) for new in unsourced]
-            coverage.reconcile(delta, units, day, pending, event_journal, counts)
+            journal_start = len(event_journal)
             state, merged = apply_delta(
                 state, delta, ref_map, day, archived_keys, archive_by_id, group_ns, reopened, ref_days, review=pending,
                 ref_versions=ref_versions, journal=event_journal, unit_keys={u.ref: u.key for u in units}
             )
+            coverage.finalize(delta, units, day, pending, event_journal, counts, journal_start)
             # A message asked to cancel an item ("Trạng thái: Hủy"): the item waits for a manager, who confirms by
             # deleting it there or adds it back; it is out of the progress and the reports meanwhile.
             for request in delta.huy:

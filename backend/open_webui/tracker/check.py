@@ -126,6 +126,7 @@ KEY_HELP = {
     'moc_ban_giao': '"moc_ban_giao": true|false',
     'han_dieu_kien': '"han_dieu_kien": true|false (hạn chưa có ngày chính xác, câu nguồn đúng)',
     'bo_nguoi': '"bo_nguoi": true|false (tin nói rõ các người này không còn phụ trách)',
+    'xung_dot': '"xung_dot": true|false (cùng một việc, cùng phạm vi và thời điểm, trạng thái thực tế mâu thuẫn với tiến độ thực tế)',
     'vuong_mac': '"vuong_mac": true|false',
     'trung_voi': '"trung_voi": "mã việc đang có mà việc mới chính là, hoặc rỗng"',
     'trang_thai_tin': '"trang_thai_tin": "chua_bat_dau|dang_lam|bi_chan|tam_dung|hoan_thanh hoặc rỗng"',
@@ -749,7 +750,8 @@ async def check_delta(
         text = '\n'.join(readable[r].content or '' for r in refs)
         if conflicting_progress(text, entry.tien_do):
             conflicts.append((entry, refs, entry.tien_do))
-            entry.trang_thai, entry.tien_do = None, None
+            if not preserve_events:
+                entry.trang_thai, entry.tien_do = None, None
         if not preserve_events:
             _progress_written(entry, readable, counts)
     todo = []
@@ -822,6 +824,9 @@ async def check_delta(
             refs = [r for r in entry.nguon if r in readable] or list(readable)
             sender = readable[refs[0]].user_name if refs else ''
             lines, keys = _questions(entry, item, sender, semantic=preserve_events)
+            if preserve_events and any(entry is e for e, _, _ in conflicts):
+                lines.append('- Hai dấu hiệu mâu thuẫn có thực sự cùng việc/phạm vi/thời điểm, không phải hai việc hay kế hoạch vs thực tế? → xung_dot')
+                keys.append('xung_dot')
             specs.append({'entry': entry, 'item': item, 'refs': refs, 'lines': lines, 'keys': keys})
         news = [s['entry'] for s in specs if s['item'] is None]
         twins = await neighbours(news) if look_for_twins and neighbours else {}
@@ -967,6 +972,8 @@ async def check_delta(
 
     pending: list[dict] = []
     for entry, refs, progress in conflicts:
+        if preserve_events:
+            continue
         pending.append(_waiting(entry.ten or 'Cập nhật tiến độ mâu thuẫn', refs, ref_map, day,
                                 f'Trạng thái và tiến độ {progress}% mâu thuẫn; cần xác minh.', [],
                                 details=[(readable[r].content or '')[:300] for r in refs]))
@@ -985,8 +992,14 @@ async def check_delta(
         if entry.trang_thai == 'hoan_thanh' and 'trang_thai' in (answer or {}) and (preserve_events or entry.tien_do != 100):
             done_claims.append((entry, name, refs, str(answer.get('cau_trang_thai') or '')))
 
+    scoped_conflicts = set()
     def validate_values(entry, answer, keys, refs):
         original = entry.model_dump(mode='json')
+        if preserve_events and any(entry is e for e, _, _ in conflicts) and answer.get('xung_dot') is not False:
+            scoped_conflicts.add(id(entry))
+            pending.append(_waiting('Mâu thuẫn cần xác minh: ' + (entry.ten or str(getattr(entry,'id','')))[:130], refs, ref_map, day,
+                                    'Chưa giải quyết mâu thuẫn trạng thái và tiến độ', [], details=[str(original)[:300]]))
+            counts['xung_dot_trang_thai_tien_do'] = counts.get('xung_dot_trang_thai_tien_do', 0) + 1
         _drop_unconfirmed(entry, answer, keys, counts, refs, readable, semantic=preserve_events)
         if preserve_events:
             fields = ('tien_do', 'han', 'han_gio', 'han_dieu_kien', 'trang_thai', 'vuong_mac', 'ngay_bat_dau', 'moc_ban_giao', 'giao_cho')
@@ -1111,7 +1124,8 @@ async def check_delta(
 
     # The validator must not reintroduce a contradictory status after the first check.
     for entry, _, _ in conflicts:
-        entry.trang_thai, entry.tien_do = None, None
+        if not preserve_events or id(entry) in scoped_conflicts:
+            entry.trang_thai, entry.tien_do = None, None
     for entry in [*delta.cap_nhat, *delta.hang_muc_moi]:
         messages = [readable[r] for r in entry.nguon if r in readable]
         text = '\n'.join(m.content or '' for m in messages)

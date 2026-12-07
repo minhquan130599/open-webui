@@ -25,7 +25,7 @@ def state_delta(before, after):
     before,after=before or {},after or {}
     old={i['id']:i for i in before.get('hang_muc',[]) if i.get('id')}
     new={i['id']:i for i in after.get('hang_muc',[]) if i.get('id')}
-    return {'set':{k:v for k,v in after.items() if k!='hang_muc' and before.get(k)!=v},
+    return {'set':{k:v for k,v in after.items() if k!='hang_muc' and (k not in before or before.get(k)!=v)},
             'remove_keys':[k for k in before if k not in after and k!='hang_muc'],
             'upsert':[v for k,v in new.items() if old.get(k)!=v],
             'remove':[k for k in old if k not in new],

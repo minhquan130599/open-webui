@@ -136,3 +136,24 @@ def scope_sources(delta, units, readable, ref_map, ref_sources, ref_days, ref_ve
         parents = {r.rsplit('u', 1)[0] for r in aliases}
         if aliases:
             entry.nguon = list(dict.fromkeys([*aliases, *(r for r in entry.nguon if r not in parents)]))
+
+
+
+def finalize(delta, units, day, pending, journal, counts, journal_start):
+    """Audit after the reducer, not just after a proposal appeared in JSON."""
+    applied = {key for event in journal[journal_start:] if event.get('outcome') == 'applied'
+               for key in event.get('unit_ids', [])}
+    dispositions_now = dispositions(delta, units)
+    for unit in units:
+        if unit.key in applied:
+            outcome = 'applied'
+        elif dispositions_now.get(unit.ref) == 'no_task':
+            outcome = 'no_task'
+        else:
+            outcome = 'review'
+            pending.append(PendingItem(id=new_item_id(), ten=f'Đơn vị cần xác minh [{unit.key[:10]}]: {unit.text[:100]}',
+                chua_giao=True,tao_luc=day,cap_nhat_luc=day,tin_lien_quan=[unit.source],
+                ly_do='Chưa có sự kiện được áp dụng cho đơn vị này',chi_tiet=[unit.context[:300],unit.text[:300]]).model_dump())
+        journal.append({'unit_id':unit.key,'source':unit.source,'outcome':outcome,
+                        'reason':delta.unit_no_task.get(unit.ref) if outcome=='no_task' else None})
+        counts['unit_'+outcome]=counts.get('unit_'+outcome,0)+1
