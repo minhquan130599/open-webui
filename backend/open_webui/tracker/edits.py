@@ -343,12 +343,30 @@ async def can_set_level(channel, user, level: Optional[str]) -> bool:
 
 # ---- The channel is told: one message per action, so its members follow changes made outside the conversation. ----
 
+COUNT_WORDS = {'them': 'thêm', 'sua': 'sửa', 'sua_cho': 'sửa', 'dong': 'đóng', 'huy': 'hủy', 'xoa': 'xóa',
+               'mo_lai': 'mở lại', 'duyet_cho': 'duyệt', 'bo_cho': 'bỏ', 'huy_cho': 'xác nhận hủy'}
+# A notice of more changes than this shows the first SHOWN_CHANGES and folds the rest (closed), so closing 50 items at
+# once is a few lines in the channel, not 50.
+FOLD_AFTER = 5
+SHOWN_CHANGES = 3
+
+
 def notice_text(changes: list[dict], user_name: str) -> str:
     via = ' (qua trợ lý AI)' if any(e.get('via') == 'chat' for e in changes) else ''
     lines = [describe(e) for e in changes]
     if len(lines) == 1:
         return f'✏️ {user_name} đã {lines[0]}{via}'
-    return f'✏️ {user_name} đã cập nhật tiến độ{via}:\n' + '\n'.join(f'- {line}' for line in lines)
+    counts: dict[str, int] = {}
+    for edit in changes:
+        word = COUNT_WORDS.get(edit.get('action'), 'cập nhật')
+        counts[word] = counts.get(word, 0) + 1
+    head = f'✏️ {user_name} đã ' + ', '.join(f'{word} {n} việc' for word, n in counts.items()) + f'{via}:\n'
+    listed = [f'- {line}' for line in lines]
+    if len(lines) <= FOLD_AFTER:
+        return head + '\n'.join(listed)
+    rest = listed[SHOWN_CHANGES:]
+    return (head + '\n'.join(listed[:SHOWN_CHANGES])
+            + f'\n\n<details>\n<summary>Xem thêm {len(rest)} việc</summary>\n\n' + '\n'.join(rest) + '\n</details>')
 
 
 async def announce(channel_id: str, changes: list[dict], user) -> Optional[str]:

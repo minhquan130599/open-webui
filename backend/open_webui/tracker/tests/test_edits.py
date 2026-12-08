@@ -287,3 +287,16 @@ async def test_the_system_level_comes_from_the_settings_and_a_channel_may_choose
     assert await edits.edit_level((await _channel(owner)).id) == 'quan_ly'  # not a level: the server's default
     await Config.upsert({'tracker.edit_level': None})
     reset_runtime_cache()
+
+
+def test_a_notice_of_many_changes_shows_a_few_and_folds_the_rest():
+    from open_webui.tracker import edits as E
+
+    many = [{'action': 'dong', 'item_ref': {'ten': f'Việc {i}'}} for i in range(50)] + [{'action': 'huy', 'item_ref': {'ten': 'X'}}]
+    text = E.notice_text(many, 'Bình')
+    head, folded = text.split('<details>')
+    assert head.startswith('✏️ Bình đã đóng 50 việc, hủy 1 việc:')
+    assert head.count('\n- ') == E.SHOWN_CHANGES and 'Xem thêm 48 việc' in folded and '«X»' in folded
+    few = E.notice_text(many[:2], 'Bình')
+    assert '<details>' not in few and few.count('\n- ') == 2
+    assert E.notice_text(many[:1], 'Bình') == '✏️ Bình đã đóng việc «Việc 0»'
