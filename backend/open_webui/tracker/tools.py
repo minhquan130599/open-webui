@@ -663,6 +663,15 @@ async def update_project_work(
     :param confirm: true only after the user agreed to the preview (add / close / cancel / delete)
     :return: What was changed, or what is still needed
     """
+    from open_webui.tracker.config import TRACKER_ENABLE_CHAT_EDITS
+
+    if not TRACKER_ENABLE_CHAT_EDITS:
+        return _answer(
+            error='Tạm tắt tạo, sửa, đóng, hủy, xóa và mở lại đầu việc từ chat ngoài vào kênh. '
+                  'Chưa lưu thay đổi nào. Hãy thao tác trực tiếp trong kênh hoặc trang tiến độ dự án.',
+            code='project_chat_edits_disabled',
+        )
+
     from open_webui.models.users import Users
     from open_webui.tracker import edits
     from open_webui.tracker.people import channel_people, match_person

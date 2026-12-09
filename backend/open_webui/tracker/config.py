@@ -13,6 +13,9 @@ def _int_env(name: str, default: int, minimum: int = 1) -> int:
 
 
 ENABLE_PROJECT_TRACKER = _bool_env('ENABLE_PROJECT_TRACKER', False)
+# Private-chat/Telegram mutations are paused until the workflow has been fully validated.
+# Read-only project tools and edits made through the channel UI are independent of this switch.
+TRACKER_ENABLE_CHAT_EDITS = _bool_env('TRACKER_ENABLE_CHAT_EDITS', False)
 # Who may change a channel's progress by hand when the channel did not choose (tracker.edits.can_edit):
 # 'admin' admins only, 'quan_ly' admins + the channel's owner and managers, 'thanh_vien' also every member for the
 # work given to them.

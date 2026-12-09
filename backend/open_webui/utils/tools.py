@@ -920,7 +920,7 @@ async def get_builtin_tools(
         )
 
     # Project tracker tools - per-channel project status maintained in the background
-    from open_webui.tracker.config import ENABLE_PROJECT_TRACKER
+    from open_webui.tracker.config import ENABLE_PROJECT_TRACKER, TRACKER_ENABLE_CHAT_EDITS
 
     if (
         ENABLE_PROJECT_TRACKER
@@ -957,7 +957,7 @@ async def get_builtin_tools(
             str(value or '').startswith(CHANNEL_CHAT_ID_PREFIX)
             for value in (metadata.get('chat_id'), metadata.get('session_id'), extra_params.get('__chat_id__'))
         )
-        if not in_channel:
+        if TRACKER_ENABLE_CHAT_EDITS and not in_channel:
             builtin_functions.append(update_project_work)
 
     # Skills tools - overview, targeted search, and bounded reads of relevant passages.

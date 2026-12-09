@@ -226,8 +226,11 @@ async def test_who_may_change_the_progress_by_hand(monkeypatch):
 async def test_the_ai_changes_work_from_the_main_chat(owner, monkeypatch):
     import json
 
+    from open_webui.tracker import config
     from open_webui.tracker.models import Trackers
     from open_webui.tracker.tools import update_project_work
+
+    monkeypatch.setattr(config, 'TRACKER_ENABLE_CHAT_EDITS', True)
 
     channel = await _channel(owner)
     await _post(channel.id, owner.id, 'Việc A hạn 10/12, Báo cáo tuần')
@@ -264,6 +267,39 @@ async def test_the_ai_changes_work_from_the_main_chat(owner, monkeypatch):
     assert 'Gửi hợp đồng' not in await _items(channel.id)  # nothing saved without the owner asked for
     added = await call(action='add', title='Gửi hợp đồng', due='2026-12-30', confirm=True)
     assert added['ok'] and (await _items(channel.id))['Gửi hợp đồng']['han'] == '2026-12-30'
+
+
+@pytest.mark.asyncio(loop_scope='module')
+@pytest.mark.parametrize('action', ['add', 'update', 'delete', 'close', 'cancel', 'reopen'])
+@pytest.mark.parametrize('chat_id', ['private-chat', 'telegram-private-chat', None])
+async def test_disabled_chat_edits_block_even_confirmed_direct_calls(monkeypatch, action, chat_id):
+    import json
+    from unittest.mock import AsyncMock
+
+    from open_webui.tracker import config, tools
+
+    monkeypatch.setattr(config, 'TRACKER_ENABLE_CHAT_EDITS', False)
+    resolve = AsyncMock(side_effect=AssertionError('A disabled call must not access the project or write data'))
+    monkeypatch.setattr(tools, '_resolve_project', resolve)
+    result = json.loads(await tools.update_project_work(
+        project='some-channel', action=action, item='some-item', title='New work', confirm=True,
+        __user__={'id': 'admin', 'role': 'admin'}, __chat_id__=chat_id,
+    ))
+    assert result['code'] == 'project_chat_edits_disabled' and not result.get('ok')
+    resolve.assert_not_awaited()
+
+
+@pytest.mark.parametrize('setting,enabled', [(None, False), ('false', False), ('true', True)])
+def test_chat_edits_switch_defaults_to_disabled(monkeypatch, setting, enabled):
+    import runpy
+
+    from open_webui.tracker import config
+
+    if setting is None:
+        monkeypatch.delenv('TRACKER_ENABLE_CHAT_EDITS', raising=False)
+    else:
+        monkeypatch.setenv('TRACKER_ENABLE_CHAT_EDITS', setting)
+    assert runpy.run_path(config.__file__)['TRACKER_ENABLE_CHAT_EDITS'] is enabled
 
 
 @pytest.mark.asyncio(loop_scope='module')
