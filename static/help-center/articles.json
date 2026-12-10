@@ -449,6 +449,92 @@
 			]
 		},
 		{
+			"id": "progress_add",
+			"category": "Tiến độ công việc",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Tạo việc bằng tay trên bảng Tiến độ",
+			"desc": "Thêm đầu việc AI chưa ghi: tên, hạn, trạng thái, tiến độ, người phụ trách, vướng mắc",
+			"minutes": 3,
+			"icon": "➕",
+			"lead": "Thường bạn chỉ cần nhắn giao việc trong kênh, AI sẽ tự ghi thành đầu việc. Tạo việc bằng tay khi việc không có trong tin nhắn nào, hoặc AI chưa ghi được việc đó.",
+			"steps": [
+				{
+					"title": "Kiểm tra việc đã có chưa",
+					"text": "Mở bảng Tiến độ công việc (biểu tượng hình cột ở góc trên bên phải kênh) và xem việc đã có trong danh sách chưa. Hệ thống không tự gộp việc tạo tay với việc trùng tên, nên tạo trùng sẽ thành hai việc.",
+					"note": "Việc đã có nhưng sai hạn, sai người hoặc sai trạng thái: hãy sửa việc đó (bài \"Sửa việc bằng tay trên bảng Tiến độ\") thay vì tạo việc mới."
+				},
+				{
+					"title": "Bấm nút +",
+					"text": "Bấm nút + (Thêm việc) trên đầu bảng Tiến độ công việc.",
+					"note": "Không thấy nút +: bạn chưa được quyền sửa tiến độ trong kênh này (xem bài \"Phân quyền sửa tiến độ\"), hoặc kênh chưa được AI tổng hợp lần nào. Với kênh mới, hãy gửi tin nhắn đầu tiên và chờ bảng tiến độ có dữ liệu.",
+					"image": "/help-center/images/sv-0-nut-them-viec.png",
+					"caption": "Nút + trên đầu bảng Tiến độ công việc"
+				},
+				{
+					"title": "Điền thông tin việc",
+					"table": {
+						"head": [
+							"Ô",
+							"Cách điền"
+						],
+						"rows": [
+							[
+								"Tên",
+								"Bắt buộc. Ghi rõ kết quả cần đạt, ví dụ \"Chuẩn bị tài liệu nghiệm thu giai đoạn 1\", tránh tên chung chung như \"xử lý\", \"làm tiếp\"."
+							],
+							[
+								"Hạn",
+								"Ngày phải xong. Để trống thì việc hiện \"Chưa có hạn\"."
+							],
+							[
+								"Giờ",
+								"Không bắt buộc. Điền khi việc cần xong trước một giờ cụ thể."
+							],
+							[
+								"Trạng thái",
+								"Mặc định Chưa bắt đầu. Chọn Đang thực hiện nếu việc đã bắt đầu."
+							],
+							[
+								"Tiến độ (%)",
+								"Không bắt buộc, số từ 0 đến 100."
+							],
+							[
+								"Chủ sở hữu",
+								"Tích người phụ trách trong danh sách thành viên kênh, chọn được nhiều người; bấm Xóa để bỏ chọn hết. Kênh đông thì gõ tên hoặc email để tìm. Để trống thì việc nằm trong nhóm Chưa gán."
+							],
+							[
+								"Vướng mắc",
+								"Không bắt buộc. Ghi khó khăn đang gặp."
+							]
+						]
+					},
+					"image": "/help-center/images/sv-3-them-viec.png",
+					"caption": "Cửa sổ Thêm việc đã điền"
+				},
+				{
+					"title": "Lưu",
+					"text": "Bấm Lưu. Màn hình báo \"Đã thêm việc\", việc mới hiện ngay trong bảng và kênh nhận tin \"✏️ <tên bạn> đã thêm việc «...»\" (nếu chủ kênh không tắt thông báo). Lần thêm được ghi vào Lịch sử sửa tay.",
+					"note": "Bấm Hủy bỏ hoặc bấm ra ngoài cửa sổ để đóng mà không tạo việc."
+				},
+				{
+					"title": "Sau khi tạo",
+					"bullets": [
+						"Việc tạo tay được giữ lại khi AI tổng hợp lại kênh.",
+						"Tin nhắn gửi sau trong kênh vẫn cập nhật được việc, ví dụ báo tiến độ hoặc báo \"đã xong\".",
+						"Người phụ trách nhận nhắc hạn như các việc khác.",
+						"Muốn đổi gì thì bấm ... ở việc đó rồi chọn Sửa việc."
+					]
+				},
+				{
+					"title": "Thành viên thường ở mức \"Mọi thành viên (việc của mình)\"",
+					"text": "Ở mức này, thành viên thường cũng tạo được việc, nhưng chỉ cho chính mình: danh sách Chủ sở hữu chỉ có tên bạn, hoặc để trống. Giao việc cho người khác vẫn do chủ kênh, quản lý kênh hoặc quản trị viên làm."
+				}
+			]
+		},
+		{
 			"id": "progress_edit",
 			"category": "Tiến độ công việc",
 			"roles": [
@@ -522,9 +608,7 @@
 				},
 				{
 					"title": "Thêm việc AI chưa ghi",
-					"text": "Bấm + trên đầu bảng. Nhập Tên (bắt buộc), hạn, trạng thái, tiến độ, chọn người phụ trách rồi bấm Lưu. Việc mới hiện ngay trong bảng.",
-					"image": "/help-center/images/sv-3-them-viec.png",
-					"caption": "Cửa sổ Thêm việc"
+					"text": "Bấm + trên đầu bảng, điền tên và các thông tin rồi bấm Lưu. Xem chi tiết ở bài \"Tạo việc bằng tay trên bảng Tiến độ\"."
 				},
 				{
 					"title": "Thông báo trong kênh",

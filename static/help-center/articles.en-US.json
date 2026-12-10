@@ -449,6 +449,92 @@
 			]
 		},
 		{
+			"id": "progress_add",
+			"category": "Work progress",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Add a work item by hand",
+			"desc": "Add work the AI did not record: name, due date, status, progress, owner, blocker",
+			"minutes": 3,
+			"icon": "➕",
+			"lead": "Usually you just give out work in the channel and the AI records it. Add an item by hand when the work is in no message, or the AI did not record it.",
+			"steps": [
+				{
+					"title": "Check the item is not there yet",
+					"text": "Open the Work progress panel (bar chart icon at the top right of the channel) and look for the work. An item added by hand is not merged with one of the same name, so adding it twice makes two items.",
+					"note": "The item exists but its due date, owner or status is wrong: edit it instead (see \"Edit work items by hand in the progress panel\")."
+				},
+				{
+					"title": "Click +",
+					"text": "Click + (Add work item) in the panel header.",
+					"note": "No + button: you may not change this channel's progress (see \"Who may change the progress\"), or the AI has not summarized the channel yet. In a new channel, send a first message and wait for the panel to fill.",
+					"image": "/help-center/images/sv-0-nut-them-viec.png",
+					"caption": "The + button in the Work progress header"
+				},
+				{
+					"title": "Fill in the item",
+					"table": {
+						"head": [
+							"Field",
+							"How"
+						],
+						"rows": [
+							[
+								"Name",
+								"Required. Say the outcome, e.g. \"Prepare phase 1 acceptance documents\"; avoid vague names like \"handle\" or \"continue\"."
+							],
+							[
+								"Due date",
+								"When it must be done. Empty: the item shows \"No due date\"."
+							],
+							[
+								"Time",
+								"Optional, for work due by a given hour."
+							],
+							[
+								"Status",
+								"Not started by default; pick In progress if it has started."
+							],
+							[
+								"Progress (%)",
+								"Optional, 0 to 100."
+							],
+							[
+								"Owner",
+								"Tick the owners among the channel's members (several allowed); Clear unticks all. Search by name or email in large channels. Empty: the item is listed under Unassigned."
+							],
+							[
+								"Blocker",
+								"Optional: what is in the way."
+							]
+						]
+					},
+					"image": "/help-center/images/sv-3-them-viec.png",
+					"caption": "Add work item, filled in"
+				},
+				{
+					"title": "Save",
+					"text": "Click Save. You see \"Work item added\", the item shows in the panel at once, and the channel gets \"✏️ <your name> đã thêm việc «...»\" (unless the owner turned notices off). The addition is listed in Changes by hand.",
+					"note": "Cancel, or click outside the window, to close without adding."
+				},
+				{
+					"title": "Afterwards",
+					"bullets": [
+						"Items added by hand are kept when the AI rebuilds the channel's progress.",
+						"Later messages in the channel still update the item, e.g. progress reports or \"done\".",
+						"Owners get due date reminders as for any other item.",
+						"To change it, click ... on the item and choose Edit work item."
+					]
+				},
+				{
+					"title": "Members at the \"Every member (their own work)\" level",
+					"text": "At this level members can add work too, but only for themselves: the Owner list shows only them, or stays empty. Giving work to others is still for the owner, managers and admins."
+				}
+			]
+		},
+		{
 			"id": "progress_edit",
 			"category": "Work progress",
 			"roles": [
@@ -522,9 +608,7 @@
 				},
 				{
 					"title": "Add work the AI missed",
-					"text": "Click + in the panel header, enter a Name (required), due date, status, progress and owner, then click Save. The new item shows at once.",
-					"image": "/help-center/images/sv-3-them-viec.png",
-					"caption": "Add work item"
+					"text": "Click + in the panel header, fill in the item and click Save. See \"Add a work item by hand\" for details."
 				},
 				{
 					"title": "Notice in the channel",
