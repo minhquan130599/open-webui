@@ -449,6 +449,168 @@
 			]
 		},
 		{
+			"id": "progress_edit",
+			"category": "Work progress",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Edit work items by hand in the progress panel",
+			"desc": "Add work; change the name, due date, status, progress, owner, blocker; see changes by hand",
+			"minutes": 4,
+			"icon": "✏️",
+			"lead": "The AI records work from the channel's messages. When it misses something or gets it wrong, fix it in the Work progress panel. Changes by hand are kept when the AI rebuilds the channel's progress, announced in the channel and listed in Changes by hand.",
+			"steps": [
+				{
+					"title": "Open the Work progress panel",
+					"text": "In a channel, click the Work progress icon (bar chart) at the top right. The panel opens on the right. Its header has a + button (Add work item) and a clock button (Changes by hand).",
+					"note": "No + button and no ... on the items: you may not change this channel's progress. See \"Who may change the progress\"."
+				},
+				{
+					"title": "Open an item's menu",
+					"text": "Hover over the item and click ... next to its status. The menu has:",
+					"table": {
+						"head": [
+							"Entry",
+							"Use it to"
+						],
+						"rows": [
+							[
+								"Edit work item",
+								"Change the name, due date, time, status, progress, owner, blocker"
+							],
+							[
+								"Assign owner",
+								"Change only the owner"
+							],
+							[
+								"Set due date",
+								"Change only the due date"
+							],
+							[
+								"Complete & close",
+								"Close finished work (it moves to Completed / cancelled)"
+							],
+							[
+								"Cancel item",
+								"Real work that will not be done"
+							],
+							[
+								"Delete (not real work)",
+								"The AI took a message for work. The item moves to Completed / cancelled, marked Deleted (not real work)"
+							]
+						]
+					},
+					"note": "At the \"Every member (their own work)\" level, members only see Edit work item, and only on work given to them.",
+					"image": "/help-center/images/sv-1-menu-viec.png",
+					"caption": "Click ... on an item to open its menu"
+				},
+				{
+					"title": "Edit the item",
+					"text": "Click Edit work item, change what you need and click Save. Cancel closes without saving.",
+					"bullets": [
+						"Name: cannot be empty.",
+						"Due date and Time: the time is optional.",
+						"Status: Not started, In progress, Blocked, Done...",
+						"Progress (%): a number from 0 to 100.",
+						"Owner: tick the owner among the channel's members (search by name or email in large channels). The orange line \"Read from the messages: ... (not matched to an account)\" shows names the AI read that match no account; tick the right person.",
+						"Blocker: what is in the way, empty if nothing."
+					],
+					"note": "The bottom of the window lists this item's changes by hand.",
+					"image": "/help-center/images/sv-2-sua-viec.png",
+					"caption": "Edit work item"
+				},
+				{
+					"title": "Add work the AI missed",
+					"text": "Click + in the panel header, enter a Name (required), due date, status, progress and owner, then click Save. The new item shows at once.",
+					"image": "/help-center/images/sv-3-them-viec.png",
+					"caption": "Add work item"
+				},
+				{
+					"title": "Notice in the channel",
+					"text": "Each save posts a message under the editor's name saying what changed, e.g. \"✏️ Lan đã sửa «Task A»: hạn 10/12/2026 → 20/12/2026\". Several items at once: the count, the first 3 items, and the rest under Xem thêm. The AI does not read these notices as work.",
+					"note": "The channel owner can turn these notices off (see \"Who may change the progress\").",
+					"image": "/help-center/images/sv-5-thong-bao-kenh.png",
+					"caption": "Notices after changes by hand"
+				},
+				{
+					"title": "See the channel's changes by hand",
+					"text": "Click the clock button in the panel header: every change by hand, newest first, with what changed, who and when. Every member can see it.",
+					"image": "/help-center/images/sv-4-quyen-lich-su.png",
+					"caption": "Changes by hand (the settings on top are shown to the owner and admins only)"
+				},
+				{
+					"title": "After a change by hand",
+					"text": "Changes by hand are kept when the AI rebuilds the channel's progress. Later messages still update the item, e.g. \"done\" closes it.",
+					"note": "Changing work from a private chat with the AI assistant or from Telegram is paused. Edit in the Work progress panel, or report progress in the channel as usual."
+				}
+			]
+		},
+		{
+			"id": "progress_edit_access",
+			"category": "Work progress",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Who may change the progress",
+			"desc": "Choose who may edit work by hand in a channel; turn notices of changes on or off",
+			"minutes": 3,
+			"icon": "🔐",
+			"lead": "Each channel picks one of three levels. Channels that did not choose follow the default set by an admin (initially \"Admins, owner and managers\").",
+			"steps": [
+				{
+					"title": "The three levels",
+					"table": {
+						"head": [
+							"Level",
+							"Who",
+							"What"
+						],
+						"rows": [
+							[
+								"Admins only",
+								"System admins",
+								"Everything"
+							],
+							[
+								"Admins, owner and managers (default)",
+								"Admins, the channel owner and managers",
+								"Everything: add, edit, assign, set due dates, complete & close, cancel, delete"
+							],
+							[
+								"Every member (their own work)",
+								"As above, plus every member",
+								"Members change the due date, time, status, progress and blocker of work given to them, and add work for themselves"
+							]
+						]
+					},
+					"note": "At the Every member level, members cannot rename work, assign others, complete & close, cancel or delete; the owner, managers and admins still do that."
+				},
+				{
+					"title": "Channel owner: choose the channel's level",
+					"text": "Open the channel's Work progress panel and click the clock button (Changes by hand). At the top, pick a level in Who may change the progress. It is saved at once.",
+					"bullets": [
+						"Server default: follow the level the admin set for all channels.",
+						"Any other level applies to this channel only and wins over the default."
+					],
+					"note": "Only the owner and admins see these settings. Only an admin sets or lifts Admins only; while a channel is at that level, its owner cannot change it.",
+					"image": "/help-center/images/sv-4-quyen-lich-su.png",
+					"caption": "Who may change the progress and Announce changes in the channel"
+				},
+				{
+					"title": "Turn notices on or off",
+					"text": "In the same window, untick Announce changes in the channel to stop the \"✏️ ... đã sửa ...\" messages. On by default. Changes by hand are still recorded."
+				},
+				{
+					"title": "Admin: set the default",
+					"text": "Avatar → Settings → Admin → General, pick a level in Who may change the progress and click Save. It applies to channels that did not choose their own.",
+					"image": "/help-center/images/sv-6-admin-mac-dinh.png",
+					"caption": "Admin → General → Who may change the progress"
+				}
+			]
+		},
+		{
 			"id": "telegram_link",
 			"category": "Telegram",
 			"roles": [

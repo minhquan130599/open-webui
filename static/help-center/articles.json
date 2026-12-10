@@ -449,6 +449,168 @@
 			]
 		},
 		{
+			"id": "progress_edit",
+			"category": "Tiến độ công việc",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Sửa việc bằng tay trên bảng Tiến độ",
+			"desc": "Thêm việc, sửa tên, hạn, trạng thái, tiến độ, người phụ trách, vướng mắc; xem lịch sử sửa tay",
+			"minutes": 4,
+			"icon": "✏️",
+			"lead": "AI tự ghi việc từ tin nhắn trong kênh. Khi AI ghi thiếu hoặc sai, bạn sửa thẳng trên bảng Tiến độ công việc. Thay đổi sửa tay được giữ lại khi AI tổng hợp lại kênh, được thông báo trong kênh và ghi vào Lịch sử sửa tay.",
+			"steps": [
+				{
+					"title": "Mở bảng Tiến độ công việc",
+					"text": "Trong kênh, bấm biểu tượng Tiến độ công việc (hình cột) ở góc trên bên phải. Bảng mở bên phải màn hình. Trên đầu bảng có nút + (Thêm việc) và nút đồng hồ (Lịch sử sửa tay).",
+					"note": "Không thấy nút + và nút ... ở từng việc: bạn chưa được quyền sửa tiến độ trong kênh này. Xem bài \"Phân quyền sửa tiến độ\"."
+				},
+				{
+					"title": "Mở menu của một việc",
+					"text": "Rê chuột vào việc cần sửa, bấm nút ... bên phải nhãn trạng thái. Menu gồm:",
+					"table": {
+						"head": [
+							"Mục",
+							"Dùng khi"
+						],
+						"rows": [
+							[
+								"Sửa việc",
+								"Đổi tên, hạn, giờ, trạng thái, tiến độ, người phụ trách, vướng mắc"
+							],
+							[
+								"Gán người phụ trách",
+								"Chỉ đổi người phụ trách"
+							],
+							[
+								"Đặt hạn",
+								"Chỉ đổi hạn"
+							],
+							[
+								"Hoàn thành & đóng",
+								"Việc đã xong, chuyển vào Đã hoàn thành / đã hủy"
+							],
+							[
+								"Hủy",
+								"Việc có thật nhưng không làm nữa"
+							],
+							[
+								"Xóa (không phải việc)",
+								"AI ghi nhầm một tin nhắn thành việc. Việc chuyển vào Đã hoàn thành / đã hủy với nhãn Đã xóa (không phải việc)"
+							]
+						]
+					},
+					"note": "Ở mức \"Mọi thành viên (việc của mình)\", thành viên thường chỉ thấy Sửa việc, và chỉ ở việc mình phụ trách.",
+					"image": "/help-center/images/sv-1-menu-viec.png",
+					"caption": "Bấm ... ở một việc để mở menu"
+				},
+				{
+					"title": "Sửa việc",
+					"text": "Bấm Sửa việc, sửa các ô cần đổi rồi bấm Lưu. Bấm Hủy bỏ để đóng mà không lưu.",
+					"bullets": [
+						"Tên: tên đầu việc, không được để trống.",
+						"Hạn và Giờ: ngày và giờ phải xong. Giờ để trống nếu không cần.",
+						"Trạng thái: Chưa bắt đầu, Đang thực hiện, Bị chặn, Đã hoàn tất...",
+						"Tiến độ (%): số từ 0 đến 100.",
+						"Chủ sở hữu: tích người phụ trách trong danh sách thành viên kênh (kênh đông thì gõ tên hoặc email để tìm). Dòng chữ cam \"Đọc từ tin nhắn: ... (chưa khớp tài khoản)\" là tên AI đọc được từ tin nhắn nhưng chưa khớp tài khoản nào; tích đúng người để gắn tài khoản.",
+						"Vướng mắc: khó khăn đang gặp, để trống nếu không có."
+					],
+					"note": "Cuối cửa sổ có Lịch sử sửa tay của riêng việc này.",
+					"image": "/help-center/images/sv-2-sua-viec.png",
+					"caption": "Cửa sổ Sửa việc"
+				},
+				{
+					"title": "Thêm việc AI chưa ghi",
+					"text": "Bấm + trên đầu bảng. Nhập Tên (bắt buộc), hạn, trạng thái, tiến độ, chọn người phụ trách rồi bấm Lưu. Việc mới hiện ngay trong bảng.",
+					"image": "/help-center/images/sv-3-them-viec.png",
+					"caption": "Cửa sổ Thêm việc"
+				},
+				{
+					"title": "Thông báo trong kênh",
+					"text": "Mỗi lần lưu, kênh nhận một tin dưới tên người sửa, ghi rõ đổi gì, ví dụ: \"✏️ Lan đã sửa «Việc A»: hạn 10/12/2026 → 20/12/2026\". Sửa nhiều việc một lúc thì tin ghi tổng số việc, hiện 3 việc đầu, phần còn lại nằm trong mục Xem thêm. AI không đọc các tin này thành việc mới.",
+					"note": "Chủ kênh có thể tắt thông báo này (xem bài \"Phân quyền sửa tiến độ\").",
+					"image": "/help-center/images/sv-5-thong-bao-kenh.png",
+					"caption": "Tin thông báo sau mỗi lần sửa tay"
+				},
+				{
+					"title": "Xem lịch sử sửa tay của kênh",
+					"text": "Bấm nút đồng hồ trên đầu bảng. Danh sách ghi mọi lần sửa tay, mới nhất ở trên: sửa gì, ai sửa, lúc nào. Mọi thành viên kênh đều xem được.",
+					"image": "/help-center/images/sv-4-quyen-lich-su.png",
+					"caption": "Lịch sử sửa tay (phần cài đặt phía trên chỉ chủ kênh và quản trị viên thấy)"
+				},
+				{
+					"title": "Sau khi sửa tay",
+					"text": "Thay đổi sửa tay được giữ lại khi AI tổng hợp lại kênh. Tin nhắn gửi sau đó vẫn cập nhật được việc, ví dụ báo \"đã xong\" thì việc chuyển sang hoàn thành.",
+					"note": "Sửa việc qua trò chuyện riêng với trợ lý AI hoặc qua Telegram đang tạm tắt. Muốn sửa, hãy sửa trên bảng Tiến độ công việc; muốn báo tiến độ, hãy nhắn trong kênh như bình thường."
+				}
+			]
+		},
+		{
+			"id": "progress_edit_access",
+			"category": "Tiến độ công việc",
+			"roles": [
+				"user",
+				"admin"
+			],
+			"title": "Phân quyền sửa tiến độ",
+			"desc": "Chọn ai được sửa việc bằng tay trong kênh, bật hoặc tắt thông báo sửa tay",
+			"minutes": 3,
+			"icon": "🔐",
+			"lead": "Mỗi kênh chọn một trong ba mức quyền sửa tiến độ bằng tay. Kênh chưa chọn thì theo mức mặc định do quản trị viên đặt (ban đầu là \"Admin, chủ kênh và quản lý kênh\").",
+			"steps": [
+				{
+					"title": "Ba mức quyền",
+					"table": {
+						"head": [
+							"Mức",
+							"Ai được sửa",
+							"Được làm gì"
+						],
+						"rows": [
+							[
+								"Chỉ quản trị viên",
+								"Quản trị viên hệ thống",
+								"Mọi thao tác"
+							],
+							[
+								"Admin, chủ kênh và quản lý kênh (mặc định)",
+								"Quản trị viên, chủ kênh, người quản lý kênh",
+								"Mọi thao tác: thêm, sửa, gán người, đặt hạn, hoàn thành & đóng, hủy, xóa"
+							],
+							[
+								"Mọi thành viên (việc của mình)",
+								"Như mức trên, thêm mọi thành viên kênh",
+								"Thành viên thường chỉ sửa hạn, giờ, trạng thái, tiến độ, vướng mắc của việc mình phụ trách, và thêm việc mới cho chính mình"
+							]
+						]
+					},
+					"note": "Ở mức Mọi thành viên, thành viên thường không đổi được tên việc, không gán người khác, không hoàn thành & đóng, hủy hay xóa việc. Các thao tác này vẫn do chủ kênh, quản lý kênh hoặc quản trị viên làm."
+				},
+				{
+					"title": "Chủ kênh: chọn mức cho kênh",
+					"text": "Mở bảng Tiến độ công việc của kênh, bấm nút đồng hồ (Lịch sử sửa tay). Ở phần trên cửa sổ, chọn mức trong ô Ai được sửa tiến độ. Thay đổi được lưu ngay.",
+					"bullets": [
+						"Theo mặc định hệ thống: dùng mức quản trị viên đặt cho mọi kênh.",
+						"Chỉ quản trị viên, Admin, chủ kênh và quản lý kênh, Mọi thành viên (việc của mình): mức riêng của kênh này, thắng mức mặc định."
+					],
+					"note": "Chỉ chủ kênh và quản trị viên thấy phần cài đặt này. Chỉ quản trị viên được chọn hoặc bỏ mức Chỉ quản trị viên: khi kênh đang ở mức này, chủ kênh không đổi được.",
+					"image": "/help-center/images/sv-4-quyen-lich-su.png",
+					"caption": "Ô Ai được sửa tiến độ và Thông báo thay đổi trong kênh"
+				},
+				{
+					"title": "Bật hoặc tắt thông báo sửa tay",
+					"text": "Trong cùng cửa sổ, bỏ tích Thông báo thay đổi trong kênh nếu không muốn kênh nhận tin \"✏️ ... đã sửa ...\" sau mỗi lần sửa tay. Mặc định là bật. Lịch sử sửa tay vẫn được ghi khi tắt thông báo."
+				},
+				{
+					"title": "Quản trị viên: đặt mức mặc định",
+					"text": "Ảnh đại diện → Cài đặt → phần Quản trị → Cài đặt chung, chọn mức ở ô Ai được sửa tiến độ rồi bấm Lưu. Mức này áp dụng cho mọi kênh chưa tự chọn; kênh đã chọn mức riêng vẫn giữ mức của kênh.",
+					"image": "/help-center/images/sv-6-admin-mac-dinh.png",
+					"caption": "Admin → Cài đặt chung → Ai được sửa tiến độ"
+				}
+			]
+		},
+		{
 			"id": "telegram_link",
 			"category": "Telegram",
 			"roles": [
