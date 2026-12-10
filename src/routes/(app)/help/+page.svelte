@@ -348,7 +348,7 @@
 									aria-current={selectedId === article.id ? 'page' : undefined}
 									on:click={() => open(article.id)}
 								>
-									<span class="w-4 text-center text-xs" aria-hidden="true"
+									<span class="w-4 shrink-0 text-center text-xs" aria-hidden="true"
 										>{(article.roles ?? []).length === 1 ? '◆' : '·'}</span
 									>
 									<span class="truncate">{brand(article.title)}</span>
