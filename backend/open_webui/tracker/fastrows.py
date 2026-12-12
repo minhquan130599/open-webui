@@ -62,7 +62,9 @@ Trả về đúng một JSON: {{{doc_key}"dong_du_lieu_dau": 2, "cot": {{"A": "m
 DOC_QUESTION = """- "doc": sheet có phải DANH SÁCH VIỆC không: mỗi dòng (hoặc nhóm dòng) là một việc, nhiệm vụ, hạng mục, chỉ
   tiêu hay phản hồi cần xử lý mà người ta giao và theo dõi (kế hoạch, tiến độ, phân công, KPI, việc cần làm). Bảng dữ
   liệu (danh sách thiết bị, tài khoản, khách hàng, nhân sự, log, số liệu, bảng giá, tra cứu, tổng hợp, hướng dẫn) thì
-  không. Khi không chắc thì true.
+  không; nhưng danh sách khách hàng / cơ hội mà mỗi dòng ghi việc sẽ làm với khách hàng đó (bước tiếp theo, hẹn gặp,
+  follow, việc cần làm, kế hoạch tiếp cận) là danh sách việc, và sheet mà tên hay tiêu đề nói là danh sách khách hàng /
+  công ty cần follow, chăm sóc, phát triển cũng vậy. Khi không chắc thì true.
 """
 
 ROWS_PROMPT = """File bảng tính "{name}", sheet "{sheet}". Hôm nay là {today}.
@@ -94,7 +96,10 @@ của sheet, đánh số:
 - "trang_thai": chua_bat_dau | dang_lam | bi_chan | tam_dung | hoan_thanh, hoặc null khi ô không nói trạng thái.
 - "tien_do": số phần trăm 0-100 của chính việc (ô 0.6 trong cột % là 60), hoặc null.
 - "han": ngày dạng YYYY-MM-DD; ô không phải một ngày ("Hàng tháng", "Khi đóng dự án") -> null; ô là một khoảng ngày
-  thì lấy ngày cuối.
+  thì lấy ngày cuối. Ngày viết kiểu Việt Nam là ngày/tháng ("06/12" là 6 tháng 12). Excel để định dạng Mỹ có thể đã
+  đổi ngày gõ "06/12" thành ô 2026-06-12 (12 tháng 6): đọc theo bối cảnh của sheet (tên sheet, tháng của kế hoạch, hôm
+  nay); một kế hoạch tháng 12 ghi 2026-06-12, 2026-10-12, 2026-11-12 là các ngày 06/12, 10/12, 12/11 hay 11/12 hợp lý
+  với kế hoạch đó, không phải tháng 6, tháng 10.
 Chỉ trả về các nhóm có ở trên, mỗi giá trị với đúng số của nó trong danh sách. Trả về đúng một JSON:
 {{"phu_trach": {{"1": ["..."]}}, "trang_thai": {{"4": "dang_lam"}}, "tien_do": {{"7": 60}}, "han": {{"9": "2026-12-05"}}}}"""
 

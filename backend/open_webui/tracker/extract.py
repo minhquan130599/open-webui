@@ -105,6 +105,8 @@ Tài liệu này dùng để làm gì?
 - "tham_khao": tài liệu để đọc, tra cứu, không giao việc cho người trong dự án: văn bản pháp luật (luật, nghị định,
   thông tư, quyết định áp dụng chung), quy chuẩn, tiêu chuẩn, quy định / quy trình / quy tắc chung, hướng dẫn sử dụng,
   tài liệu kỹ thuật, hợp đồng hoặc biểu mẫu mẫu, bài viết, tài liệu đào tạo.
+Phương án / kế hoạch triển khai của chính dự án là "theo_doi" dù phần lớn là thiết kế, quy hoạch kỹ thuật, khi nó có
+các bước, hạng mục hay mốc sẽ làm ("Phương án triển khai SOC Giai đoạn 2", gửi như kế hoạch bản cuối).
 Nghĩa vụ chung trong văn bản pháp luật hay quy trình ("chủ quản hệ thống phải…", "trợ lý AI phải…") không phải đầu việc
 của dự án. Trả về đúng một JSON: {{"loai": "theo_doi|tham_khao", "ly_do": "một câu"}}"""
 CLASSIFY_CHARS = 6000
@@ -788,8 +790,10 @@ OVERVIEW_PROMPT = """File bảng tính "{name}" lớn, sẽ được đọc theo
 Với mỗi sheet, cho biết sheet có phải là DANH SÁCH VIỆC không: mỗi dòng (hoặc nhóm dòng) là một việc, nhiệm vụ, hạng mục,
 chỉ tiêu hay phản hồi cần xử lý mà người ta giao và theo dõi (kế hoạch, tiến độ, phân công, KPI, việc cần làm). Bảng DỮ
 LIỆU thì không, kể cả khi có thể suy ra việc từ nó: danh sách thiết bị / máy / client / tài khoản / khách hàng / nhân sự,
-log, giao dịch, số liệu đo, bảng giá, xuất dữ liệu từ phần mềm, tra cứu, tổng hợp, biểu đồ, hướng dẫn. "doc": true chỉ với
-danh sách việc. Chỉ đặt "doc": false cho một sheet việc khi nó lặp lại ĐÚNG CÁC VIỆC của sheet khác (bản tiến độ tuần /
+log, giao dịch, số liệu đo, bảng giá, xuất dữ liệu từ phần mềm, tra cứu, tổng hợp, biểu đồ, hướng dẫn; nhưng danh sách
+khách hàng / cơ hội mà mỗi dòng ghi việc sẽ làm với khách hàng đó (bước tiếp theo, hẹn gặp, follow, kế hoạch tiếp cận)
+là danh sách việc, và sheet mà tên hay tiêu đề nói là danh sách khách hàng / công ty cần follow, chăm sóc, phát triển
+("Công ty follow", "KH đang phát triển") cũng vậy: mỗi dòng là việc follow khách hàng đó. "doc": true chỉ với danh sách việc. Chỉ đặt "doc": false cho một sheet việc khi nó lặp lại ĐÚNG CÁC VIỆC của sheet khác (bản tiến độ tuần /
 Gantt / tổng quan / dashboard của cùng các việc); các sheet cùng mẫu nhưng chứa việc khác (kế hoạch của từng người, từng
 tháng, từng dự án, bảng chi tiết hóa thành việc nhỏ hơn) đều "doc": true. Khi không chắc thì đọc. Cho biết thêm dòng
 dữ liệu đầu tiên (dòng sau tiêu đề; các dòng phía trên nó là tiêu đề và thông tin đầu

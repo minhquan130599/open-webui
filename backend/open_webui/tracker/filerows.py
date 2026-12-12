@@ -55,11 +55,13 @@ Một số dòng:
 Trả về JSON: {{"type": "task_list|template|kpi|test_cases|log|reference", "reason": "một câu", "ngay_goc": "chép đúng chữ ghi ngày, hoặc null", "ngay_bao_cao": "YYYY-MM-DD hoặc null"}}
 "ngay_goc" / "ngay_bao_cao": ngày mà tệp báo cáo hay cập nhật tình hình (ngày báo cáo, ngày cập nhật, "BC ngày 02/12", ngày của bản kế hoạch), ghi trong tên tệp, các dòng hay tin gửi kèm; không phải hạn hay ngày làm của một việc. Không ghi ngày nào như vậy thì null.
 Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, để tham khảo) cho biết tệp có phải để theo dõi việc hay không, và được theo trước hình thức các dòng: tin nói tệp là dữ liệu tra cứu, tài liệu tham khảo, mẫu để dựa vào lập một kế hoạch / tài liệu khác, hay quy tắc cho trợ lý thì là reference (không phải template), dù các dòng trông như danh sách việc; nhờ trợ lý đọc, phân tích hay tóm tắt tệp không nói gì về tệp là gì; còn task_list hay template thì xét theo các dòng của tệp (một bảng tiến độ được cập nhật vẫn là template nếu phần lớn dòng là bộ bước lặp lại chưa triển khai).
-- task_list: danh sách việc dự án cần làm / đang theo dõi (kế hoạch, tiến độ, phân công), phần lớn dòng là việc thật.
+- task_list: danh sách việc dự án cần làm / đang theo dõi (kế hoạch, tiến độ, phân công), phần lớn dòng là việc thật;
+  cả báo cáo tiến độ / báo cáo tháng, quý của chính dự án hay đề án (các việc đã làm, đang làm, sẽ làm).
 - template: khung dựng sẵn cùng một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP, nhiều tỉnh), phần lớn dòng chưa
   triển khai (chưa bắt đầu, chưa có ngày); chỉ một phần là việc thật.
-- kpi: chỉ tiêu, tiêu chí đánh giá. test_cases: kịch bản kiểm thử. log: nhật ký việc đã làm xong (phiếu hỗ trợ, sự cố đã xử lý).
-- reference: tài liệu, tệp mẫu, dữ liệu tra cứu."""
+- kpi: chỉ tiêu, tiêu chí đánh giá. test_cases: kịch bản kiểm thử. log: nhật ký việc đã làm xong (phiếu hỗ trợ, sự cố đã xử lý, nhật ký triển khai theo ngày: ngày nào làm gì, kết quả, vướng mắc) hay bảng rủi ro / vấn đề.
+- reference: tài liệu, tệp mẫu, dữ liệu tra cứu. Danh sách khách hàng / cơ hội mà mỗi dòng ghi việc sẽ làm với khách
+  hàng đó (bước tiếp theo, hẹn gặp, follow, kế hoạch tiếp cận) là task_list, không phải reference."""
 
 # What is the same for every call on one state comes first (the rules, then the items), what is particular to the call
 # (the file, its message, its rows) last: the server reuses the start it has already read (vLLM prefix caching) for the
@@ -80,7 +82,10 @@ Với mỗi dòng (mã f1, f2…) của tệp, ở cuối:
   ngày -> nhóm theo đối tượng như "new"; dòng đã có hạn và người phụ trách vào tiến độ như việc mới, dòng còn thiếu
   vào danh sách chờ duyệt (chưa tính vào tiến độ) để người quản lý xem, không bỏ.
 - Dòng không ghi vào mục nào là bỏ qua. Chỉ bỏ dòng đã hủy hoặc không phải việc, và dòng tiêu đề nhóm của các bước
-  con bên dưới khi các bước con đó đã được chọn.
+  con bên dưới khi các bước con đó đã được chọn. Không phải việc: dòng nhật ký chỉ ghi ngày nào đã làm gì, kết quả ra
+  sao ("07/12: thử nghiệm VPN…", "08/12: Nhóm 2 lắp…"); dòng của bảng rủi ro / vấn đề / tồn tại (mô tả rủi ro, ảnh
+  hưởng, "đã xử lý…"); những điều đó đã nằm trong các việc của kế hoạch. Dòng nhật ký nêu rõ một việc còn phải làm
+  (còn chờ, cần hoàn thiện, phải bổ sung) thì vẫn là việc.
 - Mỗi mã dòng nằm trong nhiều nhất một mục.
 - "owner_if_missing": dòng không ghi người được giao (kể cả dòng chỉ ghi người phối hợp, hỗ trợ) là việc của ai, theo
   tin nhắn, trao đổi quanh đó và tên tệp: "self" khi người gửi báo cáo / cập nhật việc của chính mình ("báo cáo của em",
@@ -873,8 +878,18 @@ def _other_peoples_row(item: WorkItem, row: dict, ctx, sender_id: Optional[str])
     if not row.get('phu_trach') or row.get('phu_trach_tu_tin') or ctx is None or not item.phu_trach or not _from_messages(item):
         return False
     owners = _row_owners(row, ctx, sender_id)
-    named = set(owners.names) | set(owners.external)
+    # The company itself or a team named as the owner ("NCS" on every row of epj's plan) is nobody else: the row of
+    # "Cấu hình cặp NGFW 1050", done, went to the waiting list and the item Huy Đào reported stayed overdue.
+    named = {n for n in set(owners.names) | set(owners.external)
+             if not _is_company(n) and n not in (owners.teams or []) and n not in (row.get('doi_nhom') or [])}
     return bool(named) and not named & (set(item.phu_trach) | set(item.ben_ngoai))
+
+
+def _is_company(name: str) -> bool:
+    from open_webui.tracker.config import TRACKER_COMPANY_NAME
+
+    parts = {normalize_key(p) for p in TRACKER_COMPANY_NAME.replace('(', '|').replace(')', '|').split('|') if p.strip()}
+    return normalize_key(name) in parts
 
 
 def _reopen(state, row: dict, entry: dict, message_id: str, day: str, ctx, sender_id, owners, report_day=None) -> None:

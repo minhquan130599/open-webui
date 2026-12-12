@@ -66,9 +66,9 @@ TRACKER_THINKING_TOKENS = _int_env('TRACKER_THINKING_TOKENS', 16_384, minimum=0)
 # written to read 29 spreadsheets, three hours for one channel.
 TRACKER_FILES_AT_ONCE = _int_env('TRACKER_FILES_AT_ONCE', 4, minimum=1)  # files of a batch read side by side
 TRACKER_THINKING_PURPOSES = frozenset(
-    # Empty by default: the whole-list review for twins (tracker_dedupe) thought 24k tokens without answering on bd2
-    # (51k tokens of items); it lists groups, the update call is the one that weighs what messages mean.
-    p.strip() for p in os.environ.get('TRACKER_THINKING_PURPOSES', '').split(',') if p.strip()
+    # The whole-list review for twins thinks: without it, it merged different steps and different projects of the same
+    # customer (bd2-report-proj-26, bd2-si-ent&sme). An answer lost in thinking is asked again without it (llm).
+    p.strip() for p in os.environ.get('TRACKER_THINKING_PURPOSES', 'tracker_dedupe').split(',') if p.strip()
 )
 
 # The embedding server used to choose what the model is shown (relevance.py), when the tracker does not run inside

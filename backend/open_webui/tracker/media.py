@@ -374,7 +374,12 @@ async def _summarize_document_file(
 
     cache_id = f'tasks:v{extract.EXTRACT_VERSION}:{content_hash}:{len(content)}'
     cached = await Trackers.get_cached_item(cache_id)
-    if cached and (cached.data or {}).get('items') is not None:
+    # A spreadsheet an earlier reading found no work in (every sheet judged not a task list) is read once more with the
+    # current reading: bd2-si-ent&sme's "Status or Office.xlsx" (a customer list with each customer's next step) was
+    # stored that way, and every rebuild lost its "Follow …" work. A reading made since carries "xet_lai".
+    stale = bool(cached and isinstance(cached.data, dict) and cached.data.get('kind') == 'table'
+                 and not cached.data.get('items') and not cached.data.get('xet_lai'))
+    if cached and (cached.data or {}).get('items') is not None and not stale:
         result = cached.data
     elif _usable(_reading.get(cache_id)):
         # The same content read or being read (the file sent again, the batch's files read side by side): read once.
@@ -409,10 +414,13 @@ async def _summarize_document_file(
                 f'file:{content_hash}', channel_id, 'file', file.id, lambda: summarize_document(name, content)
             )
             return summary, False, None
-        result = {**result, 'file_id': file.id, 'name': name}
-        await Trackers.put_cached_item(
-            cache_id, channel_id, 'file_tasks', [file.id], _extraction_line(name, result), result
-        )
+        result = {**result, 'file_id': file.id, 'name': name, 'xet_lai': 1}
+        if stale:
+            await Trackers.replace_cached_item(cache_id, channel_id, 'file_tasks', result)
+        else:
+            await Trackers.put_cached_item(
+                cache_id, channel_id, 'file_tasks', [file.id], _extraction_line(name, result), result
+            )
     return _extraction_line(name, result), False, {**result, 'cache_id': cache_id, 'file_id': file.id, 'name': name}
 
 

@@ -268,6 +268,63 @@ def test_file_rows_list_every_item_first_in_the_same_order_then_the_closest():
     assert again.split('Chi tiết')[0] == block.split('Chi tiết')[0]  # the same start for every call on one list
 
 
+def test_the_whole_list_review_answers_one_line_per_group(monkeypatch):
+    items = [WorkItem(id=i, ten=f'Việc {i}', trang_thai='chua_bat_dau', tao_luc='2026-12-10') for i in ('a1', 'b2', 'c3')]
+    state = ProjectState(hang_muc=items)
+
+    async def fake_text(messages, **kwargs):
+        return '#b2 #a1 > #a1 | Việc | cùng việc\n#c3 > #c3 | Việc | một mình\nKHONG'
+
+    monkeypatch.setattr(llm, 'generate_text', fake_text)
+    merged = asyncio.run(dedupe.review_all('bd2', state, {}, [], '2026-12-12'))
+    assert merged == {'b2'} and [i.id for i in state.hang_muc] == ['a1', 'c3']
+
+
+def test_a_group_whose_object_is_not_in_every_item_is_not_merged(monkeypatch):
+    # bd2-si-ent&sme: the HCTech plan's steps merged into the Nexthub plan's steps of the same names.
+    items = [
+        WorkItem(id='n1', ten='Xác nhận tồn kho và lịch hàng – Nexthub_FW&EDR', trang_thai='chua_bat_dau',
+                 nguon=['table:Nexthub_FW_EDR:12#1']),
+        WorkItem(id='h1', ten='Xác nhận tồn kho và lịch hàng', trang_thai='chua_bat_dau', nguon=['table:HCTech_Firewall:9#1']),
+        WorkItem(id='n2', ten='Xác nhận tồn kho, lịch hàng sẵn sàng', trang_thai='chua_bat_dau',
+                 nguon=['table:Nexthub_FW_EDR:12#1']),
+    ]
+    state = ProjectState(hang_muc=items)
+
+    async def fake_text(messages, **kwargs):
+        return '#n1 #h1 > #n1 | Nexthub FW&EDR | cùng xác nhận tồn kho\n#n1 #n2 > #n1 | Nexthub FW EDR | cùng việc'
+
+    monkeypatch.setattr(llm, 'generate_text', fake_text)
+    counts: dict = {}
+    merged = asyncio.run(dedupe.review_all('bd2-si', state, counts, [], '2026-12-12'))
+    assert merged == {'n2'} and counts['ra_trung_bo'] == 1 and {i.id for i in state.hang_muc} == {'n1', 'h1'}
+
+
+def test_different_rows_of_one_file_are_never_merged():
+    # hcm_teh_presale: "Chốt scope, sizing" and "Lập BoM/dự toán" of one customer, two rows of one plan, merged into one.
+    a = WorkItem(id='a', ten='Chốt scope, sizing – HuaNa | SOC', trang_thai='chua_bat_dau',
+                 nguon=['msg:m1', 'file:f1', 'table:Plan:4#1'])
+    b = WorkItem(id='b', ten='Lập BoM/dự toán – HuaNa | SOC', trang_thai='chua_bat_dau', nguon=['msg:m1', 'file:f1', 'table:Plan:5#1'])
+    a2 = WorkItem(id='a2', ten='Chốt scope, sizing – HuaNa | SOC', trang_thai='chua_bat_dau',
+                  nguon=['msg:m2', 'file:f2', 'table:Plan:4#1'])
+    assert dedupe._rows_of_one_file([a, b])
+    assert not dedupe._rows_of_one_file([a, a2])  # the same row in two versions of the file
+    other_sheet = WorkItem(id='c', ten='Chốt scope – HuaNa', trang_thai='chua_bat_dau',
+                           nguon=['msg:m1', 'file:f1', 'table:Kich ban:2#1'])
+    assert not dedupe._rows_of_one_file([a, other_sheet])  # two sheets of one file may write the same work
+    assert not dedupe._rows_of_one_file([a, WorkItem(id='m', ten='Lập BoM SOC cho HuaNa', trang_thai='dang_lam',
+                                                     nguon=['msg:m3'])])
+
+
+def test_the_company_named_as_owner_is_nobody_else():
+    # epj: v3.12 row B.3 "Cấu hình cặp NGFW 1050", owner NCS, done; the item Huy Đào reported stayed overdue.
+    item = WorkItem(id='x', ten='Cấu hình cặp NGFW 1050', phu_trach=['Huy Đào'], trang_thai='chua_bat_dau',
+                    nguon=['msg:m1'])
+    row = {'ten': 'Cấu hình cặp NGFW 1050 (HA)', 'phu_trach': ['NCS'], 'key': 'table:KH:B.3#1'}
+    assert not filerows._other_peoples_row(item, row, _ctx(), 'u1')
+    assert filerows._other_peoples_row(item, {**row, 'phu_trach': ['Nguyễn Tuấn Đạt']}, _ctx(), 'u1')
+
+
 def test_a_long_list_is_shown_in_two_tiers():
     from open_webui.tracker.schema import state_for_prompt
 
