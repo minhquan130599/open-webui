@@ -1024,6 +1024,12 @@ def _set_status(item: WorkItem, status: Optional[str], today: str) -> None:
         item.hoan_thanh_luc = today
     elif new != 'hoan_thanh':
         item.hoan_thanh_luc = None
+    # Done work is 100% (a "done" next to the 80% an older report gave read as a contradiction, S1 audit); work
+    # opened again does not keep the 100% of when it was done.
+    if new == 'hoan_thanh':
+        item.tien_do = 100
+    elif item.trang_thai == 'hoan_thanh' and item.tien_do == 100:
+        item.tien_do = None
     item.trang_thai = new
 
 
@@ -1175,6 +1181,7 @@ def apply_delta(
                 'tao_luc': day,
                 'cap_nhat_luc': day,
                 'hoan_thanh_luc': day if new.trang_thai == 'hoan_thanh' else None,
+                **({'tien_do': 100} if new.trang_thai == 'hoan_thanh' else {}),
             }
         )
         _mark(item, day, *(f for f in VALUE_FIELDS if _has_value(item, f)), sources=sources)
@@ -1366,6 +1373,24 @@ def _items_for_prompt(
     return [item for index, item in enumerate(items) if index in chosen], len(items) - len(chosen)
 
 
+def _detail_items(items: list, focus: str, scores: Optional[list[float]], always: set, count: int) -> list:
+    """The items shown in full in the two-tier list (state_for_prompt): those always shown, then by closeness to the
+    new messages (embedding scores, else shared words) with a share kept for the most recently changed; list order."""
+    if scores is None or len(scores) != len(items):
+        asked = _words(focus)
+        scores = [float(len(_words(item_text(item)) & asked)) for item in items]
+    chosen = [i for i, item in enumerate(items) if item.id in always][:count]
+    taken = set(chosen)
+    relevant = sorted(range(len(items)), key=lambda i: (scores[i], items[i].cap_nhat_luc or '', -i), reverse=True)
+    recent = sorted(range(len(items)), key=lambda i: (items[i].cap_nhat_luc or '', -i), reverse=True)
+    for order, limit in ((relevant, int(count * (1 - RECENT_SHARE))), (recent, count), (relevant, count)):
+        for i in order:
+            if len(taken) >= limit:
+                break
+            taken.add(i)
+    return [item for i, item in enumerate(items) if i in taken]
+
+
 def state_for_prompt(
     state: ProjectState,
     focus: str = '',
@@ -1376,6 +1401,7 @@ def state_for_prompt(
     marks: Optional[dict[str, str]] = None,
     pinned: Optional[set[str]] = None,
     origins: Optional[dict[str, str]] = None,
+    detail: Optional[int] = None,
 ) -> str:
     """The previous state as the LLM sees it: one compact line per item with its id, no sources or bookkeeping.
     With max_chars, a long list keeps the items the focus text (the new messages) is about (scores: see
@@ -1383,10 +1409,57 @@ def state_for_prompt(
     model can tell work done again or reopened from new work. shown_ids receives the ids listed. marks: a note
     after some items ("từ m2": made from that message of the batch), always shown; pinned: other items always shown.
     origins: where an item shown comes from when it is a message of this batch ("từ m2"), not making it shown; the
-    other items show the day they were made, so the model can tell work made after a message from work it is about."""
+    other items show the day they were made, so the model can tell work made after a message from work it is about.
+    detail: a list longer than this many items is shown in two tiers (every item in a short line, then this many in
+    full: the marked and pinned ones, the ones the messages are closest to, the most recently changed)."""
     marks, origins = marks or {}, origins or {}
     lines = [f'tong_quan: {state.tong_quan}'] if state.tong_quan else []
-    if state.hang_muc:
+
+    def full_line(item) -> str:
+        fields = [
+            f'#{item.id}',
+            item.ten + (f' ({"; ".join(item.chi_tiet)[:200]})' if item.chi_tiet else ''),
+            (f'[{item.nhom}] ' if item.nhom else '') + (', '.join(item.phu_trach) or ('CHƯA GIAO' if item.chua_giao else '-')),
+            item.trang_thai,
+            f'{item.tien_do}%' if item.tien_do is not None else '-',
+            item.han or '-',
+            item.vuong_mac or '-',
+            origins.get(item.id) or (f'tạo {item.tao_luc}' if item.tao_luc else '-'),
+        ]
+        # The table entries it was read from ('mục KH-04 của bảng "Kanban"'): a message naming a row's number or
+        # code finds its item, and a newer plan's row its older version.
+        places = table_places(item)
+        if places:
+            fields[-1] += '; ' + ', '.join(places[:3])
+        return '- ' + ' | '.join(fields) + (f' ← {marks[item.id]}' if item.id in marks else '')
+
+    if state.hang_muc and detail and len(state.hang_muc) > detail:
+        # Two tiers (a long list): every item in one short line, in the list's own order (the same from call to call,
+        # so the server reuses it), then the full lines of the items the new messages are most likely about. The model
+        # sees all the work (nothing written again as new because it was cut away) and reads closely only part of it.
+        index_lines, used = [], 0
+        for item in state.hang_muc:
+            places = table_places(item)
+            line = ' | '.join([
+                f'#{item.id}', item.ten[:90], ', '.join(item.phu_trach) or '-', item.trang_thai, item.han or '-',
+                (origins.get(item.id) or (places[0] if places else 'tin nhắn')),
+            ]) + (f' ← {marks[item.id]}' if item.id in marks else '')
+            if max_chars and used + len(line) > max_chars:
+                break
+            index_lines.append('- ' + line)
+            used += len(line) + 3
+        listed = state.hang_muc[: len(index_lines)]
+        if shown_ids is not None:
+            shown_ids.extend(item.id for item in listed if item.id)
+        lines.append(f'danh_muc_viec (tất cả {len(listed)} việc; id | ten | phu_trach | trang_thai | han | nguồn):')
+        if len(listed) < len(state.hang_muc):
+            lines.append(f'({len(state.hang_muc) - len(listed)} việc cũ nhất không liệt kê; vẫn giữ nguyên, không tạo lại)')
+        lines.extend(index_lines)
+        chosen = _detail_items(listed, focus, scores[: len(listed)] if scores else None, set(marks) | set(pinned or ()), detail)
+        lines.append('chi_tiet_viec_lien_quan (các việc tin mới có thể nói tới, đủ chi tiết; id | ten (chi tiết) | '
+                     'phu_trach | trang_thai | tien_do | han | vuong_mac | nguồn):')
+        lines.extend(full_line(item) for item in chosen)
+    elif state.hang_muc:
         shown, hidden = _items_for_prompt(state.hang_muc, focus, max_chars, scores, set(marks) | set(pinned or ()))
         if shown_ids is not None:
             shown_ids.extend(item.id for item in shown if item.id)
@@ -1397,17 +1470,7 @@ def state_for_prompt(
                 'nguyên, không cần nhắc lại và không tạo lại)'
             )
         for item in shown:
-            fields = [
-                f'#{item.id}',
-                item.ten + (f' ({"; ".join(item.chi_tiet)[:200]})' if item.chi_tiet else ''),
-                (f'[{item.nhom}] ' if item.nhom else '') + (', '.join(item.phu_trach) or ('CHƯA GIAO' if item.chua_giao else '-')),
-                item.trang_thai,
-                f'{item.tien_do}%' if item.tien_do is not None else '-',
-                item.han or '-',
-                item.vuong_mac or '-',
-                origins.get(item.id) or (f'tạo {item.tao_luc}' if item.tao_luc else '-'),
-            ]
-            lines.append('- ' + ' | '.join(fields) + (f' ← {marks[item.id]}' if item.id in marks else ''))
+            lines.append(full_line(item))
     if closed:
         lines.append('viec_da_dong (đã đóng hoặc hủy, không còn trong danh sách; id | ten | phu_trach | dong/huy ngày):')
         for entry in closed:

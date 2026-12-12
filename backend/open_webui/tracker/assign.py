@@ -139,6 +139,10 @@ def verify_person(
     found = (shown_name(person, ctx.people), person.id)
     if person.id in tagged or (key and f' {key} ' in words) or already:
         return found
+    if any(s.sender_id == person.id for s in sources):
+        # The sender of the source message, named instead of "self" ("Trần Thục Anh" adding her own task): the account
+        # proves the name, which a message about one's own work seldom writes (bd3_daily_sa, bd3_monthly_plan_kpi_26).
+        return found
     given = normalize_key(display_name(person.name)).split()
     email = normalize_key((person.email or '').split('@')[0])
     # "PM Việt Anh" for Nguyễn Việt Anh, "vietanh.nguyen" for his e-mail name.

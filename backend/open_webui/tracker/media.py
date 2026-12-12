@@ -8,6 +8,7 @@ so a message cannot pull someone else's file into a channel summary by referenci
 
 import asyncio
 import base64
+import contextvars
 import io
 import logging
 import os
@@ -235,13 +236,19 @@ async def _summarize_image(item_id: str, channel_id: str, file_id: str, path: st
     return await _cached(item_id, channel_id, 'image', file_id, compute)
 
 
+# The day the message with the file was sent (summarize_attachments): "today" for the file reader, so relative dates
+# ("START - Today", "cuối giờ sáng") are of that day, not of the day the file happens to be read (a rebuild, a file
+# read days later: noname_89ba1e2b got deadlines of 27/11 for a photo sent 17/11).
+_message_day: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar('tracker_message_day', default=None)
+
+
 def _today() -> str:
     import datetime as dt
 
     from open_webui.tracker.config import TRACKER_TIMEZONE
     from open_webui.tracker.prompts import get_tz
 
-    return dt.datetime.now(get_tz(TRACKER_TIMEZONE)).date().isoformat()
+    return _message_day.get() or dt.datetime.now(get_tz(TRACKER_TIMEZONE)).date().isoformat()
 
 
 async def _extract(file, name: str) -> dict:
@@ -406,6 +413,13 @@ async def summarize_attachments(
 ) -> AttachmentResult:
     """skip: ids of files marked as reference material (file_marks.skip). They are not read at all: reading one
     (a large spreadsheet) can take many model calls, and none of its items would be kept."""
+    import datetime as dt
+
+    from open_webui.tracker.config import TRACKER_TIMEZONE
+    from open_webui.tracker.prompts import get_tz
+
+    if message.created_at:
+        _message_day.set(dt.datetime.fromtimestamp(message.created_at / 1e9, get_tz(TRACKER_TIMEZONE)).date().isoformat())
     result = AttachmentResult()
     items = [f for f in ((message.data or {}).get('files') or []) if isinstance(f, dict)]
     for item in items[:TRACKER_MAX_ATTACHMENTS_PER_MESSAGE]:

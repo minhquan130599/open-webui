@@ -24,13 +24,19 @@ import re
 from typing import Optional
 
 from open_webui.tracker import llm
-from open_webui.tracker.config import TRACKER_FAST_TABLES
+from open_webui.tracker.config import (
+    TRACKER_DOC_SEGMENT_CHARS,
+    TRACKER_FAST_TABLES,
+    TRACKER_TABLE_ANSWER_TOKENS,
+    TRACKER_TABLE_SEGMENT_CHARS,
+    TRACKER_TABLE_SEGMENT_ROWS,
+)
 from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, normalize_key
 
 log = logging.getLogger(__name__)
 
-EXTRACT_VERSION = 36
-SEGMENT_CHARS = 12_000
+EXTRACT_VERSION = 37  # 37: parts sized for a 256k model with thinking (config TRACKER_*_SEGMENT_*)
+SEGMENT_CHARS = TRACKER_DOC_SEGMENT_CHARS
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
 # whether they are the same task; only identical names are merged without asking.
@@ -492,10 +498,10 @@ def _is_text(value: str) -> bool:
 # A part is as big as the model answers quickly and whole: about one task per row with a few details, so 20 rows give
 # a 4-6k token answer in one to two minutes, and parts run side by side. A bigger part answers for minutes and risks
 # being cut at the token limit (then its rows are read again).
-TABLE_SEGMENT_CHARS = 12_000
-TABLE_SEGMENT_ROWS = 20
+TABLE_SEGMENT_CHARS = TRACKER_TABLE_SEGMENT_CHARS
+TABLE_SEGMENT_ROWS = TRACKER_TABLE_SEGMENT_ROWS
 TABLE_HEAD_ROWS = 15  # first rows of a sheet repeated with every later part, as they are, so the columns are understood
-TABLE_ANSWER_TOKENS = 12_000
+TABLE_ANSWER_TOKENS = TRACKER_TABLE_ANSWER_TOKENS
 CELL_CHARS = 1500
 TITLE_MAX = 160
 TITLE_WORDS = 15

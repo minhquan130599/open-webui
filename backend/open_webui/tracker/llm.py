@@ -27,6 +27,7 @@ from open_webui.tracker.config import (
     TRACKER_LLM_TOTAL_SLOTS,
     TRACKER_LLM_TIMEOUT,
     TRACKER_MAX_TOKENS,
+    TRACKER_THINKING_TOKENS,
 )
 from open_webui.tracker.config import runtime as tracker_runtime
 from open_webui.tracker.schema import StateDelta
@@ -502,11 +503,18 @@ def _payload(messages: list[dict], max_tokens: Optional[int], disable_thinking: 
         'seed': 7,
         'stream': False,
     }
+    off = TRACKER_DISABLE_THINKING if disable_thinking is None else disable_thinking
     if max_tokens:
-        payload['max_tokens'] = max_tokens
-    if TRACKER_DISABLE_THINKING if disable_thinking is None else disable_thinking:
-        payload['chat_template_kwargs'] = {'enable_thinking': False}
+        # The reasoning counts toward max_tokens: room for it on top of the answer the caller sized.
+        payload['max_tokens'] = max_tokens + (0 if off else TRACKER_THINKING_TOKENS)
+    payload['chat_template_kwargs'] = {'enable_thinking': not off}
     return payload
+
+
+def thinking_room(disable_thinking: Optional[bool] = None) -> int:
+    """Tokens a call adds for the model's reasoning (0 when thinking is off)."""
+    off = TRACKER_DISABLE_THINKING if disable_thinking is None else disable_thinking
+    return 0 if off else TRACKER_THINKING_TOKENS
 
 
 def _content(status: int, body) -> str:
@@ -633,7 +641,8 @@ async def generate_state_update(
     global _guided_json_supported
     max_tokens = max_tokens or TRACKER_MAX_TOKENS
 
-    timeout = aiohttp.ClientTimeout(total=TRACKER_LLM_TIMEOUT, sock_connect=20)
+    # Streamed: only a stream silent for TRACKER_LLM_TIMEOUT is given up (thinking on a big channel takes minutes).
+    timeout = aiohttp.ClientTimeout(total=None, sock_connect=20, sock_read=TRACKER_LLM_TIMEOUT)
     conversation = list(messages)
     last_error = ''
 
@@ -641,7 +650,7 @@ async def generate_state_update(
         for attempt in range(2):
             from open_webui.tracker.token_budget import fits
 
-            if not fits(conversation, max_tokens):
+            if not fits(conversation, max_tokens + thinking_room()):
                 raise TrackerOutputError(f'Update call does not fit the context with {max_tokens} tokens to answer')
             payload = _payload(conversation, max_tokens)
             # Streamed so a proxy waiting for the first byte (nginx 504 after ~60 s) does not cut a long update.

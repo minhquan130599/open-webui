@@ -17,13 +17,19 @@ import logging
 from typing import Optional
 
 from open_webui.tracker import assign, llm
+from open_webui.tracker.config import (
+    TRACKER_FILE_CLOSED_CHARS,
+    TRACKER_FILE_ITEMS_CHARS,
+    TRACKER_FILE_ROWS_PER_CALL,
+    TRACKER_RECONCILE,
+)
 from open_webui.tracker.schema import WorkItem, item_text, new_item_id, normalize_key, table_places
 
 log = logging.getLogger(__name__)
 
-ROWS_PER_CALL = 30
+ROWS_PER_CALL = TRACKER_FILE_ROWS_PER_CALL
 ROW_TEXT_CHARS = 140
-ITEMS_SHOWN_CHARS = 12_000
+ITEMS_SHOWN_CHARS = TRACKER_FILE_ITEMS_CHARS
 SAMPLE_ROWS = 20
 PARALLEL_CALLS = 3
 KINDS = ('task_list', 'template', 'kpi', 'test_cases', 'log', 'reference')
@@ -60,7 +66,7 @@ Trao đổi quanh tin gửi tệp (có thể không liên quan):
 {context}
 Các dòng việc đọc được từ tệp:
 {rows}
-Các việc dự án đang có (id | tên | phụ trách | hạn | trạng thái):
+Các việc dự án đang có (id | tên | phụ trách | hạn | trạng thái{items_origin}):
 {items}
 Các việc đã đóng trong kênh (id | tên | đóng ngày):
 {closed}
@@ -68,7 +74,7 @@ Các việc đã đóng trong kênh (id | tên | đóng ngày):
 Dòng nào là việc cần theo dõi? {note}
 - "reason": trước hết nêu trong một câu ngắn (dưới 30 từ) bạn chọn thế nào; không kể lại từng dòng.
 - "existing": dòng là một việc đang có -> id việc đó. Cùng bước / cùng việc của cùng đối tượng là việc đang có, kể cả
-  khi bản mới của tệp đổi hạn, trạng thái hay cách viết tên. Mỗi việc đang có ứng với nhiều nhất một dòng.
+  khi bản mới của tệp đổi hạn, trạng thái hay cách viết tên. {existing_rule}
 - "closed": dòng chính là một việc đã đóng và tệp không cho thấy gì mới (vẫn như lúc đóng, hoặc tệp gửi trước ngày
   đóng) -> id việc đó; việc vẫn đóng.
 - "reopen": dòng là một việc đã đóng, tệp gửi sau ngày đóng và cho thấy việc được làm lại / chưa xong (trạng thái lùi
@@ -89,11 +95,22 @@ Dòng nào là việc cần theo dõi? {note}
   phối hợp không phải người được giao.
 - "message_values": dòng mà tin nhắn gửi kèm nói rõ hạn hoặc người phụ trách khác với tệp (tin là lời người gửi, mới
   hơn tệp: "cập nhật deadline cho KH-04 là 20/11") -> {{"f3": {{"han": "YYYY-MM-DD", "han_goc": "chép đúng chữ ngày
-  trong tin", "phu_trach": ["tên như trong tin"]}}}}; chỉ ghi phần tin nói, cho đúng việc của dòng đó; {{}} khi không có.
+  trong tin", "phu_trach": ["tên như trong tin"]}}}}; chỉ ghi phần tin nói, cho đúng việc của dòng đó; {{}} khi không có.{dropped_rule}
 Chỉ ghi mã dòng và id, không chép lại nội dung. Trả về JSON đúng thứ tự:
 {{"reason": "...", "owner_if_missing": {{"type": "self|named|none", "names": []}},
  "existing": {{"f3": "<id>"}}, "closed": {{"f4": "<id>"}}, "reopen": {{"f5": "<id>"}}, "new": {{"<đối tượng>": ["f1", "f2"]}},
- "planned": {{"<đối tượng>": ["f6"]}}, "message_values": {{}}}}"""
+ "planned": {{"<đối tượng>": ["f6"]}}, "message_values": {{}}{dropped_key}}}"""
+EXISTING_ONE = 'Mỗi việc đang có ứng với nhiều nhất một dòng.'
+# Reconcile mode: rows that are one listed item (the work written once per person or per week) all name it, and an
+# item the newer version of the same plan no longer has is named, so it leaves the progress (to the waiting list).
+EXISTING_MANY = ('Nhiều dòng có thể là cùng một việc đang có (một việc ghi mỗi người một dòng, mỗi tuần một dòng): '
+                 'ghi cùng id cho các dòng đó.')
+DROPPED_RULE = """
+- "dropped": khi tệp này là bản mới / bản cập nhật của một tệp đã gửi trước (cùng kế hoạch, cùng bảng; xem cột nguồn
+  của các việc đang có): các việc đang có ghi từ bản cũ đó (cùng bảng với các dòng trên) mà bản mới không còn (đã bỏ,
+  đã thay bằng việc khác) -> danh sách id. Chỉ ghi khi chắc bản này thay bản cũ; việc ghi từ tin nhắn hay từ tệp khác
+  không ghi vào đây; [] khi không có."""
+DROPPED_KEY = ', "dropped": ["<id>"]'
 
 # One listed item that several rows went to, or a row of one person's plan that went to another person's item: a
 # small question with only that item and those rows, so the model compares them closely instead of among 30 rows and
@@ -254,8 +271,17 @@ async def classify_file(
 NEIGHBOURS_PER_ROW = 3
 
 
-def _item_line(item: WorkItem) -> str:
-    return ' | '.join([item.id, _clip(item.ten, 120), ', '.join(item.phu_trach) or '-', item.han or '-', item.trang_thai])
+def _item_line(item: WorkItem, file_names: Optional[dict] = None) -> str:
+    fields = [item.id, _clip(item.ten, 120), ', '.join(item.phu_trach) or '-', item.han or '-', item.trang_thai]
+    if TRACKER_RECONCILE:
+        # Where the item was written from: the file (by name) and its row, or the messages. The model tells a row of a
+        # newer version of the same plan from new work, and which items an older version had that this one dropped.
+        files = [file_names.get(s[5:], 'tệp') for s in item.nguon if s.startswith('file:')] if file_names else []
+        places = table_places(item)
+        origin = (f'tệp {", ".join(dict.fromkeys(files))}' if files else 'tin nhắn') + (
+            f' ({", ".join(places[:2])})' if places else '')
+        fields.append(origin)
+    return ' | '.join(fields)
 
 
 async def _neighbours(items: list[WorkItem], part: list[dict]) -> list[int]:
@@ -284,7 +310,7 @@ async def _neighbours(items: list[WorkItem], part: list[dict]) -> list[int]:
     return chosen
 
 
-CLOSED_SHOWN_CHARS = 4000
+CLOSED_SHOWN_CHARS = TRACKER_FILE_CLOSED_CHARS
 
 
 async def _closed_block(closed: list[dict], part: list[dict]) -> str:
@@ -322,10 +348,10 @@ async def _closed_block(closed: list[dict], part: list[dict]) -> str:
     return '\n'.join(lines) or '(không có)'
 
 
-def _items_block(items: list[WorkItem], order: list[int]) -> tuple[str, set[str]]:
+def _items_block(items: list[WorkItem], order: list[int], file_names: Optional[dict] = None) -> tuple[str, set[str]]:
     lines, used, shown = [], 0, set()
     for index in order:
-        text = _item_line(items[index])
+        text = _item_line(items[index], file_names)
         if used + len(text) > ITEMS_SHOWN_CHARS:
             break
         lines.append(text)
@@ -419,6 +445,7 @@ def _clashes(parts: list[dict], by_id: dict) -> dict[str, list[tuple[int, str]]]
 async def choose_rows(
     channel: str, name: str, kind: dict, rows: list[dict], items: list[WorkItem], sender: str, message: str,
     closed: Optional[list[dict]] = None, context: Optional[str] = None, sent: str = '',
+    file_names: Optional[dict] = None,
 ) -> list[dict]:
     """The model's choice for every part of the rows: [{'refs', 'answer', 'decided', 'unresolved', 'shown'}].
     An answer that does not hold together (check_answer) is asked again once for those rows only; items several rows
@@ -432,12 +459,15 @@ async def choose_rows(
     closed_ids = {e['id'] for e in closed}
 
     async def ask(refs: dict, part: list[dict], problems: Optional[dict] = None, reason: str = '') -> tuple[dict, set]:
-        block, shown = _items_block(items, await _neighbours(items, part))
+        block, shown = _items_block(items, await _neighbours(items, part), file_names)
         prompt = CHOOSE_PROMPT.format(
             name=name, channel=channel, kind=KIND_LABELS.get(kind['type'], kind['type']), reason=kind.get('reason') or '',
             sender=sender, sent=sent or '?', message=_clip(message, 1000) or '(không có chữ)', context=context or '(không có)',
             rows='\n'.join(row_line(ref, row) for ref, row in refs.items()), items=block,
             closed=await _closed_block(closed, part), note=TEMPLATE_NOTE if kind['type'] == 'template' else LIST_NOTE,
+            items_origin=' | nguồn' if TRACKER_RECONCILE else '',
+            existing_rule=EXISTING_MANY if TRACKER_RECONCILE else EXISTING_ONE,
+            dropped_rule=DROPPED_RULE if TRACKER_RECONCILE else '', dropped_key=DROPPED_KEY if TRACKER_RECONCILE else '',
         )
         if problems:
             prompt += RECHECK_NOTE.format(
@@ -475,6 +505,13 @@ async def choose_rows(
 
     await asyncio.gather(*(again(result) for result in results))
     by_id = {i.id: i for i in items}
+    for result in results:
+        dropped = result['answer'].get('dropped') if isinstance(result.get('answer'), dict) else None
+        result['dropped'] = [_id(i) for i in dropped if _id(i) in item_ids] if isinstance(dropped, list) else []
+    if TRACKER_RECONCILE:
+        # Every open item was in view and several rows may be one item: no second questions about rows that share
+        # an item, nor about rows close to work written from messages.
+        return results
     clashes = _clashes(results, by_id)
     if clashes:
         said = _clip(message, 300) or '(không có chữ)'
@@ -712,6 +749,12 @@ def apply_choices(
                 counts['new'] += 1
             elif kind == 'existing':
                 item = by_id.get(value)
+                if TRACKER_RECONCILE and item is not None and item.id in updated:
+                    # Another row of the same work (one row per person / per week): its owners join, its sources and
+                    # details are kept, the latest deadline holds; a row not done keeps the work open.
+                    _add_row(item, row, message_id, ctx, sender_id)
+                    counts['existing'] += 1
+                    continue
                 if item is None or item.id in updated:  # one row per item (choose_rows already asked again)
                     counts['unresolved'] += 1
                     other = _item_from_row(row, '', message_id, day, ctx, sender_id, report_day)
@@ -736,7 +779,45 @@ def apply_choices(
             elif kind == 'reopen':
                 _reopen(state, row, closed_by_id[value], message_id, day, ctx, sender_id, owners, report_day)
                 counts['reopen'] += 1
+    # Items of an older version of this plan that this one no longer has (the model named them): out of the progress
+    # and onto the waiting list, where a manager sees why and can add one back; never dropped outright. Only items
+    # read from a file, and not a row of this file.
+    dropped = {i for choice in choices for i in choice.get('dropped') or []} - updated
+    if dropped:
+        kept = []
+        for item in state.hang_muc:
+            if item.id in dropped and any(s.startswith(('file:', 'table:')) for s in item.nguon):
+                review.append(to_review(item, f'Bản mới của tệp {file_name} không còn việc này'))
+                counts['dropped'] = counts.get('dropped', 0) + 1
+            else:
+                kept.append(item)
+        state.hang_muc = kept
     return counts
+
+
+def _add_row(item: WorkItem, row: dict, message_id: str, ctx, sender_id: Optional[str]) -> None:
+    """One more row of the same work (reconcile mode): owners joined, sources and details added, the later deadline
+    kept, and the work open while one of its rows is not done."""
+    from open_webui.tracker.schema import _add_sources, _set_status
+
+    if row.get('phu_trach') and ctx is not None:
+        owners = _row_owners(row, ctx, sender_id)
+        for name in owners.names:
+            if name not in item.phu_trach:
+                item.phu_trach = [*item.phu_trach, name]
+        item.phu_trach_links = {**owners.links, **item.phu_trach_links}
+        item.ben_ngoai = list(dict.fromkeys([*item.ben_ngoai, *owners.external]))
+        if item.phu_trach:
+            item.chua_giao = False
+    for detail in row.get('chi_tiet') or []:
+        if detail not in item.chi_tiet:
+            item.chi_tiet = [*item.chi_tiet, detail][-DETAILS_KEPT:]
+    if row.get('han') and (not item.han or row['han'] > item.han):
+        item.han = row['han']
+    status = row.get('trang_thai')
+    if status and status != 'hoan_thanh' and item.trang_thai == 'hoan_thanh':
+        _set_status(item, status, item.cap_nhat_luc or '')
+    item.nguon = _add_sources(item.nguon, _sources(row, message_id))
 
 
 def _other_peoples_row(item: WorkItem, row: dict, ctx, sender_id: Optional[str]) -> bool:
@@ -893,6 +974,8 @@ def record(name: str, kind: dict, choices: list[dict], counts: dict) -> dict:
         **({'xac_nhan': [v for c in choices for v in c.get('verify') or []]} if any(c.get('verify') for c in choices) else {}),
         **({'chua_ro': {f'{i}:{ref}': why for i, c in enumerate(choices) for ref, why in (c.get('unresolved') or {}).items()}}
            if any(c.get('unresolved') for c in choices) else {}),
+        **({'bo_trong_ban_moi': [i for c in choices for i in c.get('dropped') or []]}
+           if any(c.get('dropped') for c in choices) else {}),
         # Which row each ref of each answer was (f1 -> "sheet "X" dòng 5"), to check the answers row by row.
         'ma_dong': [{ref: row.get('key') or row.get('noi') or row.get('ten') for ref, row in c['refs'].items()} for c in choices],
     }
@@ -907,6 +990,8 @@ def summary_line(name: str, kind: dict, counts: dict, rows: int) -> str:
         reopened += f', {counts["planned"]} bước dự kiến vào danh sách chờ duyệt'
     if counts.get('unresolved'):
         reopened += f', {counts["unresolved"]} dòng chưa xác định được (vào danh sách chờ duyệt)'
+    if counts.get('dropped'):
+        reopened += f', {counts["dropped"]} việc của bản cũ không còn trong bản này (vào danh sách chờ duyệt)'
     return (f'{name}: {label}; {rows} dòng, ghi nhận {counts["new"]} việc mới và {counts["existing"]} việc đã có{reopened} '
             '(đã có trong danh sách việc, không tạo lại).')
 

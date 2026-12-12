@@ -38,17 +38,29 @@ TRACKER_MODEL = os.getenv('TRACKER_MODEL', '')
 TRACKER_LLM_FAILOVER = _bool_env('TRACKER_LLM_FAILOVER', True)
 # A connection that failed is tried last for this many seconds.
 TRACKER_LLM_COOLDOWN = _int_env('TRACKER_LLM_COOLDOWN', 300)
-TRACKER_LLM_TIMEOUT = _int_env('TRACKER_LLM_TIMEOUT', 300)
-# The longest answer of one update call: a cap, not a cost (the model stops when done). A group of 20-30 messages or a
-# few long plans can need 3-5k tokens; a cut answer is thrown away and the group read again in halves.
-TRACKER_MAX_TOKENS = _int_env('TRACKER_MAX_TOKENS', 8192)
+
+# Reconcile mode: each group of messages (and each file) is ONE model call that sees every open item of the channel,
+# with thinking on (the model compares before it answers); what it decides is applied after code-only checks (ids
+# exist, numbers and names are written in the messages). The older pipeline (an item list cut by meaning, then a
+# yes/no check of every field, second looks, re-reads of rejected proposals, pairs asked for twins) asked the model
+# many small questions, each seeing a slice; their answers overturned right ones (S1 audit, 12/12/2026).
+TRACKER_RECONCILE = _bool_env('TRACKER_RECONCILE', True)
+
+# A call with thinking writes for minutes on a big channel: streamed, so only a silent stream this long is given up.
+TRACKER_LLM_TIMEOUT = _int_env('TRACKER_LLM_TIMEOUT', 900 if TRACKER_RECONCILE else 300)
+# The longest answer of one update call (the JSON, thinking not counted: see TRACKER_THINKING_TOKENS): a cap, not a
+# cost (the model stops when done). A cut answer is thrown away and the group read again in halves.
+TRACKER_MAX_TOKENS = _int_env('TRACKER_MAX_TOKENS', 16_384 if TRACKER_RECONCILE else 8192)
 # A single message whose answer was cut is read once more with twice the room, at most this (input + answer stay
 # within the context).
-TRACKER_RETRY_MAX_TOKENS = _int_env('TRACKER_RETRY_MAX_TOKENS', 12_288)
+TRACKER_RETRY_MAX_TOKENS = _int_env('TRACKER_RETRY_MAX_TOKENS', 32_768 if TRACKER_RECONCILE else 12_288)
 # Asks the server for a JSON object (response_format json_object, fields in any order). Falls back to plain text if rejected.
 TRACKER_GUIDED_JSON = _bool_env('TRACKER_GUIDED_JSON', True)
-# Sends chat_template_kwargs.enable_thinking=false (Qwen3 templates); ignored by other templates.
-TRACKER_DISABLE_THINKING = _bool_env('TRACKER_DISABLE_THINKING', True)
+# Sends chat_template_kwargs.enable_thinking=false (Qwen3 templates); ignored by other templates. Thinking is on in
+# reconcile mode: the server (vLLM with a reasoning parser) returns it apart from the answer, which stays plain JSON.
+TRACKER_DISABLE_THINKING = _bool_env('TRACKER_DISABLE_THINKING', not TRACKER_RECONCILE)
+# Tokens added to every call's answer limit while thinking is on: the reasoning counts toward max_tokens.
+TRACKER_THINKING_TOKENS = _int_env('TRACKER_THINKING_TOKENS', 16_384, minimum=0)
 
 # The embedding server used to choose what the model is shown (relevance.py), when the tracker does not run inside
 # Open WebUI (a worker on its own, a dry run) or should not use Knowledge's settings: an OpenAI-compatible /embeddings
@@ -88,14 +100,17 @@ TRACKER_LEASE_SECONDS = _int_env('TRACKER_LEASE_SECONDS', 180)
 #   messages      TRACKER_GROUP_MAX_CHARS    36k chars  ~13k tokens
 #   answer        TRACKER_MAX_TOKENS                     ~8k tokens (12k on a retry of one message)
 #   = ~44k tokens; ~53k if the text tokenizes like file text: room left in 64k.
-TRACKER_CONTEXT_TOKENS = _int_env('TRACKER_CONTEXT_TOKENS', 65_536)
+# Reconcile mode (a 256k model, Knight): every open item is shown, so the sizes grow:
+#   rules ~4k + items TRACKER_STATE_PROMPT_CHARS 300k chars (~100k tokens, only a channel of ~1500 items fills it)
+#   + messages TRACKER_GROUP_MAX_CHARS 90k chars (~30k) + answer 16k + thinking 16k = ~170k tokens of 262k.
+TRACKER_CONTEXT_TOKENS = _int_env('TRACKER_CONTEXT_TOKENS', 262_144 if TRACKER_RECONCILE else 65_536)
 
 # A channel is processed once it has this many pending messages, or after it has been idle this long.
 TRACKER_BATCH_SIZE = _int_env('TRACKER_BATCH_SIZE', 30)
 TRACKER_IDLE_SECONDS = _int_env('TRACKER_IDLE_SECONDS', 90)
-TRACKER_BATCH_MAX_MESSAGES = _int_env('TRACKER_BATCH_MAX_MESSAGES', 120)
+TRACKER_BATCH_MAX_MESSAGES = _int_env('TRACKER_BATCH_MAX_MESSAGES', 200 if TRACKER_RECONCILE else 120)
 # Messages taken in one run (then read in groups, below): about two full groups.
-TRACKER_BATCH_MAX_CHARS = _int_env('TRACKER_BATCH_MAX_CHARS', 72_000)
+TRACKER_BATCH_MAX_CHARS = _int_env('TRACKER_BATCH_MAX_CHARS', 180_000 if TRACKER_RECONCILE else 72_000)
 # Messages read in one call to the update model, by their length: each message weighs its length / 1500 characters
 # (at least 1), a group holds up to TRACKER_GROUP_MAX_MESSAGES of weight and TRACKER_GROUP_MAX_CHARS of text: about 30
 # short messages, 20 of ~2000 characters, or a few long plans. What a call writes grows with what its messages report,
@@ -103,15 +118,32 @@ TRACKER_BATCH_MAX_CHARS = _int_env('TRACKER_BATCH_MAX_CHARS', 72_000)
 # a model answer and a check of what it proposes, so a few big calls are much faster than many small ones. A message no
 # change was recorded for is asked about again (service._cover_messages). Messages of different days share a call:
 # each is shown with its time, and relative dates are read from the day of the message that writes them.
-TRACKER_GROUP_MAX_MESSAGES = _int_env('TRACKER_GROUP_MAX_MESSAGES', 30)
-TRACKER_GROUP_MAX_CHARS = _int_env('TRACKER_GROUP_MAX_CHARS', 36_000)
+TRACKER_GROUP_MAX_MESSAGES = _int_env('TRACKER_GROUP_MAX_MESSAGES', 60 if TRACKER_RECONCILE else 30)
+TRACKER_GROUP_MAX_CHARS = _int_env('TRACKER_GROUP_MAX_CHARS', 90_000 if TRACKER_RECONCILE else 36_000)
 TRACKER_GROUP_WEIGHT_CHARS = _int_env('TRACKER_GROUP_WEIGHT_CHARS', 1_500)
 # A longer message is not cut: it is read in parts of this size over consecutive updates.
-TRACKER_MESSAGE_MAX_CHARS = _int_env('TRACKER_MESSAGE_MAX_CHARS', 12_000)
+TRACKER_MESSAGE_MAX_CHARS = _int_env('TRACKER_MESSAGE_MAX_CHARS', 40_000 if TRACKER_RECONCILE else 12_000)
 TRACKER_STATE_MAX_CHARS = _int_env('TRACKER_STATE_MAX_CHARS', 12_000)
 # Work items shown to the update model with each call: a plan of hundreds of rows is cut to the items the new
 # messages are about (by meaning: the embedding model, relevance.py), so the call fits the context (see above).
-TRACKER_STATE_PROMPT_CHARS = _int_env('TRACKER_STATE_PROMPT_CHARS', 48_000)
+# Reconcile mode shows every open item up to this size: an item the model does not see is written again as new work.
+TRACKER_STATE_PROMPT_CHARS = _int_env('TRACKER_STATE_PROMPT_CHARS', 300_000 if TRACKER_RECONCILE else 48_000)
+# Reconcile mode, a list longer than this: two tiers, every item in a short line (id, name, owners, status, deadline,
+# source row) and this many in full (details, blocker, progress): those closest to the new messages and the most
+# recently changed. 0: every item in full.
+TRACKER_PROMPT_DETAIL_ITEMS = _int_env('TRACKER_PROMPT_DETAIL_ITEMS', 60, minimum=0)
+
+# File reading (extract.py, fastrows.py) and row choice (filerows.py), sized for the model's context: bigger parts
+# mean fewer calls, and the row choice sees every open item (a row matched only against a few neighbours by meaning
+# was taken for new work when its item was not among them).
+TRACKER_DOC_SEGMENT_CHARS = _int_env('TRACKER_DOC_SEGMENT_CHARS', 40_000 if TRACKER_RECONCILE else 12_000)
+TRACKER_TABLE_SEGMENT_CHARS = _int_env('TRACKER_TABLE_SEGMENT_CHARS', 40_000 if TRACKER_RECONCILE else 12_000)
+TRACKER_TABLE_SEGMENT_ROWS = _int_env('TRACKER_TABLE_SEGMENT_ROWS', 80 if TRACKER_RECONCILE else 20)
+TRACKER_TABLE_ANSWER_TOKENS = _int_env('TRACKER_TABLE_ANSWER_TOKENS', 32_000 if TRACKER_RECONCILE else 12_000)
+TRACKER_FAST_ROWS_PER_CALL = _int_env('TRACKER_FAST_ROWS_PER_CALL', 200 if TRACKER_RECONCILE else 60)
+TRACKER_FILE_ROWS_PER_CALL = _int_env('TRACKER_FILE_ROWS_PER_CALL', 150 if TRACKER_RECONCILE else 30)
+TRACKER_FILE_ITEMS_CHARS = _int_env('TRACKER_FILE_ITEMS_CHARS', 200_000 if TRACKER_RECONCILE else 12_000)
+TRACKER_FILE_CLOSED_CHARS = _int_env('TRACKER_FILE_CLOSED_CHARS', 30_000 if TRACKER_RECONCILE else 4_000)
 # Once a day per active channel, the open items closest to each other are asked about in pairs and the ones the model
 # says are one piece of work are merged (dedupe.py).
 TRACKER_DEDUPE_DAILY = _bool_env('TRACKER_DEDUPE_DAILY', True)

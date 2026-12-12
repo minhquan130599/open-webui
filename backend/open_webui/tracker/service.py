@@ -18,6 +18,7 @@ from open_webui.tracker.config import (
     TRACKER_MAX_TOKENS,
     TRACKER_RETRY_MAX_TOKENS,
     TRACKER_MESSAGE_MAX_CHARS,
+    TRACKER_RECONCILE,
     TRACKER_STATE_MAX_CHARS,
     TRACKER_TAIL_LIMIT,
     TRACKER_TAIL_MAX_CHARS,
@@ -32,6 +33,7 @@ from open_webui.tracker.prompts import (
     format_time,
     get_tz,
     is_trivial,
+    two_tier_items,
 )
 from open_webui.tracker import assign, channel_config, check, dedupe
 from open_webui.tracker.people import channel_people, channel_roles, link_owners
@@ -935,6 +937,22 @@ async def _sheet_kind(
     return kind
 
 
+async def _source_file_names(state) -> dict[str, str]:
+    """file id -> name, for the files the items were read from (shown next to each item when a file's rows are chosen:
+    the model tells a newer version of the same plan by its name)."""
+    from open_webui.models.files import Files
+
+    ids = list({s[5:] for item in state.hang_muc for s in item.nguon if s.startswith('file:')})
+    if not ids:
+        return {}
+    try:
+        found = await Files.get_file_metadatas_by_ids(ids)
+    except Exception:
+        log.debug('Tracker: names of source files not read', exc_info=True)
+        return {}
+    return {f.id: str((f.meta or {}).get('name') or 'tệp') for f in found}
+
+
 async def _file_rows(
     channel_name: str, message: PromptMessage, results: list[dict], state, ctx, sender_id: Optional[str],
     archive: list, marked: frozenset, channel_id: str = '', review: Optional[list] = None,
@@ -974,7 +992,7 @@ async def _file_rows(
                 closed = [e for e in archive if e.get('id')]
                 choices = await filerows.choose_rows(
                     channel_name, label, kind, part, state.hang_muc, message.user_name, message.content, closed, context,
-                    format_time(message.created_at, TZ)[:10],
+                    format_time(message.created_at, TZ)[:10], await _source_file_names(state) if TRACKER_RECONCILE else None,
                 )
                 # The owner the model names for rows without one must be written in what it read: the message or
                 # the file name, or (a member of the channel) the conversation around them.
@@ -1591,9 +1609,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             texts = ['\n'.join([m.content or '', *m.attachments]) for m in group]
             matching = time.monotonic()
             # Only a list that does not fit is cut down, and only then is it worth matching items by meaning.
+            # A two-tier list (reconcile mode) needs them too: which items are shown in full.
+            tiers = two_tier_items()
             scores = (
                 await relevance.item_scores([item_text(item) for item in state.hang_muc], texts)
                 if items_prompt_chars(state.hang_muc) > state_prompt_chars('\n'.join(texts))
+                or (tiers and len(state.hang_muc) > tiers)
                 else None
             )
             closed = await _closed_for_prompt(archive_by_id, texts)
@@ -1662,7 +1683,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 _changes_before_their_items(answer, state, ref_map, group, counts)
 
             screen(delta)
-            unread = await _cover_messages(
+            # Reconcile mode: the one call saw every open item and thought before answering; a message it recorded
+            # nothing for is chat, not work left unread (no second call per message, no waiting entry for it).
+            unread = [] if TRACKER_RECONCILE else await _cover_messages(
                 chat_messages, delta, list(readable), {r: m.content for r, m in readable.items()}, refs, shown_ids,
                 counts, answers, screen,
             )
@@ -1674,9 +1697,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     chua_giao=True, tao_luc=day, cap_nhat_luc=day, tin_lien_quan=[f'msg:{message.id}'],
                     ly_do='AI chưa ghi nhận kết quả cho tin này',
                 ).model_dump())
-            looking = time.monotonic()
-            await _second_look(channel.name, delta, readable, raw, counts, answers, day)
-            llm.note_time('xem_lai_tin', time.monotonic() - looking)
+            if not TRACKER_RECONCILE:
+                looking = time.monotonic()
+                await _second_look(channel.name, delta, readable, raw, counts, answers, day)
+                llm.note_time('xem_lai_tin', time.monotonic() - looking)
             promoted |= _promote_waiting(state, delta)
             ref_sources, ref_days, sender_of = {}, {}, {}
             for ref, source in ref_map.items():
@@ -1701,28 +1725,34 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                         new.nguon = [only]
             withdrawn += _withdraw(state, delta, ref_map, {m.id for m in group if m.edited}, counts, pending)
             _closed_as_relations(delta, archive_by_id, state.hang_muc)
-            _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts, keep_unnamed=True)
-            await _resolve_unknown_ids(channel.name, delta, readable, state.hang_muc, counts, answers)
-            _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
-            # Every proposed item and change is looked at once more, alone, before anything is applied: only the
-            # owner, deadline, status, progress and target item the model confirms are kept (check.py).
-            checking = time.monotonic()
-            rejected: dict = {}
-            first_recorded: set = set()
-            items_by_id = {i.id: i for i in state.hang_muc}
-            sources = _item_sources(channel_id, items_by_id, readable)
-            pending += await check.check_delta(
-                channel.name, delta, readable, ref_map, items_by_id, day, counts, answers,
-                reread=rejected, recorded_out=first_recorded, item_sources=sources, neighbours=_twins(state),
-                closed=_closed_names(archive_by_id),
-            )
-            if rejected:
-                pending += await _reread_rejected(
-                    chat_messages, delta, rejected, readable, ref_map, refs, shown_ids, state, archive_by_id,
-                    channel.name, day, counts, answers, screen, item_sources=sources,
-                    recorded_before=frozenset(first_recorded),
+            if TRACKER_RECONCILE:
+                # The model saw every open item: an id it wrote that is not one of them is new work when it names
+                # the work, else dropped (counted); nothing is asked again. Then code-only checks (check.verify_delta).
+                _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
+                check.verify_delta(delta, readable, counts)
+            else:
+                _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts, keep_unnamed=True)
+                await _resolve_unknown_ids(channel.name, delta, readable, state.hang_muc, counts, answers)
+                _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
+                # Every proposed item and change is looked at once more, alone, before anything is applied: only the
+                # owner, deadline, status, progress and target item the model confirms are kept (check.py).
+                checking = time.monotonic()
+                rejected: dict = {}
+                first_recorded: set = set()
+                items_by_id = {i.id: i for i in state.hang_muc}
+                sources = _item_sources(channel_id, items_by_id, readable)
+                pending += await check.check_delta(
+                    channel.name, delta, readable, ref_map, items_by_id, day, counts, answers,
+                    reread=rejected, recorded_out=first_recorded, item_sources=sources, neighbours=_twins(state),
+                    closed=_closed_names(archive_by_id),
                 )
-            llm.note_time('kiem_tra', time.monotonic() - checking)
+                if rejected:
+                    pending += await _reread_rejected(
+                        chat_messages, delta, rejected, readable, ref_map, refs, shown_ids, state, archive_by_id,
+                        channel.name, day, counts, answers, screen, item_sources=sources,
+                        recorded_before=frozenset(first_recorded),
+                    )
+                llm.note_time('kiem_tra', time.monotonic() - checking)
             roles_now = assign.learned_roles(delta.vai_tro_moi, ref_sources, ref_map, ctx)
             if roles_now:
                 ctx.config = await channel_config.update(channel_id, lambda c: channel_config.learn_roles(c, roles_now))
@@ -1756,9 +1786,17 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 summaries.append(delta.tom_tat_lo)
 
         # Once a day, the whole list is looked over for the same work written twice (dedupe.py).
-        if TRACKER_DEDUPE_DAILY and (state.ra_trung_luc or '') < today and len(state.hang_muc) > 1:
+        # Reconcile mode: one call over the whole list, also right after a run that added several items (a plan
+        # read in parts, a file and a message telling the same work), not only once a day.
+        added = len({i.id for i in state.hang_muc} - {i.id for i in old_state.hang_muc})
+        if TRACKER_DEDUPE_DAILY and len(state.hang_muc) > 1 and (
+            (state.ra_trung_luc or '') < today or (TRACKER_RECONCILE and added >= dedupe.REVIEW_AFTER_NEW)
+        ):
             deduping = time.monotonic()
-            merged_away |= await dedupe.review(channel.name, state, counts, answers, today)
+            if TRACKER_RECONCILE:
+                merged_away |= await dedupe.review_all(channel.name, state, counts, answers, today)
+            else:
+                merged_away |= await dedupe.review(channel.name, state, counts, answers, today)
             state.ra_trung_luc = today
             llm.note_time('ra_trung', time.monotonic() - deduping)
         pending += _drop_ai_tasks(state, old_state, candidates, await _ai_names(candidates), today)

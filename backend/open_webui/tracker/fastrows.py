@@ -21,11 +21,12 @@ the model's answers do not cover, is read the full way.
 import logging
 from typing import Awaitable, Callable, Optional
 
+from open_webui.tracker.config import TRACKER_FAST_ROWS_PER_CALL
 from open_webui.tracker.schema import normalize_key
 
 log = logging.getLogger(__name__)
 
-ROWS_PER_CALL = 60
+ROWS_PER_CALL = TRACKER_FAST_ROWS_PER_CALL
 BLOCKER_RULE = """- "vuong_mac": dòng có ô nói việc đang bị cản trở (thiếu nguồn lực, chờ bên khác, lỗi chưa có cách xử lý): chép ngắn
   điều cản trở. Việc phải làm trước theo kế hoạch không phải vướng mắc.
 """

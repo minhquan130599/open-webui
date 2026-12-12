@@ -703,6 +703,21 @@ def _waiting(title: str, refs: list[str], ref_map: dict, day: str, reason: str, 
     ).model_dump()
 
 
+def verify_delta(delta, readable: dict, counts: dict) -> None:
+    """Reconcile mode: what the update model decided (with thinking, every open item in view) is kept; code only
+    checks what can be checked without judging meaning. A percentage must be written in the messages (done work is
+    100% when applied, schema._set_status); owners' names are checked when they are given (service._assign_owners);
+    ids are checked when applied. Nothing is turned into another value: a check that overturned the model's reading
+    with a sentence of its own choosing (the next day's plan, a line pasted back from the assistant) was the main
+    cause of done work left open (S1 audit, 12/12/2026)."""
+    for entry in [*delta.hang_muc_moi, *delta.cap_nhat]:
+        if entry.trang_thai and WorkItem._status(entry.trang_thai) == 'hoan_thanh':
+            entry.tien_do = None  # set to 100 when the status is applied
+            continue
+        _progress_written(entry, readable, counts)
+    counts['kiem_chung'] = counts.get('kiem_chung', 0) + len(delta.hang_muc_moi) + len(delta.cap_nhat)
+
+
 async def check_delta(
     channel: str, delta, readable: dict, ref_map: dict, items_by_id: dict, day: str, counts: dict, answers: list,
     reread: Optional[dict] = None, recorded_out: Optional[set] = None, item_sources=None, neighbours=None,

@@ -1,7 +1,10 @@
 """The answer in English keys read into the internal delta; file rows chosen by the model by ref and made into items
 from the file reading; items dated by their own message; owners only from the channel's members."""
 
+import pytest
+
 from open_webui.tracker import assign, filerows, service
+from open_webui.tracker.config import TRACKER_RECONCILE
 from open_webui.tracker.people import Person, link_owners, match_person
 from open_webui.tracker.schema import ProjectState, StateDelta, WorkItem, apply_delta, normalize_key
 
@@ -183,7 +186,8 @@ def test_rows_of_closed_work_stay_closed_unless_the_file_shows_it_again():
 def test_the_row_prompt_lists_closed_work():
     text = filerows.CHOOSE_PROMPT.format(name='x', channel='c', kind='k', reason='r', sender='s', sent='2026-11-30', message='m', rows='[f1] a',
                                          items='-', closed='old1 | Bước 1 | đóng 2026-11-28', note='', template_skip='',
-                                         context='[sau] Hà: file này chỉ để tham khảo')
+                                         context='[sau] Hà: file này chỉ để tham khảo', items_origin='',
+                                         existing_rule=filerows.EXISTING_ONE, dropped_rule='', dropped_key='')
     assert 'old1 | Bước 1' in text and '"closed"' in text and '"reopen"' in text
     assert 'file này chỉ để tham khảo' in text
 
@@ -271,7 +275,8 @@ def test_a_file_reporting_on_an_earlier_day_does_not_take_back_newer_values():
            'vuong_mac': 'chờ license', 'key': 'table:BC:4#1', 'file_id': 'f1'}
     counts = filerows.apply_choices(state, [{'refs': {'f1': row}, 'answer': {'existing': {'f1': 'e1'}}}], 'msg2',
                                     '2026-12-04', _ctx(), 'u3', report_day='2026-12-02')
-    assert (item.trang_thai, item.han, item.tien_do) == ('hoan_thanh', '2026-12-05', 40)
+    # Done work is 100% (schema._set_status), and the older report's 60% does not take it back.
+    assert (item.trang_thai, item.han, item.tien_do) == ('hoan_thanh', '2026-12-05', 100)
     assert item.vuong_mac == 'chờ license' and 'đã cài 3/5 máy' in item.chi_tiet  # nothing newer said about these
     assert counts['giu_gia_tri_moi_hon'] == 1 and item.cap_nhat_luc == '2026-12-04'
     # The report of the day itself (or a later one) does update the work.
@@ -298,6 +303,7 @@ def test_every_row_gets_exactly_one_outcome():
     assert 'nhiều mục' in problems['f2'] and 'zz' in problems['f4']
 
 
+@pytest.mark.skipif(TRACKER_RECONCILE, reason='old pipeline only (reconcile mode: one call sees every item, sizes for 256k)')
 def test_unclear_rows_are_asked_again_and_two_rows_never_share_an_item(monkeypatch):
     import asyncio
 
@@ -570,6 +576,7 @@ def test_the_message_sent_with_a_file_wins_over_the_file():
     assert item.han == '2026-11-19' and counts['message_values_rejected'] == 2
 
 
+@pytest.mark.skipif(TRACKER_RECONCILE, reason='old pipeline only (reconcile mode: one call sees every item, sizes for 256k)')
 def test_a_new_row_that_is_work_told_in_chat_is_asked_about(monkeypatch):
     import asyncio
 
@@ -641,6 +648,7 @@ def test_a_message_that_says_the_blocker_is_gone_clears_it():
     assert delta.hang_muc_moi[0].vuong_mac is None and delta.hang_muc_moi[0].nguon == ['m1', 'm2']
 
 
+@pytest.mark.skipif(TRACKER_RECONCILE, reason='old pipeline only (reconcile mode: one call sees every item, sizes for 256k)')
 def test_messages_are_grouped_by_their_length_not_their_day():
     from open_webui.tracker.prompts import PromptMessage
 
