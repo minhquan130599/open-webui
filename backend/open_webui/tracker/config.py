@@ -66,7 +66,9 @@ TRACKER_THINKING_TOKENS = _int_env('TRACKER_THINKING_TOKENS', 16_384, minimum=0)
 # written to read 29 spreadsheets, three hours for one channel.
 TRACKER_FILES_AT_ONCE = _int_env('TRACKER_FILES_AT_ONCE', 4, minimum=1)  # files of a batch read side by side
 TRACKER_THINKING_PURPOSES = frozenset(
-    p.strip() for p in os.environ.get('TRACKER_THINKING_PURPOSES', 'tracker_dedupe').split(',') if p.strip()
+    # Empty by default: the whole-list review for twins (tracker_dedupe) thought 24k tokens without answering on bd2
+    # (51k tokens of items); it lists groups, the update call is the one that weighs what messages mean.
+    p.strip() for p in os.environ.get('TRACKER_THINKING_PURPOSES', '').split(',') if p.strip()
 )
 
 # The embedding server used to choose what the model is shown (relevance.py), when the tracker does not run inside
@@ -125,7 +127,8 @@ TRACKER_BATCH_MAX_CHARS = _int_env('TRACKER_BATCH_MAX_CHARS', 180_000 if TRACKER
 # a model answer and a check of what it proposes, so a few big calls are much faster than many small ones. A message no
 # change was recorded for is asked about again (service._cover_messages). Messages of different days share a call:
 # each is shown with its time, and relative dates are read from the day of the message that writes them.
-TRACKER_GROUP_MAX_MESSAGES = _int_env('TRACKER_GROUP_MAX_MESSAGES', 60 if TRACKER_RECONCILE else 30)
+# 30 in reconcile mode too: a call over 59 messages (with ~60k tokens of items) recorded one change (bd2, 12/12).
+TRACKER_GROUP_MAX_MESSAGES = _int_env('TRACKER_GROUP_MAX_MESSAGES', 30)
 TRACKER_GROUP_MAX_CHARS = _int_env('TRACKER_GROUP_MAX_CHARS', 90_000 if TRACKER_RECONCILE else 36_000)
 TRACKER_GROUP_WEIGHT_CHARS = _int_env('TRACKER_GROUP_WEIGHT_CHARS', 1_500)
 # A longer message is not cut: it is read in parts of this size over consecutive updates.

@@ -393,6 +393,7 @@ async def _summarize_document_file(
         while len(_reading) > READING_KEPT:
             _reading.pop(next(iter(_reading)))
         try:
+            extract.READ_CHANNEL.set(channel_id)
             result = await _extract(file, name)
             future.set_result(result)
         except BaseException as error:

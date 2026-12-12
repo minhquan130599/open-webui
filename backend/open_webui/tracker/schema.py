@@ -212,6 +212,9 @@ class WorkItem(_Entry):
     # The sources each value was taken from, field -> sources (msg:…, file:…): what said the owner, the deadline, the
     # status the item has now, where nguon lists every source that ever touched the item.
     bang_chung: dict[str, list[str]] = Field(default_factory=dict)
+    # The file rows the item was made or updated from, by what the row says (service._row_print): a newer version of
+    # the file whose row says exactly the same is this item unchanged, with no model call.
+    dong_tep: list[str] = Field(default_factory=list)
 
     @field_validator('moc', mode='before')
     @classmethod
@@ -607,7 +610,7 @@ class ItemMerge(BaseModel):
 _OWNER_TYPES = {'none': 'khong_ro', 'named': 'ten', 'role': 'chuc_vu', 'everyone': 'ca_nhom', 'self': 'tu_nhan'}
 _RELATIONS = {'same': 'cung_viec', 'repeat': 'lap_lai', 'reopen': 'mo_lai'}
 _ANSWER_KEYS = ('tasks', 'merge', 'withdraw', 'decisions', 'risks', 'next_steps', 'roles', 'ignore_files', 'no_task', 'unclear', 'summary',
-                'overview')
+                'overview', 'look_up')
 
 
 def _present(entry: dict) -> dict:
@@ -710,6 +713,8 @@ def from_answer(data):
         if isinstance(data.get('unclear'), dict) else None,
         'tom_tat_lo': data.get('summary') or '',
         'tong_quan': data.get('overview'),
+        'xem_them': [str(i).strip().lstrip('#') for i in data.get('look_up') or [] if str(i).strip()]
+        if isinstance(data.get('look_up'), list) else None,
     })
 
 
@@ -741,7 +746,8 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
  "no_task": {"m2": "vì sao tin này không tạo hay đổi việc nào (chào hỏi, hỏi đáp, đã ghi ở tin khác...)"},
  "unclear": {"m3": {"why": "tin báo thay đổi (tiến độ, trạng thái, hạn…) cho một việc đang có nhưng không rõ là việc nào", "tasks": ["id các việc có thể"]}},
  "summary": "1-3 câu về các tin mới",
- "overview": "1-3 câu, only when the overall situation changed"}"""
+ "overview": "1-3 câu, only when the overall situation changed",
+ "look_up": ["only with a long list: ids of tasks shown only in danh_muc_viec whose full details you need before deciding; then answer with this key alone and you get them"]}"""
 
 
 class StateDelta(BaseModel):
@@ -754,6 +760,8 @@ class StateDelta(BaseModel):
         return from_answer(value)
 
     tong_quan: Optional[str] = None
+    # Items the model asks to see in full before answering (a long list shows most in one line): shown, asked again.
+    xem_them: list[str] = Field(default_factory=list)
     hang_muc_moi: list[NewItem] = Field(default_factory=list)
     cap_nhat: list[ItemChange] = Field(default_factory=list)
     gop: list[ItemMerge] = Field(default_factory=list)

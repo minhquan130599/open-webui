@@ -203,6 +203,18 @@ CANDIDATES_PER_CALL = 25
 CANDIDATE_CALL_CHARS = 9000
 
 
+def _row_print(entry: dict, key: str) -> str:
+    """What a file row says, wherever it is in the file (sheet, name, owners, deadline, status, progress, blocker,
+    details, the row's text): equal for the same row in a newer version of the file that did not change it."""
+    import hashlib
+
+    sheet = key.split(':', 2)[1] if key.startswith('table:') and key.count(':') >= 2 else ''
+    parts = [sheet, entry.get('ten'), sorted(entry.get('phu_trach') or []), entry.get('han'), entry.get('trang_thai'),
+             entry.get('tien_do'), entry.get('vuong_mac'), entry.get('chi_tiet') or [], entry.get('trich_dan'),
+             key.rsplit('#', 1)[-1] if '#' in key else '']
+    return hashlib.sha256(repr(parts).encode()).hexdigest()[:32]
+
+
 def _candidate(entry: dict, result: dict) -> dict:
     """A work row read from a file (extract.py), as shown to the update model: what was read, and where."""
     key = entry.get('khoa') or ''
@@ -213,6 +225,7 @@ def _candidate(entry: dict, result: dict) -> dict:
         where = f'trang {entry["trang"]}'
     quote = str(entry.get('trich_dan') or '').strip()
     return {
+        'print': _row_print(entry, key),
         'ten': str(entry.get('ten') or '').strip(),
         'phu_trach': [str(o) for o in entry.get('phu_trach') or [] if str(o).strip()],
         'ben_ngoai': [str(o) for o in entry.get('ben_ngoai') or [] if str(o).strip()],
@@ -1001,6 +1014,13 @@ async def _file_rows(
         if content_id and seen_contents is not None and result.get('file_id'):
             seen_contents[content_id] = (result['file_id'], result.get('name') or 'tệp')
         rows = _file_candidates([result], archive, message.created_at, marked)
+        kept: set[str] = set()
+        if TRACKER_RECONCILE and rows:
+            rows, kept, closed_same = _unchanged_rows(rows, state, archive, message.id, review)
+            if kept or closed_same:
+                lines.append(f'{result.get("name") or "tệp"}: {len(kept)} việc có dòng giống hệt bản trước, giữ nguyên'
+                             + (f'; {closed_same} dòng của việc đã đóng hoặc đang chờ duyệt, giữ như cũ'
+                                if closed_same else '') + '.')
         if rows and context is None:
             context = await _file_context(channel_id, message) if channel_id else ''
         if not rows:
@@ -1026,7 +1046,7 @@ async def _file_rows(
             label = f'{name} / {sheet}' if sheet else name
             return await filerows.choose_rows(
                 channel_name, label, kind, part, state.hang_muc, message.user_name, message.content, closed, context,
-                format_time(message.created_at, TZ)[:10], file_names,
+                format_time(message.created_at, TZ)[:10], file_names, kept,
             )
 
         # The sheets of one file are matched side by side against the same list (rows of two sheets naming one item
@@ -1054,6 +1074,38 @@ async def _file_rows(
             **filerows.record(label, kind, choices, counts),
             })
     return lines, records
+
+
+def _unchanged_rows(
+    rows: list[dict], state, archive: list, message_id: str, review: Optional[list] = None,
+) -> tuple[list[dict], set[str], int]:
+    """The rows of a newer version of a file that say exactly what a row an item was made or updated from said
+    (_row_print): that item, unchanged; the row is added to its sources and not asked about. Rows of closed work
+    unchanged stay closed, and rows already on the waiting list (a plan's steps not deployed yet, sent again in
+    every version: 1,500 waiting entries on bd2-report-proj-26) stay there once. Returns the other rows (for the
+    model), the ids of the items kept, and how many rows were closed or waiting. Only what the rows say is compared:
+    what a changed or new row is stays the model's call."""
+    from open_webui.tracker import filerows
+    from open_webui.tracker.schema import _add_sources
+
+    by_print: dict[str, object] = {}
+    for item in state.hang_muc:
+        for value in item.dong_tep:
+            by_print.setdefault(value, item)
+    settled = {value for entry in archive or [] for value in entry.get('dong_tep') or []}
+    settled |= {value for entry in state.cho_xac_nhan for value in entry.dong_tep}
+    settled |= {value for entry in review or [] if isinstance(entry, dict) for value in entry.get('dong_tep') or []}
+    rest, kept, closed_same = [], set(), 0
+    for row in rows:
+        item = by_print.get(row.get('print') or '')
+        if item is not None:
+            item.nguon = _add_sources(item.nguon, filerows._sources(row, message_id))
+            kept.add(item.id)
+        elif row.get('print') and row['print'] in settled:
+            closed_same += 1
+        else:
+            rest.append(row)
+    return rest, kept, closed_same
 
 
 def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict, keep_unnamed: bool = False) -> None:
@@ -1710,6 +1762,23 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                         ).model_dump()
                     )
                     continue
+            # A long list shows most items in one line; the model may ask to see some in full first (a lookup, like a
+            # tool call): they are shown with the rest and the same messages asked once more.
+            wanted = {i for i in delta.xem_them if i in {item.id for item in state.hang_muc}}
+            if TRACKER_RECONCILE and wanted and not (delta.cap_nhat or delta.hang_muc_moi):
+                first_answer = delta
+                shown_ids = []
+                chat_messages, ref_map = build_update_messages(
+                    channel.name, state, group, TZ, TRACKER_MESSAGE_MAX_CHARS, group_ns, members, roles, scores,
+                    closed, shown_ids, parents, pinned | wanted, waiting_shown,
+                )
+                refs = list(ref_map)
+                try:
+                    delta = await llm.generate_state_update(chat_messages, refs=refs, item_ids=shown_ids)
+                except llm.TrackerOutputError as e:
+                    log.warning('Tracker: answer after a lookup of %d items unreadable (%s); first answer kept', len(wanted), e)
+                    delta = first_answer
+                counts['xem_them'] = counts.get('xem_them', 0) + len(wanted)
             # What the model asked to change, as it wrote it (refs m1.. of this call), kept with the batch record:
             # without it, an update that was understood but not applied could only be guessed at afterwards.
             answers.append({
@@ -1728,7 +1797,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             screen(delta)
             # Reconcile mode: the one call saw every open item and thought before answering; a message it recorded
             # nothing for is chat, not work left unread (no second call per message, no waiting entry for it).
-            unread = [] if TRACKER_RECONCILE else await _cover_messages(
+            # Every message gets an outcome, in reconcile mode too: one call over 59 messages of bd2 wrote one change
+            # and named two messages as chat; the manager's "làm lại báo cáo tiến độ" and the tasks other messages gave
+            # were lost. The messages the answer says nothing about are asked about once more, together.
+            unread = await _cover_messages(
                 chat_messages, delta, list(readable), {r: m.content for r, m in readable.items()}, refs, shown_ids,
                 counts, answers, screen,
             )

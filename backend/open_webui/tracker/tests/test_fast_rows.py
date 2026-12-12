@@ -58,6 +58,7 @@ def _read(rows, roles, values_answer):
         return values_answer if 'Các giá trị khác nhau' in prompt else {'khong_phai_viec': []}
 
     report = {}
+    fastrows._memory.clear()  # each call is a first reading of the sheet (no rows or values known from before)
     out = asyncio.run(fastrows.read_sheet('t.xlsx', 'S', rows, 2, roles, ask, '2026-12-04', report))
     return out, report, next(p for p in seen if 'Các giá trị khác nhau' in p)
 

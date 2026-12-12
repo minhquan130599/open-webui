@@ -792,6 +792,24 @@ class TrackerTable:
             except IntegrityError:
                 await db.rollback()  # summarized concurrently by another worker; keep theirs
 
+    async def replace_cached_item(
+        self, item_id: str, channel_id: str, source_type: str, data: dict, db: Optional[AsyncSession] = None
+    ) -> None:
+        """A cached entry that grows (the rows of a sheet read so far, fastrows): written over the stored one."""
+        now = time.time_ns()
+        async with get_async_db_context(db) as db:
+            row = await db.get(TrackerItem, item_id)
+            if row is None:
+                db.add(TrackerItem(id=item_id, channel_id=channel_id, source_type=source_type, source_ids=[],
+                                   period_start=now, period_end=now, summary='', data=data, created_at=now))
+            else:
+                row.data = data
+                row.period_end = now
+            try:
+                await db.commit()
+            except IntegrityError:
+                await db.rollback()
+
     async def search_items(
         self, channel_id: str, limit: int = 500, db: Optional[AsyncSession] = None
     ) -> list[TrackerItemModel]:

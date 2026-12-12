@@ -34,6 +34,7 @@ OBJECT_CHARS = 80
 ROW_CELL_CHARS = 300
 HEAD_ROWS = 25
 SAMPLE_ROWS = 12
+SHAPE_ROWS = 8  # the first rows that identify a sheet's structure across versions (title, headers)
 VALUES_MAX = 80  # distinct values of one column asked in one call
 LONG_NAME = 120  # a name cell longer than this (or on several lines) gets a short name from the model
 STATUSES = ('chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung', 'hoan_thanh')
@@ -118,6 +119,59 @@ Trả về đúng một JSON: {{"ly_do": "một câu", "cot": ["chữ cái của
 Ask = Callable[[str, int], Awaitable[dict]]
 
 
+# What was learnt about a sheet, kept by its structure (a version of a plan keeps the sheet's head and columns): the
+# structure of a sheet whose first rows are the same, and, row by row (by the row's cells, wherever the row now is), what
+# the model said of it; and what each owner / status / percent / deadline value reads as. A newer version of a plan
+# then asks only about the rows and values it adds or changes (bd2-report-proj-26: v1.1, v1.2 and v1.3 of a 14-sheet
+# plan sent the same day, each read whole). In this process, and in the database (tracker_item "rows:…"/"shape:…").
+_memory: dict[str, dict] = {}
+MEMORY_KEPT = 500
+MEMORY_ROWS = 5000  # rows remembered per sheet structure, the latest
+
+
+def _digest(*parts) -> str:
+    import hashlib
+
+    return hashlib.sha256('\x1e'.join(str(p) for p in parts).encode()).hexdigest()[:40]
+
+
+def _row_key(row: list[str]) -> str:
+    return _digest(*(' '.join((v or '').split()) for v in row))
+
+
+async def _recall(kind: str, key: str) -> dict:
+    from open_webui.tracker import extract
+    from open_webui.tracker.models import Trackers
+
+    stored_id = f'{kind}:v{extract.EXTRACT_VERSION}:{key}'
+    if stored_id in _memory:
+        return _memory[stored_id]
+    doc: dict = {}
+    if extract.STORE_TABLE_ANSWERS:
+        try:
+            stored = await Trackers.get_cached_item(stored_id)
+            doc = stored.data if stored is not None and isinstance(stored.data, dict) else {}
+        except Exception as error:
+            log.debug('Tracker: %s not read (%s)', stored_id, error)
+    _memory[stored_id] = doc
+    while len(_memory) > MEMORY_KEPT:
+        _memory.pop(next(iter(_memory)))
+    return doc
+
+
+async def _keep(kind: str, key: str, doc: dict) -> None:
+    from open_webui.tracker import extract
+    from open_webui.tracker.models import Trackers
+
+    stored_id = f'{kind}:v{extract.EXTRACT_VERSION}:{key}'
+    _memory[stored_id] = doc
+    if extract.STORE_TABLE_ANSWERS:
+        try:
+            await Trackers.replace_cached_item(stored_id, extract.READ_CHANNEL.get() or '-', 'table_memory', doc)
+        except Exception as error:
+            log.debug('Tracker: %s not stored (%s)', stored_id, error)
+
+
 def _render(number: int, row: list[str], limit: int = ROW_CELL_CHARS) -> str:
     from open_webui.file_pipeline.tables import column_letter
 
@@ -146,8 +200,20 @@ def _numbers(values, low: int, high: int) -> list[int]:
 async def structure(name: str, sheet: str, rows: list[tuple[int, list[str]]], first_data: Optional[int], ask: Ask,
                     need_doc: bool) -> dict:
     """{'doc': bool|None, 'first': int|None, 'roles': {letter: role}, 'why': str} for one sheet."""
+    async with _lock('shape', sheet):
+        return await _structure(name, sheet, rows, first_data, ask, need_doc)
+
+
+async def _structure(name: str, sheet: str, rows: list[tuple[int, list[str]]], first_data: Optional[int], ask: Ask,
+                     need_doc: bool) -> dict:
     from open_webui.tracker.extract import ROLES
 
+    # A sheet whose first rows are those of a sheet read before (the same plan, a newer version) has its structure.
+    shape_key = _digest(sheet, first_data, need_doc, *(_render(n, r, 200) for n, r in rows[:SHAPE_ROWS]))
+    known = await _recall('shape', shape_key)
+    if known.get('roles') is not None:
+        return {'doc': known.get('doc'), 'first': known.get('first'), 'roles': dict(known['roles']),
+                'why': known.get('why') or ''}
     head = rows[:HEAD_ROWS]
     rest = rows[HEAD_ROWS:]
     step = max(1, len(rest) // SAMPLE_ROWS)
@@ -164,8 +230,11 @@ async def structure(name: str, sheet: str, rows: list[tuple[int, list[str]]], fi
         first = int(str(answer['dong_du_lieu_dau']).strip())
     await _one_column_each(name, sheet, rows, first, roles, ask)
     doc = answer.get('doc') if need_doc else None
-    return {'doc': doc if isinstance(doc, bool) else None, 'first': first, 'roles': roles,
-            'why': str(answer.get('ly_do') or '')[:200]}
+    shape = {'doc': doc if isinstance(doc, bool) else None, 'first': first, 'roles': roles,
+             'why': str(answer.get('ly_do') or '')[:200]}
+    if answer.get('cot'):  # an unread answer is asked again next time
+        await _keep('shape', shape_key, {**shape, 'roles': dict(roles)})
+    return shape
 
 
 def _column_blocks(rows: list[tuple[int, list[str]]], start: int, letters: list[str]) -> str:
@@ -220,12 +289,36 @@ async def _one_column_each(name: str, sheet: str, rows: list[tuple[int, list[str
                     roles[letter] = 'phoi_hop'
 
 
+_locks: dict[tuple, 'asyncio.Lock'] = {}
+
+
+def _lock(*key) -> 'asyncio.Lock':
+    """One reading at a time of sheets of the same structure: the files of a batch are read side by side, and v1.2 and
+    v1.3 of a plan read at once would both ask about every row; one after the other, the second asks only its changes."""
+    import asyncio
+
+    full = (id(asyncio.get_running_loop()), *key)
+    if full not in _locks:
+        if len(_locks) > MEMORY_KEPT:
+            _locks.clear()
+        _locks[full] = asyncio.Lock()
+    return _locks[full]
+
+
 async def read_sheet(
     name: str, sheet: str, rows: list[tuple[int, list[str]]], first: Optional[int], roles: dict, ask: Ask,
     today: str, report: dict,
 ) -> Optional[dict]:
     """{'tasks', 'gaps', 'not_tasks', 'split'} read from the cells of one sheet, or None when the sheet has no
     task-name column (the full reading is used)."""
+    async with _lock('rows', sheet, first, tuple(sorted(roles.items()))):
+        return await _read_sheet(name, sheet, rows, first, roles, ask, today, report)
+
+
+async def _read_sheet(
+    name: str, sheet: str, rows: list[tuple[int, list[str]]], first: Optional[int], roles: dict, ask: Ask,
+    today: str, report: dict,
+) -> Optional[dict]:
     import asyncio
 
     from open_webui.tracker.extract import QUOTE_CHARS, _checked_date, _title, _written_in, clip, support_of
@@ -242,7 +335,16 @@ async def read_sheet(
     roles_line = ', '.join(f'{k}: {v}' for k, v in sorted(roles.items()) if v != 'khac')
     head_text = ('Các dòng đầu của sheet (tiêu đề, thông tin đầu trang) để hiểu cột, KHÔNG lập việc từ chúng:\n'
                  + '\n'.join(_render(n, r, 200) for n, r in head) + '\n') if head else ''
-    chunks = [body[i : i + ROWS_PER_CALL] for i in range(0, len(body), ROWS_PER_CALL)]
+    # Rows read before under the same structure (the same plan, an older version): what the model said of each is
+    # known by the row's cells; only the other rows are asked.
+    memory_key = _digest(sheet, roles_line, head_text)
+    memory = await _recall('rows', memory_key)
+    learnt = {k: v for k, v in (memory.get('rows') or {}).items()}
+    known_values = {k: dict(v) for k, v in (memory.get('values') or {}).items()}
+    row_keys = {n: _row_key(r) for n, r in body}
+    unknown = [(n, r) for n, r in body if row_keys[n] not in learnt]
+    report['fast_rows_known'] = report.get('fast_rows_known', 0) + len(body) - len(unknown)
+    chunks = [unknown[i : i + ROWS_PER_CALL] for i in range(0, len(unknown), ROWS_PER_CALL)]
 
     async def rows_call(chunk):
         lines = [_render(n, r) + (' (*)' if n in long_rows else '') for n, r in chunk]
@@ -259,7 +361,8 @@ async def read_sheet(
             for kind in columns:
                 for value in _cells(r, roles, kind):
                     value = ' '.join(value.split())[:200]
-                    if value not in columns[kind] and len(columns[kind]) < VALUES_MAX:
+                    if (value not in columns[kind] and value not in known_values.get(kind, {})
+                            and len(columns[kind]) < VALUES_MAX):
                         columns[kind].append(value)
         if not any(columns.values()):
             return columns, {}
@@ -283,21 +386,45 @@ async def read_sheet(
         given = values.get(kind) if isinstance(values, dict) else None
         low, count = offsets.get(kind, 0), len(columns[kind])
         pairs = [(str(key).strip(), value) for key, value in (given.items() if isinstance(given, dict) else [])]
+        known = dict(known_values.get(kind) or {})
         if any(not key.isdigit() or not low < int(key) <= low + count for key, value in pairs if value is not None):
             report['fast_values_misnumbered'] = report.get('fast_values_misnumbered', 0) + 1
-            return {}  # answered with another group's numbers: none of it can be tied to a value
-        return {columns[kind][int(key) - low - 1]: value for key, value in pairs if key.isdigit() and low < int(key) <= low + count}
+            return known  # answered with another group's numbers: none of it can be tied to a value
+        fresh = {columns[kind][int(key) - low - 1]: value for key, value in pairs if key.isdigit() and low < int(key) <= low + count}
+        if fresh:
+            known_values.setdefault(kind, {}).update(fresh)
+        return {**known, **fresh}
 
     owners_of, status_of, percent_of, due_of = read('phu_trach'), read('trang_thai'), read('tien_do'), read('han')
     numbers = {n for n, _ in body}
     not_tasks, groups, split = set(), set(), set()
     titles, blockers, gaps = {}, {}, []
+    # The rows known from before, as the model read them then.
+    for number, _ in body:
+        seen = learnt.get(row_keys[number])
+        if not isinstance(seen, dict):
+            continue
+        if seen.get('x'):
+            not_tasks.add(number)
+        if seen.get('g'):
+            groups.add(number)
+        if seen.get('s'):
+            split.add(number)
+        if seen.get('t'):
+            titles[number] = seen['t']
+        if seen.get('b'):
+            blockers[number] = seen['b']
+        for gap in seen.get('d') or []:
+            gaps.append({'sheet': sheet, 'dong': number, 'ten': gap.get('ten', ''), 'yeu_cau': gap.get('yeu_cau', '')})
+    first_new_gap = len(gaps)
+    answered: set[int] = set()
     for chunk, answer in zip(chunks, answers):
         mine = {n for n, _ in chunk}
         if not answer:  # unread part: read the full way
             split |= mine
             report['fast_unread_rows'] = report.get('fast_unread_rows', 0) + len(mine)
             continue
+        answered |= mine
         not_tasks |= set(_numbers(answer.get('khong_phai_viec'), 1, 10**7)) & mine
         groups |= set(_numbers(answer.get('nhom'), 1, 10**7)) & mine
         split |= set(_numbers(answer.get('tach'), 1, 10**7)) & mine
@@ -315,6 +442,18 @@ async def read_sheet(
             title = _title(str(raw.get('ten') or '').strip())
             if number in mine and request and title:
                 gaps.append({'sheet': sheet, 'dong': number, 'ten': title, 'yeu_cau': request})
+    if answered or any(known_values.get(k) != (memory.get('values') or {}).get(k) for k in known_values):
+        # What this reading learnt, for the next version of the sheet (only rows the model answered for).
+        new_gaps: dict[int, list] = {}
+        for gap in gaps[first_new_gap:]:
+            new_gaps.setdefault(gap['dong'], []).append({'ten': gap['ten'], 'yeu_cau': gap['yeu_cau']})
+        for number in answered:
+            learnt[row_keys[number]] = {k: v for k, v in {
+                'x': number in not_tasks, 'g': number in groups, 's': number in split, 't': titles.get(number),
+                'b': blockers.get(number), 'd': new_gaps.get(number)}.items() if v}
+        if len(learnt) > MEMORY_ROWS:
+            learnt = dict(list(learnt.items())[-MEMORY_ROWS:])
+        await _keep('rows', memory_key, {'rows': learnt, 'values': known_values})
     groups &= not_tasks
     tasks = []
     group_of = None

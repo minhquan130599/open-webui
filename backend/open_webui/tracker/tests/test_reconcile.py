@@ -144,11 +144,128 @@ def test_only_the_whole_list_calls_think(monkeypatch):
         return 200, {'choices': [{'message': {'content': '{}'}, 'finish_reason': 'stop'}]}
 
     monkeypatch.setattr(llm, 'TRACKER_DISABLE_THINKING', False)
+    monkeypatch.setattr(llm, 'TRACKER_THINKING_PURPOSES', frozenset({'tracker_dedupe'}))
     monkeypatch.setattr(llm, '_post', fake_post)
     monkeypatch.setattr(llm, '_raw_content', lambda status, body: '{}')
     for purpose in ('tracker_extract', 'tracker_rows', 'tracker_dedupe'):
         asyncio.run(llm.generate_text([{'role': 'user', 'content': 'x'}], purpose=purpose))
     assert sent == [False, False, True]
+
+
+def test_an_answer_lost_in_thinking_is_asked_again_without_it(monkeypatch):
+    # bd2: the whole-list review thought until the token limit four times without writing a word (17 minutes).
+    sent = []
+
+    async def fake_post(session, payload, **kwargs):
+        thinking = payload['chat_template_kwargs']['enable_thinking']
+        sent.append(thinking)
+        if thinking:
+            return 200, {'choices': [{'message': {'content': ''}, 'finish_reason': 'length'}]}
+        return 200, {'choices': [{'message': {'content': '{"nhom": []}'}, 'finish_reason': 'stop'}]}
+
+    monkeypatch.setattr(llm, 'TRACKER_DISABLE_THINKING', False)
+    monkeypatch.setattr(llm, 'TRACKER_THINKING_PURPOSES', frozenset({'tracker_dedupe'}))
+    monkeypatch.setattr(llm, '_post', fake_post)
+    monkeypatch.setattr(llm, '_raw_content', lambda status, body: body['choices'][0]['message']['content'])
+    text = asyncio.run(llm.generate_text([{'role': 'user', 'content': 'x'}], purpose='tracker_dedupe'))
+    assert text == '{"nhom": []}' and sent == [True, False]
+
+
+def test_steps_already_waiting_are_not_added_again_by_a_newer_version():
+    entry = {'ten': 'Bước 5: Khảo sát', 'trang_thai': 'chua_bat_dau', 'trich_dan': 'OPP12 | Bước 5', 'khoa': 'table:OPP:7#1'}
+    row = service._candidate(entry, {'file_id': 'f-2'})
+    waiting = filerows._item_from_row(row, '', 'm1', '2026-12-01', _ctx(), 'u1')
+    from open_webui.tracker.schema import to_review
+    state = ProjectState(cho_xac_nhan=[to_review(waiting, 'Bước dự kiến')])
+    rest, kept, settled = service._unchanged_rows([row], state, [], 'm2')
+    assert rest == [] and not kept and settled == 1
+    rest, _, _ = service._unchanged_rows([row], ProjectState(), [], 'm2', [to_review(waiting, 'x')])
+    assert rest == []
+
+
+def _plan_sheet(rows: list[list[str]]) -> list[tuple[int, list[str]]]:
+    head = [['KẾ HOẠCH THÁNG 12'], ['STT', 'Việc', 'Phụ trách', 'Hạn']]
+    return [(n, r) for n, r in enumerate(head + rows, 1)]
+
+
+def test_a_newer_version_of_a_sheet_asks_only_about_its_new_rows():
+    # bd2-report-proj-26: v1.1, v1.2, v1.3 of one plan; each version used to be read whole.
+    from open_webui.tracker import fastrows
+
+    roles = {'A': 'ma', 'B': 'ten_viec', 'C': 'phu_trach', 'D': 'han'}
+    asked: list[str] = []
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        asked.append(prompt)
+        if 'Mặc định mỗi dòng' in prompt:
+            return {'khong_phai_viec': [], 'ten': {}}
+        return {'phu_trach': {'1': ['Thủy']}, 'han': {'2': '2026-12-10'}}
+
+    old = _plan_sheet([['1', 'Gặp BTC', 'Thủy', '10/12/2026'], ['2', 'Gửi báo giá VNPT', 'Thủy', '10/12/2026']])
+    new = _plan_sheet([['1', 'Gặp BTC', 'Thủy', '10/12/2026'], ['2', 'Gửi báo giá VNPT', 'Thủy', '10/12/2026'],
+                       ['3', 'Demo SIEM cho Sở TT', 'Thủy', '10/12/2026']])
+    report: dict = {}
+    first = asyncio.run(fastrows.read_sheet('v1.2.xlsx', 'KH', old, 3, roles, ask, '2026-12-02', report))
+    rows_prompts = [p for p in asked if 'Mặc định mỗi dòng' in p]
+    assert len(first['tasks']) == 2 and len(rows_prompts) == 1
+    asked.clear()
+    second = asyncio.run(fastrows.read_sheet('v1.3.xlsx', 'KH', new, 3, roles, ask, '2026-12-02', report))
+    rows_prompts = [p for p in asked if 'Mặc định mỗi dòng' in p]
+    assert [t['ten'] for t in second['tasks']] == ['Gặp BTC', 'Gửi báo giá VNPT', 'Demo SIEM cho Sở TT']
+    assert len(rows_prompts) == 1 and 'Demo SIEM' in rows_prompts[0] and 'Gặp BTC' not in rows_prompts[0]
+    assert not any('Các giá trị khác nhau' in p for p in asked)  # owners and deadlines read before
+    assert second['tasks'][0]['phu_trach'] == ['Thủy'] and second['tasks'][2]['han'] == '2026-12-10'
+    assert report['fast_rows_known'] == 2
+
+
+def test_a_sheet_with_the_same_head_keeps_its_structure():
+    from open_webui.tracker import fastrows
+
+    calls = []
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        calls.append(prompt)
+        return {'dong_du_lieu_dau': 3, 'cot': {'A': 'ma', 'B': 'ten_viec'}}
+
+    rows = _plan_sheet([['1', 'Gặp BTC', 'Thủy', '10/12/2026']])
+    one = asyncio.run(fastrows.structure('v1.2.xlsx', 'KH', rows, None, ask, False))
+    two = asyncio.run(fastrows.structure('v1.3.xlsx', 'KH', rows, None, ask, False))
+    assert len(calls) == 1 and one['roles'] == two['roles'] == {'A': 'ma', 'B': 'ten_viec'} and two['first'] == 3
+
+
+def test_rows_a_newer_file_repeats_unchanged_keep_their_items_without_the_model():
+    entry = {'ten': 'Gặp BTC', 'phu_trach': ['Thủy'], 'han': '2026-12-10', 'trang_thai': 'dang_lam',
+             'trich_dan': '1 | Gặp BTC | Thủy | 10/12/2026', 'dong': 3, 'khoa': 'table:KH:3#1'}
+    old = service._candidate(entry, {'file_id': 'f-1', 'name': 'v1.2.xlsx'})
+    moved = service._candidate({**entry, 'dong': 9, 'khoa': 'table:KH:9#1'}, {'file_id': 'f-2', 'name': 'v1.3.xlsx'})
+    changed = service._candidate({**entry, 'han': '2026-12-20', 'khoa': 'table:KH:3#1'}, {'file_id': 'f-2', 'name': 'v1.3.xlsx'})
+    assert old['print'] == moved['print'] != changed['print']  # where the row is does not matter, what it says does
+    item = WorkItem(id='k1', ten='Gặp BTC', trang_thai='dang_lam', nguon=['msg:m1', 'file:f-1'], dong_tep=[old['print']])
+    closed_print = service._candidate({**entry, 'ten': 'Ký HĐ'}, {'file_id': 'f-1'})['print']
+    state = ProjectState(hang_muc=[item])
+    rest, kept, closed_same = service._unchanged_rows(
+        [moved, changed, {**moved, 'print': closed_print}], state, [{'id': 'c1', 'dong_tep': [closed_print]}], 'm2')
+    assert rest == [changed] and kept == {'k1'} and closed_same == 1
+    assert 'file:f-2' in item.nguon and 'msg:m2' in item.nguon
+    # A file's dropped list never takes the items it repeats unchanged.
+    choice = {'refs': {}, 'answer': {}, 'decided': {}, 'dropped': []}
+    assert filerows.KEPT_NOTE.format(count=1, ids='#k1').count('#k1') == 1 and choice
+
+
+def test_the_model_may_look_up_items_listed_in_one_line():
+    delta = StateDelta.model_validate({'look_up': ['#a1', 'b2'], 'summary': ''})
+    assert delta.xem_them == ['a1', 'b2'] and not delta.cap_nhat
+
+
+def test_file_rows_list_every_item_first_in_the_same_order_then_the_closest():
+    items = [WorkItem(id=f'i{n:03d}', ten=f'Việc số {n} ' + 'triển khai hệ thống ' * 6, trang_thai='chua_bat_dau',
+                      phu_trach=['Nguyễn Văn An'], han='2026-12-20') for n in range(400)]
+    block, shown = filerows._items_block(items, [7, 3], None)
+    index, details = block.split('Chi tiết các việc gần')
+    assert index.index('i000') < index.index('i399') and len(shown) == 400
+    assert details.index('i007') < details.index('i003')
+    again, _ = filerows._items_block(items, [5], None)
+    assert again.split('Chi tiết')[0] == block.split('Chi tiết')[0]  # the same start for every call on one list
 
 
 def test_a_long_list_is_shown_in_two_tiers():

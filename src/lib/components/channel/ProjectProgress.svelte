@@ -368,7 +368,40 @@
 		if (current === 'mine') return isMine(item) && (!hide || !isDone(item));
 		return !hide || !isDone(item);
 	};
-	$: visibleItems = all.filter((item) => matches(item, filter, hideCompleted));
+	// Search: every word typed must be in the item (name, owners, details, blocker, id), accents and case ignored
+	// ("hoan thanh" finds "Hoàn thành", "dat" finds "Đạt").
+	let query = '';
+	const fold = (text: string) =>
+		text
+			.normalize('NFD')
+			.replace(/[̀-ͯ]/g, '')
+			.replace(/đ/g, 'd')
+			.replace(/Đ/g, 'D')
+			.toLowerCase();
+	$: queryWords = fold(query).split(/\s+/).filter(Boolean);
+	const searchable = (item: {
+		id?: string | null;
+		ten?: string;
+		phu_trach?: string[];
+		chi_tiet?: string[];
+		vuong_mac?: string | null;
+		phu_trach_doc_duoc?: string[];
+	}) =>
+		fold(
+			[
+				item.id ?? '',
+				item.ten ?? '',
+				...(item.phu_trach ?? []),
+				...(item.phu_trach_doc_duoc ?? []),
+				...(item.chi_tiet ?? []),
+				item.vuong_mac ?? ''
+			].join(' ')
+		);
+	const found = (item: Parameters<typeof searchable>[0], words: string[]) =>
+		!words.length || words.every((word) => searchable(item).includes(word));
+	$: visibleItems = all.filter(
+		(item) => matches(item, filter, hideCompleted) && found(item, queryWords)
+	);
 	$: canManage = tracker?.can_manage ?? false;
 	// Changes by hand follow the channel's edit level: a manager may be held back ('admin' level); at the
 	// 'thanh_vien' level a member reports on the work given to them.
@@ -382,6 +415,7 @@
 	// Waiting entries grouped by why they wait (a file's planned steps, a source deleted...), largest group first.
 	$: waitingGroups = [
 		...waiting
+			.filter((entry) => found(entry, queryWords))
 			.reduce((groups, entry) => {
 				const reason = entry.ly_do || $i18n.t('Source unclear, not assigned');
 				return groups.set(reason, [...(groups.get(reason) ?? []), entry]);
@@ -429,6 +463,7 @@
 
 	const showItem = async (item: TrackerWorkItem) => {
 		filter = 'all';
+		query = '';
 		hideCompleted = false;
 		groupBy = 'task';
 		await tick();
@@ -543,7 +578,7 @@
 		}
 	};
 
-	$: (channel?.id, (loading = true), (barsReady = false), (filter = 'all'), load());
+	$: (channel?.id, (loading = true), (barsReady = false), (filter = 'all'), (query = ''), load());
 
 	const RING = 2 * Math.PI * 34;
 
@@ -791,6 +826,39 @@
 			{/if}
 
 			{#if all.length || waiting.length}
+				<!-- Search over the list (and the waiting entries) -->
+				<div class="relative">
+					<input
+						type="search"
+						bind:value={query}
+						placeholder={$i18n.t('Search work items')}
+						aria-label={$i18n.t('Search work items')}
+						class="w-full rounded-lg border border-gray-200 bg-transparent py-1.5 pl-8 pr-7 text-xs outline-none placeholder:text-gray-400 focus:border-gray-400 dark:border-gray-800 dark:focus:border-gray-600"
+					/>
+					<svg
+						class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-gray-400"
+						xmlns="http://www.w3.org/2000/svg"
+						fill="none"
+						viewBox="0 0 24 24"
+						stroke-width="2"
+						stroke="currentColor"
+						aria-hidden="true"
+						><path
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							d="m21 21-4.35-4.35M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15Z"
+						/></svg
+					>
+					{#if query}
+						<button
+							type="button"
+							class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+							aria-label={$i18n.t('Clear search')}
+							on:click={() => (query = '')}>✕</button
+						>
+					{/if}
+				</div>
+
 				<!-- Filters and grouping -->
 				<div class="flex flex-wrap items-center justify-between gap-1.5">
 					<div class="flex flex-wrap gap-1" role="group" aria-label={$i18n.t('Filter')}>

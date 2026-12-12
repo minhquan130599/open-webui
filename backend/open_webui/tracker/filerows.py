@@ -61,19 +61,11 @@ Mục đích mà tin nhắn và trao đổi quanh đó nêu (gửi làm mẫu, �
 - kpi: chỉ tiêu, tiêu chí đánh giá. test_cases: kịch bản kiểm thử. log: nhật ký việc đã làm xong (phiếu hỗ trợ, sự cố đã xử lý).
 - reference: tài liệu, tệp mẫu, dữ liệu tra cứu."""
 
-CHOOSE_PROMPT = """Tệp "{name}" trong kênh dự án "{channel}" là {kind}: {reason}
-<du_lieu>
-Tin nhắn gửi kèm ({sender}, ngày {sent}): {message}
-Trao đổi quanh tin gửi tệp (có thể không liên quan):
-{context}
-Các dòng việc đọc được từ tệp:
-{rows}
-Các việc dự án đang có (id | tên | phụ trách | hạn | trạng thái{items_origin}):
-{items}
-Các việc đã đóng trong kênh (id | tên | đóng ngày):
-{closed}
-</du_lieu>
-Dòng nào là việc cần theo dõi? {note}
+# What is the same for every call on one state comes first (the rules, then the items), what is particular to the call
+# (the file, its message, its rows) last: the server reuses the start it has already read (vLLM prefix caching) for the
+# sheets and parts of a file asked side by side.
+CHOOSE_PROMPT = """Một tệp được gửi vào kênh dự án "{channel}". Bạn chọn dòng nào của tệp là việc cần theo dõi.
+Với mỗi dòng (mã f1, f2…) của tệp, ở cuối:
 - "reason": trước hết nêu trong một câu ngắn (dưới 30 từ) bạn chọn thế nào; không kể lại từng dòng.
 - "existing": dòng là một việc đang có -> id việc đó. Cùng bước / cùng việc của cùng đối tượng là việc đang có, kể cả
   khi bản mới của tệp đổi hạn, trạng thái hay cách viết tên. {existing_rule}
@@ -101,7 +93,20 @@ Dòng nào là việc cần theo dõi? {note}
 Chỉ ghi mã dòng và id, không chép lại nội dung. Trả về JSON đúng thứ tự:
 {{"reason": "...", "owner_if_missing": {{"type": "self|named|none", "names": []}},
  "existing": {{"f3": "<id>"}}, "closed": {{"f4": "<id>"}}, "reopen": {{"f5": "<id>"}}, "new": {{"<đối tượng>": ["f1", "f2"]}},
- "planned": {{"<đối tượng>": ["f6"]}}, "message_values": {{}}{dropped_key}}}"""
+ "planned": {{"<đối tượng>": ["f6"]}}, "message_values": {{}}{dropped_key}}}
+<du_lieu>
+Các việc dự án đang có (id | tên | phụ trách | hạn | trạng thái{items_origin}):
+{items}
+Các việc đã đóng trong kênh (id | tên | đóng ngày):
+{closed}
+Tệp "{name}" là {kind}: {reason}
+Tin nhắn gửi kèm ({sender}, ngày {sent}): {message}
+Trao đổi quanh tin gửi tệp (có thể không liên quan):
+{context}
+Các dòng việc đọc được từ tệp:
+{rows}
+</du_lieu>
+Dòng nào là việc cần theo dõi? {note}"""
 EXISTING_ONE = 'Mỗi việc đang có ứng với nhiều nhất một dòng.'
 # Reconcile mode: rows that are one listed item (the work written once per person or per week) all name it, and an
 # item the newer version of the same plan no longer has is named, so it leaves the progress (to the waiting list).
@@ -172,6 +177,9 @@ async def _ask_each(singles: list[str], blocks: list[str], head: str, question: 
                            for s in range(0, len(singles), BLOCKS_PER_CALL)))
     return out
 
+KEPT_NOTE = """
+Tệp này còn {count} dòng khác giống hệt bản trước, đã giữ nguyên các việc của chúng (không gửi lại ở trên): {ids}.
+Các việc đó vẫn có trong tệp: không ghi vào "dropped"."""
 # The rows whose answer did not hold together (a row in two places, two rows on one item, a row left out, an unknown
 # id), asked again once with what was wrong; the model decides again, code never picks one of the answers.
 RECHECK_NOTE = """
@@ -294,7 +302,7 @@ async def _neighbours(items: list[WorkItem], part: list[dict]) -> list[int]:
     from open_webui.tracker.schema import _words
 
     if sum(len(_item_line(i)) for i in items) <= ITEMS_SHOWN_CHARS:
-        return list(range(len(items)))
+        return list(range(len(items)))  # all, in the list's order: the same start for every call on this list
     texts = [item_text(i) for i in items]
     queries = [' '.join([r.get('ten') or '', r.get('trich') or '']) for r in part]
     ranked = await relevance.nearest(queries, texts, NEIGHBOURS_PER_ROW)
@@ -351,6 +359,8 @@ async def _closed_block(closed: list[dict], part: list[dict]) -> str:
 
 
 def _items_block(items: list[WorkItem], order: list[int], file_names: Optional[dict] = None) -> tuple[str, set[str]]:
+    if TRACKER_RECONCILE and sum(len(_item_line(i, file_names)) for i in items) > ITEMS_SHOWN_CHARS:
+        return _two_tier_block(items, order, file_names)
     lines, used, shown = [], 0, set()
     for index in order:
         text = _item_line(items[index], file_names)
@@ -359,24 +369,35 @@ def _items_block(items: list[WorkItem], order: list[int], file_names: Optional[d
         lines.append(text)
         used += len(text)
         shown.add(items[index].id)
-    if TRACKER_RECONCILE and len(shown) < len(items):
-        # Two tiers: the items closest to the rows in full above, every other one in a short line (id, name, file) so
-        # a row of an item not shown in full is still found and the items a newer plan dropped are still seen. The
-        # full list in every call was ~40k tokens a call on bd2-report-proj-26 (8.5M tokens for one channel).
-        rest, spent = [], 0
-        for item in items:
-            if item.id in shown:
-                continue
-            files = [file_names.get(s[5:], 'tệp') for s in item.nguon if s.startswith('file:')] if file_names else []
-            text = f'{item.id} | {_clip(item.ten, 70)} | {files[-1] if files else "tin nhắn"}'
-            if spent + len(text) > ITEMS_INDEX_CHARS:
-                break
-            rest.append(text)
-            spent += len(text)
-            shown.add(item.id)
-        if rest:
-            lines += ['Các việc khác, chỉ ghi mã | tên | nguồn (cũng là việc đang có, chọn được như trên):', *rest]
     return '\n'.join(lines) or '(chưa có việc nào)', shown
+
+
+def _two_tier_block(items: list[WorkItem], order: list[int], file_names: Optional[dict]) -> tuple[str, set[str]]:
+    """Every item in a short line (id, name, file), in the list's order, then the items closest to the rows in full.
+    The short lines come first and are the same for every call on one list (the server reuses what it already read);
+    a row of an item not shown in full is still found, and the items a newer plan dropped are still seen. The full list
+    in every call was ~40k tokens a call on bd2-report-proj-26 (8.5M tokens for one channel)."""
+    index, spent, shown = [], 0, set()
+    for item in items:
+        files = [file_names.get(s[5:], 'tệp') for s in item.nguon if s.startswith('file:')] if file_names else []
+        text = f'{item.id} | {_clip(item.ten, 70)} | {files[-1] if files else "tin nhắn"}'
+        if spent + len(text) > ITEMS_INDEX_CHARS:
+            break
+        index.append(text)
+        spent += len(text)
+        shown.add(item.id)
+    full, used = [], 0
+    for position in order:
+        text = _item_line(items[position], file_names)
+        if used + len(text) > ITEMS_SHOWN_CHARS:
+            break
+        full.append(text)
+        used += len(text)
+        shown.add(items[position].id)
+    lines = ['Danh mục mọi việc đang có (mã | tên | nguồn):', *index]
+    if full:
+        lines += ['Chi tiết các việc gần với các dòng của tệp (id | tên | phụ trách | hạn | trạng thái | nguồn):', *full]
+    return '\n'.join(lines), shown
 
 
 def _ref(value) -> str:
@@ -464,9 +485,10 @@ def _clashes(parts: list[dict], by_id: dict) -> dict[str, list[tuple[int, str]]]
 async def choose_rows(
     channel: str, name: str, kind: dict, rows: list[dict], items: list[WorkItem], sender: str, message: str,
     closed: Optional[list[dict]] = None, context: Optional[str] = None, sent: str = '',
-    file_names: Optional[dict] = None,
+    file_names: Optional[dict] = None, kept: Optional[set] = None,
 ) -> list[dict]:
     """The model's choice for every part of the rows: [{'refs', 'answer', 'decided', 'unresolved', 'shown'}].
+    kept: ids of the items whose rows this file repeats unchanged (taken by code, not shown as rows): never dropped.
     An answer that does not hold together (check_answer) is asked again once for those rows only; items several rows
     went to, or a row of one person's plan matched to another person's item, are asked one by one (VERIFY_PROMPT);
     rows still unclear stay unresolved: counted and shown in the record, never guessed at."""
@@ -488,6 +510,8 @@ async def choose_rows(
             existing_rule=EXISTING_MANY if TRACKER_RECONCILE else EXISTING_ONE,
             dropped_rule=DROPPED_RULE if TRACKER_RECONCILE else '', dropped_key=DROPPED_KEY if TRACKER_RECONCILE else '',
         )
+        if kept:
+            prompt += KEPT_NOTE.format(count=len(kept), ids=', '.join(f'#{i}' for i in sorted(kept)[:400]))
         if problems:
             prompt += RECHECK_NOTE.format(
                 reason=_clip(reason, 1200) or '(không có)',
@@ -528,7 +552,8 @@ async def choose_rows(
     by_id = {i.id: i for i in items}
     for result in results:
         dropped = result['answer'].get('dropped') if isinstance(result.get('answer'), dict) else None
-        result['dropped'] = [_id(i) for i in dropped if _id(i) in item_ids] if isinstance(dropped, list) else []
+        result['dropped'] = [_id(i) for i in dropped if _id(i) in item_ids and _id(i) not in (kept or set())] \
+            if isinstance(dropped, list) else []
     if TRACKER_RECONCILE:
         # Every open item was in view and several rows may be one item: no second questions about rows that share
         # an item, nor about rows close to work written from messages.
@@ -839,6 +864,7 @@ def _add_row(item: WorkItem, row: dict, message_id: str, ctx, sender_id: Optiona
     if status and status != 'hoan_thanh' and item.trang_thai == 'hoan_thanh':
         _set_status(item, status, item.cap_nhat_luc or '')
     item.nguon = _add_sources(item.nguon, _sources(row, message_id))
+    _remember_row(item, row)
 
 
 def _other_peoples_row(item: WorkItem, row: dict, ctx, sender_id: Optional[str]) -> bool:
@@ -888,6 +914,15 @@ def _sources(row: dict, message_id: str) -> list[str]:
     return [s for s in (f'msg:{message_id}', f'file:{row["file_id"]}' if row.get('file_id') else '', row.get('key')) if s]
 
 
+ROW_PRINTS_KEPT = 40
+
+
+def _remember_row(item: WorkItem, row: dict) -> None:
+    """The row the item now stands for (service._row_print): the same row in a newer version is this item unchanged."""
+    if row.get('print') and row['print'] not in item.dong_tep:
+        item.dong_tep = [*item.dong_tep, row['print']][-ROW_PRINTS_KEPT:]
+
+
 def _row_owners(row: dict, ctx, sender_id: Optional[str]) -> 'assign.Resolved':
     """The owners the row names, resolved among the channel's members like any owner."""
     outside = [o for o in row.get('phu_trach') or [] if o in (row.get('ben_ngoai') or [])]
@@ -916,6 +951,7 @@ def _item_from_row(
     from open_webui.tracker.schema import VALUE_FIELDS, _has_value, _mark
 
     _mark(item, report_day or day, *(f for f in VALUE_FIELDS if _has_value(item, f)), sources=item.nguon)
+    _remember_row(item, row)
     return item
 
 
@@ -982,6 +1018,7 @@ def _update_from_row(
         counts['giu_gia_tri_moi_hon'] = counts.get('giu_gia_tri_moi_hon', 0) + 1
     item.nguon = _add_sources(item.nguon, sources)
     item.cap_nhat_luc = max(item.cap_nhat_luc or '', day)
+    _remember_row(item, row)
 
 
 def record(name: str, kind: dict, choices: list[dict], counts: dict) -> dict:

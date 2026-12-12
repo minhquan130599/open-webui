@@ -623,7 +623,17 @@ async def generate_text(
                     f'Answer cut at the output limit and cannot be continued ({len(written)} characters written): '
                     f'{str(body)[:300]}'
                 )
-            written += _raw_content(status, body)
+            answer = _raw_content(status, body)
+            if (_finish_reason(body) == 'length' and not written and not answer.strip()
+                    and not (disable_thinking if disable_thinking is not None else TRACKER_DISABLE_THINKING)):
+                # All the room went to thinking and no answer was begun: continuing would only think again (bd2:
+                # the whole-list review thought 24k tokens four times, 17 minutes, then failed). Asked once more
+                # without thinking.
+                log.warning('LLM answer (%s) used all %s tokens thinking; asking again without thinking',
+                            purpose or 'text', max_tokens)
+                disable_thinking = True
+                continue
+            written += answer
             if _finish_reason(body) != 'length':
                 return written.strip()
             if not continue_cut:

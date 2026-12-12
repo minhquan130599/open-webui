@@ -38,7 +38,10 @@ from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, normalize
 
 log = logging.getLogger(__name__)
 
-EXTRACT_VERSION = 37  # 37: parts sized for a 256k model with thinking (config TRACKER_*_SEGMENT_*)
+# 36 kept although the parts are now sized for a 256k model (config TRACKER_*_SEGMENT_*) and a file's reading is not
+# reviewed again in reconcile mode: a reading stored by 36 is as good, and a new version would read every file of every
+# channel again (bd2-report-proj-26 alone: 29 spreadsheets, hours of model time).
+EXTRACT_VERSION = 36
 SEGMENT_CHARS = TRACKER_DOC_SEGMENT_CHARS
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
@@ -152,20 +155,53 @@ _table_answers: 'collections.OrderedDict[tuple, asyncio.Future]' = collections.O
 TABLE_ANSWERS_KEPT = 4000
 
 
+# The channel whose file is read (media._extract): the stored answers are filed under it (tracker_item.channel_id).
+READ_CHANNEL: contextvars.ContextVar[str] = contextvars.ContextVar('tracker_read_channel', default='')
+STORE_TABLE_ANSWERS = True  # off in tests: no database
+
+
+def _usable_future(future, loop) -> bool:
+    return future is not None and (
+        future.done() and not future.cancelled() and future.exception() is None
+        or not future.done() and future.get_loop() is loop)
+
+
 async def _ask_table(prompt: str, max_tokens: int, name: str) -> dict:
-    key = (prompt.replace(name, '\x00') if name else prompt, max_tokens)
-    known = _table_answers.get(key)
+    """_ask_json for a question about a spreadsheet, answered once: by what was asked (the file's name left out), in
+    this process and in the database (tracker_item "tbl:v<EXTRACT_VERSION>:<hash>"), so a later version of a plan, a
+    rebuild of the channel or another channel sent the same sheet does not ask again."""
+    import hashlib
+
+    from open_webui.tracker.models import Trackers
+
+    asked = prompt.replace(name, '\x00') if name else prompt
+    key = (asked, max_tokens)
     loop = asyncio.get_running_loop()
-    if known is not None and (known.done() and not known.cancelled() and known.exception() is None
-                              or not known.done() and known.get_loop() is loop):
+    known = _table_answers.get(key)
+    if _usable_future(known, loop):
         _table_answers.move_to_end(key)
         return copy.deepcopy(known.result() if known.done() else await asyncio.shield(known))
     future = loop.create_future()
     _table_answers[key] = future
     while len(_table_answers) > TABLE_ANSWERS_KEPT:
         _table_answers.popitem(last=False)
+    stored_id = f'tbl:v{EXTRACT_VERSION}:{hashlib.sha256(f"{max_tokens}|{asked}".encode()).hexdigest()}'
     try:
-        answer = await _ask_json(prompt, max_tokens=max_tokens)
+        stored = None
+        try:
+            stored = await Trackers.get_cached_item(stored_id) if STORE_TABLE_ANSWERS else None
+        except Exception as error:  # a database error: ask the model
+            log.debug('Tracker: stored table answer not read (%s)', error)
+        if stored is not None and isinstance(stored.data, dict) and isinstance(stored.data.get('answer'), dict):
+            answer = stored.data['answer']
+        else:
+            answer = await _ask_json(prompt, max_tokens=max_tokens)
+            if answer and STORE_TABLE_ANSWERS:  # an empty answer (unreadable JSON) is asked again next time
+                try:
+                    await Trackers.put_cached_item(stored_id, READ_CHANNEL.get() or '-', 'table_answer', [], '',
+                                                   {'answer': answer})
+                except Exception as error:
+                    log.debug('Tracker: table answer not stored (%s)', error)
     except BaseException as error:
         _table_answers.pop(key, None)
         future.set_exception(error if isinstance(error, Exception) else RuntimeError('reading cancelled'))
@@ -716,9 +752,10 @@ async def classify_owners(
         return set(), set(), set()
     listed = '\n'.join(f'- {o}' + (f'  (câu gốc: {quotes[o][:120]})' if quotes and quotes.get(o) else '') for o in names)
     try:
-        answer = await _ask_json(TEAMS_PROMPT.format(
+        answer = await _ask_table(TEAMS_PROMPT.format(
             name=name, names=listed, company=TRACKER_COMPANY_NAME,
-            opening=f'Đầu văn bản (thường giới thiệu các bên):\n<dau_van_ban>\n{opening}\n</dau_van_ban>' if opening else ''), max_tokens=1500)
+            opening=f'Đầu văn bản (thường giới thiệu các bên):\n<dau_van_ban>\n{opening}\n</dau_van_ban>' if opening else ''),
+            1500, name)
     except llm.TrackerLLMError:
         raise
     except Exception as error:
@@ -1100,6 +1137,26 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
                 *(o for o in task['phu_trach'] if o in teams)]))
             task['ben_ngoai'] = [o for o in task['phu_trach'] if o in outside]
 
+    async def owner_kinds() -> None:
+        """Reconcile mode: which of the file's owner names are teams, outside parties (the customer's departments a
+        plan gives the customer's steps to: "Cục CNTT&CDS", "Phòng Thẩm định" on bd2's OPP steps) or only a form's
+        label, asked once for the file's distinct names (classify_owners) instead of a review of every task."""
+        quotes = {}
+        for task in tasks:
+            for owner in task['phu_trach']:
+                quotes.setdefault(owner, task['trich_dan'])
+        if not quotes:
+            return
+        opening = '\n'.join(_render_row(n, r) for s in list(data_rows)[:2] for n, r in head_of(s)[:8])[:OPENING_CHARS]
+        report['calls'] += 1
+        teams, outside, labels = await classify_owners(name, list(quotes), quotes, opening)
+        for task in tasks:
+            task['ben_ngoai'] = [o for o in task['phu_trach'] if o in outside]
+            task['phu_trach'] = [o for o in task['phu_trach'] if o not in labels]
+            task['doi_nhom'] = list(dict.fromkeys([
+                *(t for t in task['doi_nhom'] if t in task['phu_trach'] and t not in outside),
+                *(o for o in task['phu_trach'] if o in teams)]))
+
     async def column_roles() -> None:
         """What each column holds (ROLES_PROMPT), then each task's owner, deadline and progress are kept only when
         written in a column of that kind of its rows, or (an owner) in the sheet's head or the sheet's / file's name."""
@@ -1387,6 +1444,8 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
         await sheet_owners()
         if not TRACKER_RECONCILE:
             await review_owners()
+        else:
+            await owner_kinds()
         await column_roles()
     items = _items_from(tasks, gaps, report)
     return {'kind': 'table', 'items': items, 'quyet_dinh': [], 'rui_ro': [], 'report': report}
