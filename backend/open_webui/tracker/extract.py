@@ -17,7 +17,9 @@ recorded as a conflict for review on the monitor.
 """
 
 import asyncio
+import collections
 import contextvars
+import copy
 import datetime
 import logging
 import re
@@ -27,6 +29,7 @@ from open_webui.tracker import llm
 from open_webui.tracker.config import (
     TRACKER_DOC_SEGMENT_CHARS,
     TRACKER_FAST_TABLES,
+    TRACKER_RECONCILE,
     TRACKER_TABLE_ANSWER_TOKENS,
     TRACKER_TABLE_SEGMENT_CHARS,
     TRACKER_TABLE_SEGMENT_ROWS,
@@ -140,6 +143,36 @@ async def _ask_json(prompt: str, max_tokens: int = 6000) -> dict:
                 {'role': 'user', 'content': 'Trả về đúng một đối tượng JSON hợp lệ.'},
             ]
     return {}
+
+
+# Answers about a spreadsheet's parts by what was asked, the file's name left out: a sheet unchanged between versions
+# of a plan (v1.1, v1.2, v1.3 sent the same day) is read once. The model answers the same question the same way
+# (temperature 0, seeded), so the stored answer is the one it would give. Kept in this process only, the latest ones.
+_table_answers: 'collections.OrderedDict[tuple, asyncio.Future]' = collections.OrderedDict()
+TABLE_ANSWERS_KEPT = 4000
+
+
+async def _ask_table(prompt: str, max_tokens: int, name: str) -> dict:
+    key = (prompt.replace(name, '\x00') if name else prompt, max_tokens)
+    known = _table_answers.get(key)
+    loop = asyncio.get_running_loop()
+    if known is not None and (known.done() and not known.cancelled() and known.exception() is None
+                              or not known.done() and known.get_loop() is loop):
+        _table_answers.move_to_end(key)
+        return copy.deepcopy(known.result() if known.done() else await asyncio.shield(known))
+    future = loop.create_future()
+    _table_answers[key] = future
+    while len(_table_answers) > TABLE_ANSWERS_KEPT:
+        _table_answers.popitem(last=False)
+    try:
+        answer = await _ask_json(prompt, max_tokens=max_tokens)
+    except BaseException as error:
+        _table_answers.pop(key, None)
+        future.set_exception(error if isinstance(error, Exception) else RuntimeError('reading cancelled'))
+        future.exception()
+        raise
+    future.set_result(answer)
+    return copy.deepcopy(answer)
 
 
 def _count(value) -> int:
@@ -905,7 +938,7 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
                   'heads': {}, 'whole': True}]
     else:
         # A big file: the model first says which sheets to read and where their data starts.
-        answer = await _ask_json(OVERVIEW_PROMPT.format(name=name, sheets=describe_sheets(sheets)), max_tokens=2000)
+        answer = await _ask_table(OVERVIEW_PROMPT.format(name=name, sheets=describe_sheets(sheets)), 2000, name)
         report['calls'] += 1
         for entry in answer.get('sheets') or []:
             if not isinstance(entry, dict) or entry.get('sheet') not in data_rows:
@@ -949,7 +982,7 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
         async with semaphore:
             report['calls'] += 1
             try:
-                return await _ask_json(prompt, max_tokens=max_tokens)
+                return await _ask_table(prompt, max_tokens, name)
             except llm.TrackerLLMError:
                 raise
             except Exception as error:
@@ -1306,7 +1339,10 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
             collect(await read(again_part), again_part)
             verify_pending()
 
-    await asyncio.gather(*(review(p) for p in parts))
+    # Reconcile mode: no second reader. The rows' facts are checked by code below and the update call sees every item;
+    # a review call per part doubled the calls of a file (bd2-report-proj-26: ~20 calls per spreadsheet).
+    if not TRACKER_RECONCILE:
+        await asyncio.gather(*(review(p) for p in parts))
 
     sent = {(e[0], e[1]) for p in parts for e in p['entries']}
     unread = [key for key in sent if key[0] not in skipped_sheets and key not in covered()]
@@ -1349,7 +1385,8 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
     # alone). A corrected owner must still be written in the task's rows, the sheet's head, or the sheet's / file's name.
     if tasks:
         await sheet_owners()
-        await review_owners()
+        if not TRACKER_RECONCILE:
+            await review_owners()
         await column_roles()
     items = _items_from(tasks, gaps, report)
     return {'kind': 'table', 'items': items, 'quyet_dinh': [], 'rui_ro': [], 'report': report}

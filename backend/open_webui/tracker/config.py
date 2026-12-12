@@ -61,6 +61,13 @@ TRACKER_GUIDED_JSON = _bool_env('TRACKER_GUIDED_JSON', True)
 TRACKER_DISABLE_THINKING = _bool_env('TRACKER_DISABLE_THINKING', not TRACKER_RECONCILE)
 # Tokens added to every call's answer limit while thinking is on: the reasoning counts toward max_tokens.
 TRACKER_THINKING_TOKENS = _int_env('TRACKER_THINKING_TOKENS', 16_384, minimum=0)
+# The calls that think (by purpose; the update call always does when thinking is on). Reading a file, choosing its
+# rows and the other mechanical calls answer without it: on bd2-report-proj-26 thinking was ~60% of 1.5M tokens
+# written to read 29 spreadsheets, three hours for one channel.
+TRACKER_FILES_AT_ONCE = _int_env('TRACKER_FILES_AT_ONCE', 4, minimum=1)  # files of a batch read side by side
+TRACKER_THINKING_PURPOSES = frozenset(
+    p.strip() for p in os.environ.get('TRACKER_THINKING_PURPOSES', 'tracker_dedupe').split(',') if p.strip()
+)
 
 # The embedding server used to choose what the model is shown (relevance.py), when the tracker does not run inside
 # Open WebUI (a worker on its own, a dry run) or should not use Knowledge's settings: an OpenAI-compatible /embeddings
@@ -142,7 +149,9 @@ TRACKER_TABLE_SEGMENT_ROWS = _int_env('TRACKER_TABLE_SEGMENT_ROWS', 80 if TRACKE
 TRACKER_TABLE_ANSWER_TOKENS = _int_env('TRACKER_TABLE_ANSWER_TOKENS', 32_000 if TRACKER_RECONCILE else 12_000)
 TRACKER_FAST_ROWS_PER_CALL = _int_env('TRACKER_FAST_ROWS_PER_CALL', 200 if TRACKER_RECONCILE else 60)
 TRACKER_FILE_ROWS_PER_CALL = _int_env('TRACKER_FILE_ROWS_PER_CALL', 150 if TRACKER_RECONCILE else 30)
-TRACKER_FILE_ITEMS_CHARS = _int_env('TRACKER_FILE_ITEMS_CHARS', 200_000 if TRACKER_RECONCILE else 12_000)
+# Items shown in full next to a file's rows (the closest to them), then (reconcile) every other one in a short line.
+TRACKER_FILE_ITEMS_CHARS = _int_env('TRACKER_FILE_ITEMS_CHARS', 30_000 if TRACKER_RECONCILE else 12_000)
+TRACKER_FILE_INDEX_CHARS = _int_env('TRACKER_FILE_INDEX_CHARS', 60_000)
 TRACKER_FILE_CLOSED_CHARS = _int_env('TRACKER_FILE_CLOSED_CHARS', 30_000 if TRACKER_RECONCILE else 4_000)
 # Once a day per active channel, the open items closest to each other are asked about in pairs and the ones the model
 # says are one piece of work are merged (dedupe.py).

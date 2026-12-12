@@ -26,6 +26,7 @@ def _read(answers: dict, fast: bool = False, seen: list | None = None) -> dict:
 
     real, real_fast = extract._ask_json, extract.TRACKER_FAST_TABLES
     extract._ask_json = fake
+    extract._table_answers.clear()  # each test fakes its own answers to the same questions
     extract.TRACKER_FAST_TABLES = fast  # the full reading, unless asked
     try:
         return asyncio.run(extract.extract_table('KH.xlsx', [SHEET], '2026-12-01'))
@@ -117,6 +118,7 @@ def test_the_object_column_goes_into_the_name_and_a_blocker_column_is_copied():
 
     real, real_fast = extract._ask_json, extract.TRACKER_FAST_TABLES
     extract._ask_json, extract.TRACKER_FAST_TABLES = fake, True
+    extract._table_answers.clear()
     try:
         result = asyncio.run(extract.extract_table('KHCV.xlsx', [sheet], '2026-12-01'))
     finally:

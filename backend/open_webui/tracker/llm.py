@@ -16,6 +16,7 @@ from open_webui.models.config import Config
 from open_webui.monitoring import recorder as perf
 from open_webui.tracker.config import (
     TRACKER_DISABLE_THINKING,
+    TRACKER_THINKING_PURPOSES,
     TRACKER_GUIDED_JSON,
     TRACKER_LLM_API_KEY,
     TRACKER_LLM_BASE_URL,
@@ -570,6 +571,9 @@ async def generate_text(
     Only the missing end is written again. An answer that still cannot be finished (the context is full) raises
     TrackerOutputError rather than passing a cut text as complete.
     """
+    if disable_thinking is None and not TRACKER_DISABLE_THINKING:
+        # Only the calls that weigh the whole list think (config.TRACKER_THINKING_PURPOSES); reading a file is not.
+        disable_thinking = purpose not in TRACKER_THINKING_PURPOSES
     if purpose:
         # Streamed: file summaries and OCR repairs run for minutes. A total limit cut them while the model was still
         # writing; only a stream silent for TRACKER_LLM_TIMEOUT (queued too long, or hung) is given up.

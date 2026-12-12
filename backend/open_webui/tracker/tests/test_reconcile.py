@@ -123,6 +123,34 @@ def test_the_whole_list_is_looked_over_in_one_call(monkeypatch):
     assert counts['ra_trung_gop'] == 1
 
 
+def test_a_file_sent_again_unchanged_is_not_asked_about_again():
+    # bd2-report-proj-26: KHCV_thang_12_Thuy.chu_theo_tuan.xlsx posted 7 times, 29 files for 21 contents.
+    item = WorkItem(id='k1', ten='Gặp BTC', trang_thai='dang_lam', nguon=['msg:m1', 'file:f-1', 'table:KHCV:5#1'])
+    state = ProjectState(hang_muc=[item])
+    message = PromptMessage(id='m2', created_at=1, user_name='Thủy', content='gửi lại')
+    seen = {'tasks:v37:h:10': ('f-1', 'KHCV.xlsx')}
+    result = {'cache_id': 'tasks:v37:h:10', 'file_id': 'f-2', 'name': 'KHCV.xlsx', 'items': [{'ten': 'x'}]}
+    lines, records = asyncio.run(service._file_rows('bd2', message, [result], state, _ctx(), 'u1', [], frozenset(),
+                                                    seen_contents=seen))
+    assert 'giống hệt' in lines[0] and not records
+    assert item.nguon[-2:] == ['msg:m2', 'file:f-2']
+
+
+def test_only_the_whole_list_calls_think(monkeypatch):
+    sent = []
+
+    async def fake_post(session, payload, **kwargs):
+        sent.append(payload['chat_template_kwargs']['enable_thinking'])
+        return 200, {'choices': [{'message': {'content': '{}'}, 'finish_reason': 'stop'}]}
+
+    monkeypatch.setattr(llm, 'TRACKER_DISABLE_THINKING', False)
+    monkeypatch.setattr(llm, '_post', fake_post)
+    monkeypatch.setattr(llm, '_raw_content', lambda status, body: '{}')
+    for purpose in ('tracker_extract', 'tracker_rows', 'tracker_dedupe'):
+        asyncio.run(llm.generate_text([{'role': 'user', 'content': 'x'}], purpose=purpose))
+    assert sent == [False, False, True]
+
+
 def test_a_long_list_is_shown_in_two_tiers():
     from open_webui.tracker.schema import state_for_prompt
 

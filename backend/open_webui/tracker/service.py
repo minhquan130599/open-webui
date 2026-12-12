@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import re
 import time
@@ -12,6 +13,7 @@ from open_webui.tracker.config import (
     TRACKER_BATCH_MAX_CHARS,
     TRACKER_BATCH_MAX_MESSAGES,
     TRACKER_DEDUPE_DAILY,
+    TRACKER_FILES_AT_ONCE,
     TRACKER_GROUP_MAX_CHARS,
     TRACKER_GROUP_MAX_MESSAGES,
     TRACKER_GROUP_WEIGHT_CHARS,
@@ -164,6 +166,21 @@ async def _summarize_batch_attachments(
     """
     summaries: dict[str, list[str]] = {}
     used = 0
+    # The files of the batch are read side by side first (a few at a time; the same content once, media._reading);
+    # the loop below then takes each reading in message order. Read one after the other, the 29 spreadsheets of
+    # bd2-report-proj-26 kept the model ~1.7 calls busy out of the 8 it serves at once.
+    with_files = [m for m in batch if _file_names(m)]
+    if len(with_files) > 1:
+        gate = asyncio.Semaphore(TRACKER_FILES_AT_ONCE)
+
+        async def ahead(message: Message) -> None:
+            async with gate:
+                try:
+                    await media.summarize_attachments(channel_id, message, skip)
+                except Exception as error:  # the loop below reads it again and handles the error
+                    log.info('Tracker: reading ahead the files of %s failed (%s)', message.id, error)
+
+        await asyncio.gather(*(ahead(m) for m in with_files))
     for index, message in enumerate(batch):
         used += min(len(message.content or ''), TRACKER_MESSAGE_MAX_CHARS) + 80
         if not _file_names(message):
@@ -956,6 +973,7 @@ async def _source_file_names(state) -> dict[str, str]:
 async def _file_rows(
     channel_name: str, message: PromptMessage, results: list[dict], state, ctx, sender_id: Optional[str],
     archive: list, marked: frozenset, channel_id: str = '', review: Optional[list] = None,
+    seen_contents: Optional[dict] = None,
 ) -> tuple[list[str], list[dict]]:
     """The files of one message: what each is for, then which of its rows are tasks (filerows; the model decides,
     code makes the items from the file reading). Steps not deployed yet and unclear rows go to `review` (the
@@ -968,6 +986,20 @@ async def _file_rows(
     lines, records = [], []
     context = None
     for result in results or []:
+        content_id = result.get('cache_id')
+        earlier = (seen_contents or {}).get(content_id) if content_id else None
+        if earlier and result.get('file_id'):
+            # The very same content sent again in this run (a file posted twice, a rebuild): its rows were matched
+            # already; the items made from them now also come from this message and copy of the file. Nothing is
+            # asked again (bd2-report-proj-26: 29 files sent, 21 contents).
+            old_source, new_sources = f'file:{earlier[0]}', [f'msg:{message.id}', f'file:{result["file_id"]}']
+            for item in state.hang_muc:
+                if old_source in item.nguon:
+                    item.nguon = list(dict.fromkeys([*item.nguon, *new_sources]))
+            lines.append(f'{result.get("name") or "tệp"}: giống hệt tệp {earlier[1]} đã đọc ở trên, không có gì mới.')
+            continue
+        if content_id and seen_contents is not None and result.get('file_id'):
+            seen_contents[content_id] = (result['file_id'], result.get('name') or 'tệp')
         rows = _file_candidates([result], archive, message.created_at, marked)
         if rows and context is None:
             context = await _file_context(channel_id, message) if channel_id else ''
@@ -982,18 +1014,28 @@ async def _file_rows(
             _sheet_kind(channel_id, channel_name, f'{name} / {sheet}' if sheet else name, part, message, result, context)
             for sheet, part in sheets.items()
         ))
-        for (sheet, part), kind in zip(sheets.items(), kinds):
+        # Every closed item is shown with its closing day (the rows of the very file it came from, closed after this
+        # file was sent, are already left out: _file_candidates); the model tells a row that is closed work from new
+        # work, and a file sent before the closing never reopens it (apply_choices).
+        closed = [e for e in archive if e.get('id')]
+        file_names = await _source_file_names(state) if TRACKER_RECONCILE else None
+
+        async def choose(sheet: str, part: list[dict], kind: dict) -> list[dict]:
+            if kind['type'] not in ('task_list', 'template'):
+                return []
             label = f'{name} / {sheet}' if sheet else name
-            choices, counts = [], {'new': 0, 'existing': 0, 'closed': 0, 'reopen': 0, 'planned': 0, 'skip': 0, 'unresolved': 0}
+            return await filerows.choose_rows(
+                channel_name, label, kind, part, state.hang_muc, message.user_name, message.content, closed, context,
+                format_time(message.created_at, TZ)[:10], file_names,
+            )
+
+        # The sheets of one file are matched side by side against the same list (rows of two sheets naming one item
+        # both go to it: apply_choices), then applied in order.
+        chosen = await asyncio.gather(*(choose(s, p, k) for (s, p), k in zip(sheets.items(), kinds)))
+        for (sheet, part), kind, choices in zip(sheets.items(), kinds, chosen):
+            label = f'{name} / {sheet}' if sheet else name
+            counts = {'new': 0, 'existing': 0, 'closed': 0, 'reopen': 0, 'planned': 0, 'skip': 0, 'unresolved': 0}
             if kind['type'] in ('task_list', 'template'):
-                # Every closed item is shown with its closing day (the rows of the very file it came from, closed
-                # after this file was sent, are already left out: _file_candidates); the model tells a row that is
-                # closed work from new work, and a file sent before the closing never reopens it (apply_choices).
-                closed = [e for e in archive if e.get('id')]
-                choices = await filerows.choose_rows(
-                    channel_name, label, kind, part, state.hang_muc, message.user_name, message.content, closed, context,
-                    format_time(message.created_at, TZ)[:10], await _source_file_names(state) if TRACKER_RECONCILE else None,
-                )
                 # The owner the model names for rows without one must be written in what it read: the message or
                 # the file name, or (a member of the channel) the conversation around them.
                 # The day the file reports on (never after the day it was sent): its values do not overwrite what
@@ -1551,6 +1593,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         # Files are handled at their message's place among the messages (filerows: what each file is for, which of its
         # rows are tasks), so a later message that reports one done finds it.
         files_done: set[str] = set()
+        seen_contents: dict = {}  # file contents matched in this run: a copy sent again is not asked about again
         file_tasks: list[dict] = []
         merged_away, summaries = set(), []
         people = await channel_people(channel)
@@ -1600,7 +1643,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     lines, records = await _file_rows(
                         channel.name, message, extractions[message.id], state, ctx,
                         original.user_id if original else None, row.archive or [], frozenset(skip_marks), channel_id,
-                        pending,
+                        pending, seen_contents,
                     )
                     llm.note_time('chon_dong_tep', time.monotonic() - choosing)
                     # What was done with the file, for the update model (the items themselves are in the list).

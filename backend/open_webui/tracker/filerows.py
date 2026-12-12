@@ -19,6 +19,7 @@ from typing import Optional
 from open_webui.tracker import assign, llm
 from open_webui.tracker.config import (
     TRACKER_FILE_CLOSED_CHARS,
+    TRACKER_FILE_INDEX_CHARS,
     TRACKER_FILE_ITEMS_CHARS,
     TRACKER_FILE_ROWS_PER_CALL,
     TRACKER_RECONCILE,
@@ -30,6 +31,7 @@ log = logging.getLogger(__name__)
 ROWS_PER_CALL = TRACKER_FILE_ROWS_PER_CALL
 ROW_TEXT_CHARS = 140
 ITEMS_SHOWN_CHARS = TRACKER_FILE_ITEMS_CHARS
+ITEMS_INDEX_CHARS = TRACKER_FILE_INDEX_CHARS
 SAMPLE_ROWS = 20
 PARALLEL_CALLS = 3
 KINDS = ('task_list', 'template', 'kpi', 'test_cases', 'log', 'reference')
@@ -357,6 +359,23 @@ def _items_block(items: list[WorkItem], order: list[int], file_names: Optional[d
         lines.append(text)
         used += len(text)
         shown.add(items[index].id)
+    if TRACKER_RECONCILE and len(shown) < len(items):
+        # Two tiers: the items closest to the rows in full above, every other one in a short line (id, name, file) so
+        # a row of an item not shown in full is still found and the items a newer plan dropped are still seen. The
+        # full list in every call was ~40k tokens a call on bd2-report-proj-26 (8.5M tokens for one channel).
+        rest, spent = [], 0
+        for item in items:
+            if item.id in shown:
+                continue
+            files = [file_names.get(s[5:], 'tệp') for s in item.nguon if s.startswith('file:')] if file_names else []
+            text = f'{item.id} | {_clip(item.ten, 70)} | {files[-1] if files else "tin nhắn"}'
+            if spent + len(text) > ITEMS_INDEX_CHARS:
+                break
+            rest.append(text)
+            spent += len(text)
+            shown.add(item.id)
+        if rest:
+            lines += ['Các việc khác, chỉ ghi mã | tên | nguồn (cũng là việc đang có, chọn được như trên):', *rest]
     return '\n'.join(lines) or '(chưa có việc nào)', shown
 
 
@@ -475,7 +494,9 @@ async def choose_rows(
                 problems='\n'.join(f'- {ref}: {why}' for ref, why in problems.items()),
             )
         async with semaphore:
-            return await _ask(prompt, 1500), shown
+            # Room for an answer naming every row (~12 tokens a row): a cut answer is continued with the whole prompt
+            # sent again (26 such calls of ~70k tokens on bd2-report-proj-26 with 1500).
+            return await _ask(prompt, max(1500, 30 * len(refs) + 1000)), shown
 
     def no_channel_label(decided: dict) -> dict:
         # The channel's own name is not an object of the file: the item would read "Khảo sát X – <tên kênh>".

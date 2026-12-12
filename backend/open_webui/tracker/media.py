@@ -242,6 +242,23 @@ async def _summarize_image(item_id: str, channel_id: str, file_id: str, path: st
 _message_day: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar('tracker_message_day', default=None)
 
 
+
+# Readings of file contents in this process, by cache id (version, content hash): a file whose content is being read,
+# or was read lately, is not read again. The database cache keeps them too; this one also covers two copies of a file
+# read side by side (service._summarize_batch_attachments) before either is stored, and a dry run that stores nothing.
+_reading: dict[str, asyncio.Future] = {}
+READING_KEPT = 64
+
+
+def _usable(future: Optional[asyncio.Future]) -> bool:
+    """A reading to wait on here: finished well, or still running in this event loop."""
+    if future is None:
+        return False
+    if future.done():
+        return not future.cancelled() and future.exception() is None
+    return future.get_loop() is asyncio.get_running_loop()
+
+
 def _today() -> str:
     import datetime as dt
 
@@ -359,12 +376,32 @@ async def _summarize_document_file(
     cached = await Trackers.get_cached_item(cache_id)
     if cached and (cached.data or {}).get('items') is not None:
         result = cached.data
-    else:
+    elif _usable(_reading.get(cache_id)):
+        # The same content read or being read (the file sent again, the batch's files read side by side): read once.
         try:
-            result = await _extract(file, name)
+            reading = _reading[cache_id]
+            done = reading.result() if reading.done() else await asyncio.shield(reading)
+            result = {**done, 'file_id': file.id, 'name': name}
         except llm.TrackerLLMError:
             raise
-        except Exception as error:
+        except Exception:
+            _reading.pop(cache_id, None)
+            return await _summarize_document_file(channel_id, file, name, content_hash)
+    else:
+        future = asyncio.get_running_loop().create_future()
+        _reading[cache_id] = future
+        while len(_reading) > READING_KEPT:
+            _reading.pop(next(iter(_reading)))
+        try:
+            result = await _extract(file, name)
+            future.set_result(result)
+        except BaseException as error:
+            # Whoever waits on this reading reads the file itself (or stops with the same model error).
+            _reading.pop(cache_id, None)
+            future.set_exception(error if isinstance(error, Exception) else RuntimeError('reading cancelled'))
+            future.exception()  # marked as seen: no warning when nobody waits on it
+            if isinstance(error, llm.TrackerLLMError) or not isinstance(error, Exception):
+                raise
             # Never lose the file: fall back to the plain progress summary.
             log.warning('Tracker: structured extraction of %s failed (%s), summarizing instead', file.id, error)
             summary = await _cached(
