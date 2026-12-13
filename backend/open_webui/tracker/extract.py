@@ -38,10 +38,10 @@ from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, normalize
 
 log = logging.getLogger(__name__)
 
-# 36 kept although the parts are now sized for a 256k model (config TRACKER_*_SEGMENT_*) and a file's reading is not
-# reviewed again in reconcile mode: a reading stored by 36 is as good, and a new version would read every file of every
-# channel again (bd2-report-proj-26 alone: 29 spreadsheets, hours of model time).
-EXTRACT_VERSION = 36
+# 37: every file read again with the current row prompts (a row's own title instead of its project's name, one task for
+# the rows of one work written once per person, the object label of a file); the version diff and the row memory keep
+# the reading of a large channel to minutes.
+EXTRACT_VERSION = 37
 SEGMENT_CHARS = TRACKER_DOC_SEGMENT_CHARS
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
