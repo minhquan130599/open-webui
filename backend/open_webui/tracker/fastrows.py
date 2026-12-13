@@ -65,7 +65,8 @@ DOC_QUESTION = """- "doc": sheet có phải DANH SÁCH VIỆC không: mỗi dòn
   liệu (danh sách thiết bị, tài khoản, khách hàng, nhân sự, log, số liệu, bảng giá, tra cứu, tổng hợp, hướng dẫn) thì
   không; nhưng danh sách khách hàng / cơ hội mà mỗi dòng ghi việc sẽ làm với khách hàng đó (bước tiếp theo, hẹn gặp,
   follow, việc cần làm, kế hoạch tiếp cận) là danh sách việc, và sheet mà tên hay tiêu đề nói là danh sách khách hàng /
-  công ty cần follow, chăm sóc, phát triển cũng vậy. Khi không chắc thì true.
+  công ty cần follow, chăm sóc, phát triển cũng vậy; danh mục dự án / cơ hội mà mỗi dòng có người phụ trách cùng hạn,
+  giai đoạn hay trạng thái (việc của dòng là theo dự án đó) cũng là danh sách việc. Khi không chắc thì true.
 """
 
 ROWS_PROMPT = """File bảng tính "{name}", sheet "{sheet}". Hôm nay là {today}.
@@ -110,7 +111,9 @@ của sheet, đánh số:
   thì lấy ngày cuối. Ngày viết kiểu Việt Nam là ngày/tháng ("06/12" là 6 tháng 12). Excel để định dạng Mỹ có thể đã
   đổi ngày gõ "06/12" thành ô 2026-06-12 (12 tháng 6): đọc theo bối cảnh của sheet (tên sheet, tháng của kế hoạch, hôm
   nay); một kế hoạch tháng 12 ghi 2026-06-12, 2026-10-12, 2026-11-12 là các ngày 06/12, 10/12, 12/11 hay 11/12 hợp lý
-  với kế hoạch đó, không phải tháng 6, tháng 10.
+  với kế hoạch đó, không phải tháng 6, tháng 10. Giá trị hạn có kèm "ngày khác ghi cùng dòng" (ngày bắt đầu, ngày gửi):
+  hạn không trước ngày bắt đầu của chính việc; ô 2026-08-12 trên dòng bắt đầu 04/12/2026 là ngày 08/12/2026. Chỉ đọc
+  ngày của ô hạn, không lấy ngày khác thay cho hạn.
 Chỉ trả về các nhóm có ở trên, mỗi giá trị với đúng số của nó trong danh sách. Trả về đúng một JSON:
 {{"phu_trach": {{"1": ["..."]}}, "trang_thai": {{"4": "dang_lam"}}, "tien_do": {{"7": 60}}, "han": {{"9": "2026-12-05"}}}}"""
 
@@ -441,22 +444,34 @@ async def _read_sheet(
 
     async def values_call():
         columns = {kind: [] for kind in ('phu_trach', 'trang_thai', 'tien_do', 'han')}
+        # The other dates written on the rows of a deadline (start, sent, updated): a deadline Excel turned from the
+        # typed "08/12" into 2026-08-12, on a row starting 04/12/2026, was read alone as 12 August (epj: 123 days late).
+        beside: dict[str, list[str]] = {}
         for _, r in body:
+            others = [' '.join(c.split())[:40] for c in _cells(r, roles, 'ngay_khac') if c.strip()]
             for kind in columns:
                 for value in _cells(r, roles, kind):
                     value = ' '.join(value.split())[:200]
                     if (value not in columns[kind] and value not in known_values.get(kind, {})
                             and len(columns[kind]) < VALUES_MAX):
                         columns[kind].append(value)
+                    if kind == 'han' and others:
+                        kept = beside.setdefault(value, [])
+                        kept += [o for o in others if o not in kept and o != value][: max(0, 3 - len(kept))]
         if not any(columns.values()):
             return columns, {}
+
+        def shown(kind: str, value: str) -> str:
+            near = beside.get(value) if kind == 'han' else None
+            return f'{value} (ngày khác ghi cùng dòng: {", ".join(near)})' if near else value
+
         # One numbering over all the groups: numbered 1… in each group, the model once answered the statuses with the
         # owners' numbers 1-8 for 5 statuses and "5. Chưa thực hiện" became under way (khcv). A group answered with
         # numbers that are not its own is not used (read(): numbers outside the group).
         blocks, number = [], 0
         for kind, values in columns.items():
             if values:
-                blocks.append(f'"{kind}":\n' + '\n'.join(f'  {number + i}. {v}' for i, v in enumerate(values, 1)))
+                blocks.append(f'"{kind}":\n' + '\n'.join(f'  {number + i}. {shown(kind, v)}' for i, v in enumerate(values, 1)))
                 offsets[kind] = number
                 number += len(values)
         answer = await ask(VALUES_PROMPT.format(name=name, sheet=sheet, today=today, blocks='\n'.join(blocks)), 3000)

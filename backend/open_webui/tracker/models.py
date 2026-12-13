@@ -456,6 +456,7 @@ class TrackerTable:
         reopened: Optional[set[str]] = None,
         promoted: Optional[set[str]] = None,
         loaded_at: Optional[int] = None,
+        edits_found: Optional[dict[str, str]] = None,
         db: Optional[AsyncSession] = None,
     ) -> bool:
         """Store a processed batch if the lease is still ours, and requeue if messages remain.
@@ -500,7 +501,7 @@ class TrackerTable:
                     # applied again (a message sent after an edit still wins, tracker.edits).
                     from open_webui.tracker import edits
 
-                    row.state = await edits.replay(channel_id, row.state, row.archive)
+                    row.state = await edits.replay(channel_id, row.state, row.archive, found=edits_found)
             elif state is not None:
                 # Closes/reopens by the channel owner may have happened while the LLM was running.
                 merged = reconcile(state, row.state, row.archive, merged_away or set())

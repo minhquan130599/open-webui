@@ -185,3 +185,20 @@ def test_a_short_name_cell_that_does_not_tell_the_work_takes_the_name_the_model_
     tasks = {t['dong']: t for t in out['tasks']}
     assert tasks[2]['ten'] == 'Ký hợp đồng với HCTech' and '- Tuần sau ký HĐ' in tasks[2]['chi_tiet']
     assert tasks[3]['ten'] == 'Gửi báo giá HCTech'
+
+
+def test_a_deadline_is_asked_with_the_other_dates_of_its_row():
+    # epj: "08/12" typed, Excel stored 2026-08-12, the row starting 04/12/2026; read alone it was 12 August.
+    rows = [(1, ['Việc', 'Bắt đầu', 'Hạn']), (2, ['Kiểm tra kết nối MGMT', '04/12/2026', '2026-08-12'])]
+    roles = {'A': 'ten_viec', 'B': 'ngay_khac', 'C': 'han'}
+    seen = []
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        if 'Các giá trị khác nhau' in prompt:
+            seen.append(prompt)
+            return {'han': {'1': '2026-12-08'}}
+        return {'khong_phai_viec': []}
+
+    out = asyncio.run(fastrows.read_sheet('d.xlsx', 'KH', rows, 2, roles, ask, '2026-12-04', {}))
+    assert '1. 2026-08-12 (ngày khác ghi cùng dòng: 04/12/2026)' in seen[0]
+    assert out['tasks'][0]['han'] == '2026-12-08'

@@ -1490,7 +1490,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         # live updates (llm._Limiter).
         spent: dict = {}
         llm.timings.set(spent)
-        llm.background.set(row is not None and row.rebuild is not None)
+        rebuilding = row is not None and row.rebuild is not None
+        llm.background.set(rebuilding)
         run_started = time.monotonic()
         if row is not None and row.rebuild is not None:
             # A rebuild works on its own copy (Trackers.complete stores the result there); deletions recorded meanwhile
@@ -1980,6 +1981,16 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 'thoi_gian': {**spent, 'tong': round(time.monotonic() - run_started, 1)},
             },
         }
+        # The last part of a rebuild: the edits made by hand are applied again when it is swapped in; those whose work
+        # the sources and the name no longer find are looked for by the model first (outside the row lock).
+        edits_found = None
+        if rebuilding and not await Trackers.get_new_messages(channel_id, watermark, 1):
+            from open_webui.tracker import edits as edits_log
+
+            try:
+                edits_found = await edits_log.match_unmatched(channel.name, channel_id, stored, row.archive)
+            except llm.TrackerLLMError as error:
+                log.warning('Tracker: edits of %s not matched by the model: %s', channel_id, error)
         await Trackers.complete(
             channel_id,
             lease_id,
@@ -1995,6 +2006,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             reopened=reopened,
             promoted=promoted,
             loaded_at=loaded_at,
+            edits_found=edits_found,
         )
         log.info(
             'Tracker updated channel %s with %s messages, %s deletions in %.1fs',
