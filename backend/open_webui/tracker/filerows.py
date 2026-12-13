@@ -78,8 +78,10 @@ Với mỗi dòng (mã f1, f2…) của tệp, ở cuối:
 - "reopen": dòng là một việc đã đóng, tệp gửi sau ngày đóng và cho thấy việc được làm lại / chưa xong (trạng thái lùi
   lại, hạn mới sau ngày đóng) -> id việc đã đóng; hệ thống tạo việc mới.
 - "new": dòng là việc thật chưa có trong danh sách, nhóm theo đối tượng của dòng (mã OPP, tỉnh, dự án, khách hàng) để
-  phân biệt các việc cùng tên; "" khi tệp chỉ có một đối tượng hoặc dòng không ghi đối tượng (không dùng tên kênh
-  hay giá trị trống như "N/A"). Dòng không khớp việc đang có thì là "new", không bỏ.
+  phân biệt các việc cùng tên của các đối tượng trong kênh; cả tệp là của một đối tượng (masterplan của một tỉnh, kế
+  hoạch của một dự án) mà kênh theo dõi nhiều đối tượng thì đối tượng đó lấy từ tên tệp, tên sheet hay đầu bảng; ""
+  khi kênh chỉ theo dõi một đối tượng hoặc không chỗ nào ghi đối tượng (không dùng tên kênh hay giá trị trống như
+  "N/A"). Dòng không khớp việc đang có thì là "new", không bỏ.
 - "planned": dòng là bước của một bộ bước lặp lại cho nhiều đối tượng (nhiều OPP / tỉnh) mà chưa bắt đầu và chưa có
   ngày -> nhóm theo đối tượng như "new"; dòng đã có hạn và người phụ trách vào tiến độ như việc mới, dòng còn thiếu
   vào danh sách chờ duyệt (chưa tính vào tiến độ) để người quản lý xem, không bỏ.
@@ -930,6 +932,7 @@ def _drop_owner_label(item: WorkItem, label: str) -> None:
     owners = {normalize_key(n) for n in item.phu_trach}
     if suffix and item.ten.endswith(suffix) and normalize_key(label) in owners:
         item.ten = item.ten[: -len(suffix)]
+        item.nhan = ''
 
 
 def _same_table(item: WorkItem, row: dict) -> bool:
@@ -965,12 +968,14 @@ def _row_owners(row: dict, ctx, sender_id: Optional[str]) -> 'assign.Resolved':
     )
 
 
+def _with_label(name: str, label: str) -> str:
+    return f'{name} – {label}' if label and normalize_key(label) not in normalize_key(name) else name
+
+
 def _item_from_row(
     row: dict, label: str, message_id: str, day: str, ctx, sender_id: Optional[str], report_day: Optional[str] = None,
 ) -> WorkItem:
-    name = row['ten']
-    if label and normalize_key(label) not in normalize_key(name):
-        name = f'{name} – {label}'
+    name = _with_label(row['ten'], label)
     resolved = _row_owners(row, ctx, sender_id)
     status = row.get('trang_thai') or 'chua_bat_dau'
     item = WorkItem(
@@ -978,6 +983,7 @@ def _item_from_row(
         ben_ngoai=resolved.external, doi_nhom=resolved.teams, chua_giao=resolved.unassigned,
         trang_thai=status, tien_do=row.get('tien_do'), han=row.get('han'), vuong_mac=row.get('vuong_mac'),
         chi_tiet=list(row.get('chi_tiet') or [])[:6], nguon=_sources(row, message_id),
+        nhan=label if name != row['ten'] else '',
         tao_luc=day, cap_nhat_luc=day, hoan_thanh_luc=day if status == 'hoan_thanh' else None,
     )
     from open_webui.tracker.schema import VALUE_FIELDS, _has_value, _mark
@@ -1029,7 +1035,7 @@ def _update_from_row(
         # A newer version of the table the item was read from: the item is that row now, named and described as the
         # row says (khcv: a monthly item matched to the first of its two new step rows kept the monthly name and
         # details covering both steps, and the daily look for twins merged the second step back into it).
-        item.ten = row['ten']
+        item.ten = _with_label(row['ten'], item.nhan)
         item.chi_tiet = list(dict.fromkeys([*(row.get('chi_tiet') or []), *item.chi_tiet]))[:DETAILS_KEPT]
     for detail in row.get('chi_tiet') or []:
         if detail not in item.chi_tiet:

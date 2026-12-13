@@ -103,3 +103,26 @@ def test_a_row_with_an_empty_task_cell_is_kept_when_the_model_names_it():
 
     out = asyncio.run(fastrows.read_sheet('t.xlsx', 'S', rows, 2, roles, ask, '2026-12-04', {}))
     assert [t['ten'] for t in out['tasks']] == ['Follow Ủy ban Chứng khoán Nhà nước']
+
+
+def test_rows_of_one_work_written_once_per_person_become_one_task_with_all_the_owners():
+    # org_sys's plan: "Triển khai FW giai đoạn 2" on one row per engineer, read as one item per engineer.
+    rows = [(1, ['Việc', 'Người', 'Hạn']),
+            (2, ['Triển khai FW giai đoạn 2', 'Tuyên', '20/12']),
+            (3, ['Triển khai FW giai đoạn 2', 'An', '20/12']),
+            (4, ['Triển khai FW giai đoạn 2', 'Đạt', '25/12']),  # another deadline: kept apart
+            (5, ['Khảo sát 10 xã', 'Hợp', '31/12'])]
+    roles = {'A': 'ten_viec', 'B': 'phu_trach', 'C': 'han'}
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        if 'Các giá trị khác nhau' in prompt:
+            return {'phu_trach': {'1': ['Tuyên'], '2': ['An'], '3': ['Đạt'], '4': ['Hợp']}}
+        return {'khong_phai_viec': [], 'cung_viec': [[2, 3], [3, 4, 5]]}
+
+    report = {}
+    out = asyncio.run(fastrows.read_sheet('t.xlsx', 'S', rows, 2, roles, ask, '2026-12-04', report))
+    tasks = {t['dong']: t for t in out['tasks']}
+    assert sorted(tasks) == [2, 4, 5]
+    assert tasks[2]['phu_trach'] == ['Tuyên', 'An'] and tasks[2]['cac_dong'] == [3]
+    assert tasks[4]['phu_trach'] == ['Đạt'] and tasks[5]['phu_trach'] == ['Hợp']
+    assert report['fast_rows_joined'] == 1

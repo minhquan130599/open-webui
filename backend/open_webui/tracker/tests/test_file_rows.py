@@ -772,3 +772,14 @@ def test_a_newer_version_of_the_table_renames_its_item_and_a_daily_report_does_n
     report = {'ten': 'Tiếp tục làm việc với Tech', 'chi_tiet': ['Đã họp'], 'key': 'table:02.12:7#1', 'file_id': 'bc'}
     filerows._update_from_row(item, report, 'msg3', '2026-12-03')
     assert item.ten == row['ten'] and item.chi_tiet[-1] == 'Đã họp'
+
+
+def test_the_object_label_of_an_item_stays_when_a_newer_version_of_its_table_renames_it():
+    # bd3_provincial: four provinces' masterplans, the province only in the file name; a newer version of Lạng Sơn's
+    # plan renamed "Lập Báo cáo khảo sát – Lạng Sơn" to the row's name and the four provinces' steps read the same.
+    row = {'ten': 'Lập Báo cáo khảo sát', 'chi_tiet': [], 'key': 'table:Master plan 2609:10#1', 'file_id': 'f1'}
+    item = filerows._item_from_row(row, 'Lạng Sơn', 'msg1', '2026-11-16', None, None)
+    assert (item.ten, item.nhan) == ('Lập Báo cáo khảo sát – Lạng Sơn', 'Lạng Sơn')
+    newer = {**row, 'ten': 'Lập báo cáo khảo sát (bổ sung)', 'key': 'table:Master plan 2609:11#1', 'file_id': 'f2'}
+    filerows._update_from_row(item, newer, 'msg2', '2026-12-03')
+    assert item.ten == 'Lập báo cáo khảo sát (bổ sung) – Lạng Sơn'

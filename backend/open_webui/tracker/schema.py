@@ -215,6 +215,10 @@ class WorkItem(_Entry):
     # The file rows the item was made or updated from, by what the row says (service._row_print): a newer version of
     # the file whose row says exactly the same is this item unchanged, with no model call.
     dong_tep: list[str] = Field(default_factory=list)
+    # The object the model grouped the item's file row under ("Lạng Sơn" for a step of one province's masterplan), added
+    # to the name: kept when a newer version of the table renames the item, or the steps of four provinces' plans read
+    # the same.
+    nhan: str = ''
 
     @field_validator('moc', mode='before')
     @classmethod

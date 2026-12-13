@@ -123,6 +123,7 @@ def merge(keep, drop) -> None:
     owners = list(dict.fromkeys([*keep.phu_trach, *drop.phu_trach]))
     keep.nguon = _add_sources(keep.nguon, drop.nguon)
     keep.dong_tep = list(dict.fromkeys([*keep.dong_tep, *drop.dong_tep]))[-ROW_PRINTS_KEPT:]
+    keep.nhan = keep.nhan or drop.nhan
     for detail in drop.chi_tiet:
         if detail not in keep.chi_tiet:
             keep.chi_tiet = [*keep.chi_tiet, detail][-DETAILS_KEPT:]

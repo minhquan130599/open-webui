@@ -83,10 +83,13 @@ Mặc định mỗi dòng trên là MỘT việc. Chỉ liệt kê các ngoại 
   tên việc RIÊNG của dòng, lấy việc cụ thể ghi ở các ô khác của chính dòng đó (việc của tuần, nội dung, ghi chú) khi ô
   tên chỉ là tên dự án / khách hàng; tên ngắn tối đa 15 từ, bắt đầu bằng động từ, giữ tên đơn vị, khách hàng, sản
   phẩm, viết cùng ngôn ngữ với dòng; không thêm thông tin không có trong dòng.
+- "cung_viec": các nhóm dòng ghi CÙNG MỘT việc, mỗi dòng chỉ khác người làm / người phối hợp (bảng ghi mỗi người một
+  dòng, cùng tên việc, cùng hạn): [[12, 13, 14]]. Dòng của dự án, khách hàng, địa bàn, tuần, đợt khác nhau là các việc
+  khác nhau, không ghép; không chắc thì không ghép.
 {blocker_rule}- "de_xuat": dòng có yêu cầu / phản hồi của người khác (khách hàng, người dùng, đơn vị) mà việc của dòng KHÔNG đáp
   ứng: "ten" là việc cần làm (bắt đầu bằng động từ), "yeu_cau" chép đúng câu yêu cầu trong dòng; tối đa 3 mỗi dòng.
 Chỉ ghi số dòng, không chép lại nội dung các dòng. Trả về đúng một JSON:
-{{"khong_phai_viec": [12, 13], "nhom": [12], "tach": [], "ten": {{"19": "..."}}, "vuong_mac": {{"21": "..."}},
+{{"khong_phai_viec": [12, 13], "nhom": [12], "tach": [], "cung_viec": [], "ten": {{"19": "..."}}, "vuong_mac": {{"21": "..."}},
  "de_xuat": [{{"dong": 19, "ten": "...", "yeu_cau": "..."}}]}}"""
 
 VALUES_PROMPT = """File bảng tính "{name}", sheet "{sheet}". Hôm nay là {today}. Các giá trị khác nhau trong các cột
@@ -323,6 +326,46 @@ def _lock(*key) -> 'asyncio.Lock':
     return _locks[full]
 
 
+JOINED_DETAILS = 12
+
+
+def _join_rows(tasks: list[dict], joined: dict, body: list, roles: dict, named: dict, report: dict) -> list[dict]:
+    """Rows the model said are one work written once per person (org_sys's plan: "Triển khai FW giai đoạn 2 tại 29 xã
+    phường" on eight rows, one per engineer, read as eight items of the same name) become one task with all the owners.
+    Kept apart unless the rows write the same task name, deadline and object: the model's word joins rows, the cells
+    check it."""
+    cells = {n: r for n, r in body}
+
+    def same_work(n: int) -> tuple:
+        row = cells.get(n) or []
+        return (normalize_key(named.get(n) or ''),
+                *(tuple(normalize_key(c) for c in _cells(row, roles, kind)) for kind in ('han', 'doi_tuong', 'ma')))
+
+    by_row = {t['dong']: t for t in tasks}
+    groups: dict[str, list[int]] = {}
+    for number in sorted(by_row):
+        if number in joined:
+            groups.setdefault(joined[number], []).append(number)
+    dropped = set()
+    for numbers in groups.values():
+        if len(numbers) < 2 or not same_work(numbers[0])[0] or len({same_work(n) for n in numbers}) > 1:
+            if len(numbers) > 1:
+                report['fast_join_rejected'] = report.get('fast_join_rejected', 0) + 1
+            continue
+        first = by_row[numbers[0]]
+        for number in numbers[1:]:
+            other = by_row[number]
+            first['cac_dong'] = [*first['cac_dong'], number]
+            first['phu_trach'] = list(dict.fromkeys([*first['phu_trach'], *other['phu_trach']]))
+            first['chi_tiet'] = list(dict.fromkeys([*first['chi_tiet'], *other['chi_tiet']]))[:JOINED_DETAILS]
+            for field in ('han', 'tien_do', 'vuong_mac', 'ma'):
+                if first.get(field) in (None, '') and other.get(field) not in (None, ''):
+                    first[field] = other[field]
+            dropped.add(number)
+        report['fast_rows_joined'] = report.get('fast_rows_joined', 0) + len(numbers) - 1
+    return [t for t in tasks if t['dong'] not in dropped]
+
+
 async def read_sheet(
     name: str, sheet: str, rows: list[tuple[int, list[str]]], first: Optional[int], roles: dict, ask: Ask,
     today: str, report: dict,
@@ -340,7 +383,6 @@ async def _read_sheet(
     import asyncio
 
     from open_webui.tracker.extract import QUOTE_CHARS, _checked_date, _title, _written_in, clip, support_of
-
     if 'ten_viec' not in roles.values():
         return None
     start = first or 1
@@ -422,6 +464,7 @@ async def _read_sheet(
     numbers = {n for n, _ in body}
     not_tasks, groups, split = set(), set(), set()
     titles, blockers, gaps = {}, {}, []
+    joined: dict[int, str] = {}  # row -> the key of the first row of the same work written once per person
     # The rows known from before, as the model read them then.
     for number, _ in body:
         seen = learnt.get(row_keys[number])
@@ -437,6 +480,8 @@ async def _read_sheet(
             titles[number] = seen['t']
         if seen.get('b'):
             blockers[number] = seen['b']
+        if seen.get('j'):
+            joined[number] = seen['j']
         for gap in seen.get('d') or []:
             gaps.append({'sheet': sheet, 'dong': number, 'ten': gap.get('ten', ''), 'yeu_cau': gap.get('yeu_cau', '')})
     first_new_gap = len(gaps)
@@ -451,6 +496,11 @@ async def _read_sheet(
         not_tasks |= set(_numbers(answer.get('khong_phai_viec'), 1, 10**7)) & mine
         groups |= set(_numbers(answer.get('nhom'), 1, 10**7)) & mine
         split |= set(_numbers(answer.get('tach'), 1, 10**7)) & mine
+        for group in answer.get('cung_viec') or []:
+            same = sorted(set(_numbers(group, 1, 10**7)) & mine) if isinstance(group, list) else []
+            if len(same) > 1:
+                for number in same:
+                    joined.setdefault(number, row_keys[same[0]])
         for key, value in (answer.get('ten') or {}).items() if isinstance(answer.get('ten'), dict) else []:
             if str(key).strip().isdigit() and int(key) in mine and str(value).strip():
                 titles[int(key)] = _title(' '.join(str(value).split()))
@@ -473,7 +523,7 @@ async def _read_sheet(
         for number in answered:
             learnt[row_keys[number]] = {k: v for k, v in {
                 'x': number in not_tasks, 'g': number in groups, 's': number in split, 't': titles.get(number),
-                'b': blockers.get(number), 'd': new_gaps.get(number)}.items() if v}
+                'b': blockers.get(number), 'd': new_gaps.get(number), 'j': joined.get(number)}.items() if v}
         if len(learnt) > MEMORY_ROWS:
             learnt = dict(list(learnt.items())[-MEMORY_ROWS:])
         await _keep('rows', memory_key, {'rows': learnt, 'values': known_values})
@@ -564,5 +614,6 @@ async def _read_sheet(
             'trich_dan': clip(source.replace('\n', ' | '), QUOTE_CHARS),
             'han_goc': due_cell, 'tien_do_goc': None, 'nhanh': True,
         })
+    tasks = _join_rows(tasks, joined, body, roles, named, report)
     report['fast_tasks'] = report.get('fast_tasks', 0) + len(tasks)
     return {'tasks': tasks, 'gaps': gaps, 'not_tasks': {(sheet, n) for n in not_tasks}, 'split': split}
