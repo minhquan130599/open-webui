@@ -78,7 +78,9 @@ Với mỗi dòng (mã f1, f2…) của tệp, ở cuối:
 - "reopen": dòng là một việc đã đóng, tệp gửi sau ngày đóng và cho thấy việc được làm lại / chưa xong (trạng thái lùi
   lại, hạn mới sau ngày đóng) -> id việc đã đóng; hệ thống tạo việc mới.
 - "new": dòng là việc thật chưa có trong danh sách, nhóm theo đối tượng của dòng (mã OPP, tỉnh, dự án, khách hàng) để
-  phân biệt các việc cùng tên của các đối tượng trong kênh; cả tệp là của một đối tượng (masterplan của một tỉnh, kế
+  phân biệt các việc cùng tên của các đối tượng trong kênh; tên nhóm là tên NGẮN nhất phân biệt được đối tượng, tối
+  đa 5 từ, như tệp viết ("UBCKNN", "Quảng Ninh", "Vishipel", "OPP-0123"), không kèm mô tả dịch vụ, giải pháp hay
+  người dùng cuối; cả tệp là của một đối tượng (masterplan của một tỉnh, kế
   hoạch của một dự án) mà kênh theo dõi nhiều đối tượng thì đối tượng đó lấy từ tên tệp, tên sheet hay đầu bảng; ""
   khi kênh chỉ theo dõi một đối tượng hoặc không chỗ nào ghi đối tượng (không dùng tên kênh hay giá trị trống như
   "N/A"). Dòng không khớp việc đang có thì là "new", không bỏ.

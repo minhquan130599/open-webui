@@ -38,10 +38,12 @@ from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, normalize
 
 log = logging.getLogger(__name__)
 
+# 39: the full reading names a row's own work too (a project's name repeated each week).
+# 38: names of their own for rows whose name cell lists a deal's steps, one object column, short object labels.
 # 37: every file read again with the current row prompts (a row's own title instead of its project's name, one task for
 # the rows of one work written once per person, the object label of a file); the version diff and the row memory keep
 # the reading of a large channel to minutes.
-EXTRACT_VERSION = 37
+EXTRACT_VERSION = 39
 SEGMENT_CHARS = TRACKER_DOC_SEGMENT_CHARS
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
@@ -597,7 +599,10 @@ kỳ, dự án) áp dụng cho các dòng, và dòng nào là việc. Mỗi dòn
 - Mặc định mỗi dòng là MỘT việc; chỉ tách nhiều việc khi dòng giao các phần cho người khác nhau hoặc ghi hạn khác nhau.
 - "ma": giá trị ô mã / ID của dòng nếu bảng có cột mã riêng cho từng dòng (chép đúng), không có thì null.
 - "ten": tóm tắt CHÍNH việc / chỉ tiêu của dòng tối đa 15 từ, bắt đầu bằng động từ, giữ tên đơn vị, khách hàng, sản
-  phẩm, viết cùng ngôn ngữ với dòng.
+  phẩm, viết cùng ngôn ngữ với dòng. Ô chỉ ghi tên dự án / khách hàng (lặp lại ở nhiều dòng, mỗi tuần / đợt một dòng)
+  thì tên lấy việc cụ thể ở ô nội dung, KPI, kết quả của chính dòng đó, kèm tên ngắn của dự án / khách hàng; các dòng
+  của tuần / đợt khác nhau có tên khác nhau. Ô là danh sách các bước ("- Ký hợp đồng … - Giao hàng …") thì tên nêu việc
+  chung của các bước, không chép gạch đầu dòng hay ngày.
 - "chi_tiet": tối đa 5 ý ngắn lấy từ chữ của dòng: cách làm, đầu ra / tiêu chí, công thức, mục tiêu, tần suất, việc
   phải làm trước, con số và tên quan trọng. Không tự nghĩ thêm bước, phạm vi, mục đích. Không đưa các ô chỉ để phân
   loại hay quản lý bảng (mã, giai đoạn, hạng mục, nhóm, segment, mức ưu tiên, ngày bắt đầu, ước tính, trạng thái, số

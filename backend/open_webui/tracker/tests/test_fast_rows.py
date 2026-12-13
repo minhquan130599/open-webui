@@ -126,3 +126,62 @@ def test_rows_of_one_work_written_once_per_person_become_one_task_with_all_the_o
     assert tasks[2]['phu_trach'] == ['Tuyên', 'An'] and tasks[2]['cac_dong'] == [3]
     assert tasks[4]['phu_trach'] == ['Đạt'] and tasks[5]['phu_trach'] == ['Hợp']
     assert report['fast_rows_joined'] == 1
+
+
+def test_a_row_listing_a_deals_steps_gets_a_name_of_its_own_asked_again_when_left_out():
+    # bd2's OPP sheet: the model answered "ten": {} and "- Ký hợp đồng … - Đốc thúc giao hàng …" became the names.
+    steps = '- Ký hợp đồng với Nexthub trước 10/12 - Đốc thúc giao hàng trước 15/12 - Thu tạm ứng trước 20/12\n- Gửi hồ sơ'
+    rows = [(1, ['Việc', 'Người', 'Khách hàng']),
+            (2, [steps, 'Thủy', 'Nexthub']),
+            (3, ['Gửi báo giá', 'Thủy', 'HCTech'])]
+    roles = {'A': 'ten_viec', 'B': 'phu_trach', 'C': 'doi_tuong'}
+    asked = []
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        if 'Các giá trị khác nhau' in prompt:
+            return {'phu_trach': {'1': ['Thủy']}}
+        if 'Đặt cho MỖI dòng tên việc riêng' in prompt:
+            asked.append(prompt)
+            return {'ten': {'2': 'Ký hợp đồng, giao hàng và thu tạm ứng với Nexthub'}}
+        return {'khong_phai_viec': [], 'ten': {}}
+
+    report = {}
+    out = asyncio.run(fastrows.read_sheet('n.xlsx', 'OPP', rows, 2, roles, ask, '2026-12-04', report))
+    tasks = {t['dong']: t for t in out['tasks']}
+    assert len(asked) == 1 and 'dòng 3' not in asked[0]  # only the marked row is asked again
+    # The model's name has the object already: no " – Nexthub" added, the steps kept in the details.
+    assert tasks[2]['ten'] == 'Ký hợp đồng, giao hàng và thu tạm ứng với Nexthub'
+    assert any('Ký hợp đồng với Nexthub trước 10/12' in d for d in tasks[2]['chi_tiet'])
+    # A short name cell keeps the object in its name, as before.
+    assert tasks[3]['ten'] == 'Gửi báo giá – HCTech'
+    assert report['fast_names_asked_again'] == 1
+
+
+def test_one_object_column_names_the_work_and_the_other_object_columns_become_details():
+    rows = [(1, ['Việc', 'Tên cơ hội', 'Khách hàng', 'Giải pháp']),
+            (2, ['Gửi báo giá', 'Mua sắm tường lửa sản xuất tại Việt Nam', 'HCTech', 'Tường lửa NCS']),
+            (3, ['Gặp khách hàng', 'Thuê dịch vụ SOC 24/7', 'BHXH', 'SOC'])]
+    roles = {'A': 'ten_viec', 'B': 'doi_tuong', 'C': 'doi_tuong', 'D': 'doi_tuong'}
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        if 'Chọn đúng một cột' in prompt:
+            return {'cot': 'C'}
+        return {}
+
+    asyncio.run(fastrows._one_column_each('o.xlsx', 'OPP', rows, 2, roles, ask))
+    assert roles == {'A': 'ten_viec', 'B': 'ghi_chu', 'C': 'doi_tuong', 'D': 'ghi_chu'}
+
+
+def test_a_short_name_cell_that_does_not_tell_the_work_takes_the_name_the_model_gives():
+    rows = [(1, ['Việc', 'Người']), (2, ['- Tuần sau ký HĐ', 'Thủy']), (3, ['Gửi báo giá HCTech', 'Thủy'])]
+    roles = {'A': 'ten_viec', 'B': 'phu_trach'}
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        if 'Các giá trị khác nhau' in prompt:
+            return {'phu_trach': {'1': ['Thủy']}}
+        return {'ten': {'2': 'Ký hợp đồng với HCTech'}}
+
+    out = asyncio.run(fastrows.read_sheet('s.xlsx', 'TQ', rows, 2, roles, ask, '2026-12-04', {}))
+    tasks = {t['dong']: t for t in out['tasks']}
+    assert tasks[2]['ten'] == 'Ký hợp đồng với HCTech' and '- Tuần sau ký HĐ' in tasks[2]['chi_tiet']
+    assert tasks[3]['ten'] == 'Gửi báo giá HCTech'

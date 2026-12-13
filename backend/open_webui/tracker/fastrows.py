@@ -79,10 +79,15 @@ Mặc định mỗi dòng trên là MỘT việc. Chỉ liệt kê các ngoại 
 - "nhom": trong các dòng không phải việc, dòng là tiêu đề nhóm / mục (dự án, giai đoạn, khách hàng, hạng mục) mà các
   dòng việc bên dưới thuộc về.
 - "tach": dòng giao các phần việc cho NGƯỜI KHÁC NHAU hoặc ghi HẠN KHÁC NHAU (sẽ được đọc lại kỹ, mỗi phần một việc).
-- "ten": với mỗi dòng đánh dấu (*) (ô tên việc dài, hoặc nhiều dòng cùng một ô tên như tên dự án lặp lại mỗi tuần):
-  tên việc RIÊNG của dòng, lấy việc cụ thể ghi ở các ô khác của chính dòng đó (việc của tuần, nội dung, ghi chú) khi ô
-  tên chỉ là tên dự án / khách hàng; tên ngắn tối đa 15 từ, bắt đầu bằng động từ, giữ tên đơn vị, khách hàng, sản
-  phẩm, viết cùng ngôn ngữ với dòng; không thêm thông tin không có trong dòng.
+- "ten": BẮT BUỘC cho MỌI dòng đánh dấu (*) là việc (ô tên việc dài, ô tên là danh sách nhiều bước / gạch đầu dòng,
+  hoặc nhiều dòng cùng một ô tên như tên dự án lặp lại mỗi tuần): tên việc RIÊNG của dòng, lấy việc cụ thể ghi ở các ô
+  khác của chính dòng đó (việc của tuần, nội dung, ghi chú) khi ô tên chỉ là tên dự án / khách hàng; ô tên là danh sách
+  các bước của cùng một việc ("- Ký hợp đồng với X trước 10/12 - Giao hàng trước 15/12 - Thu tạm ứng") thì tên nêu việc
+  chung của các bước ("Ký hợp đồng, giao hàng và thu tạm ứng với X"), không chép gạch đầu dòng hay ngày (các bước vẫn
+  được giữ trong chi tiết của việc). Tên ngắn tối đa 15 từ, bắt đầu bằng động từ, có tên ngắn của đối tượng của dòng
+  (khách hàng, dự án, tỉnh, sản phẩm) khi dòng ghi đối tượng, viết cùng ngôn ngữ với dòng; không thêm thông tin không
+  có trong dòng. Dòng không đánh dấu mà ô tên không nêu rõ việc (một ghi chú như "- Tuần sau ký HĐ", một bước bắt đầu
+  bằng gạch đầu dòng, chỉ tên dự án / khách hàng) cũng ghi "ten" như vậy; ô tên đã nêu rõ việc thì không ghi.
 - "cung_viec": các nhóm dòng ghi CÙNG MỘT việc, mỗi dòng chỉ khác người làm / người phối hợp (bảng ghi mỗi người một
   dòng, cùng tên việc, cùng hạn): [[12, 13, 14]]. Dòng của dự án, khách hàng, địa bàn, tuần, đợt khác nhau là các việc
   khác nhau, không ghép; không chắc thì không ghép.
@@ -117,7 +122,21 @@ Cột nào ghi {what} của chính việc trên dòng? Chọn đúng một cột
 Trả về đúng một JSON: {{"ly_do": "một câu", "cot": "chữ cái của cột hoặc rỗng"}}"""
 ONE_COLUMN_ROLES = {  # roles a row has one value of: with several columns, the first filled cell used to win
     'trang_thai': 'trạng thái thực hiện', 'han': 'hạn phải xong', 'tien_do': 'mức hoàn thành',
+    # The object a row's work is for, added to the task's name: with the opportunity, the customer and the solution all
+    # read as objects, every name of bd2's OPP sheet carried all three ("– Mua sắm phần mềm EDR / Khách hàng: … / …").
+    'doi_tuong': 'đối tượng chính (khách hàng, dự án, tỉnh, đơn vị) mà việc thuộc về, ghi ngắn gọn nhất',
 }
+# The columns of a role not chosen: an object column left out still says something about the work (kept as details).
+ONE_COLUMN_OTHERS = {'doi_tuong': 'ghi_chu'}
+NAMES_PROMPT = """File bảng tính "{name}", sheet "{sheet}". Vai trò các cột: {roles}
+<tai_lieu>
+{rows}
+</tai_lieu>
+Ô tên việc của các dòng trên dài, là danh sách nhiều bước, hoặc lặp lại ở nhiều dòng. Đặt cho MỖI dòng tên việc riêng:
+tối đa 15 từ, bắt đầu bằng động từ, nêu việc chung của các bước (không chép gạch đầu dòng hay ngày), lấy việc cụ thể ở
+các ô khác của dòng khi ô tên chỉ là tên dự án / khách hàng, có tên ngắn của đối tượng (khách hàng, dự án, tỉnh, sản
+phẩm) khi dòng ghi đối tượng, viết cùng ngôn ngữ với dòng; không thêm thông tin không có trong dòng.
+Trả về đúng một JSON: {{"ten": {{"<số dòng>": "..."}}}}"""
 ONE_COLUMN_SAMPLES = 4
 OWNER_COLUMNS_PROMPT = """File bảng tính "{name}", sheet "{sheet}"; mỗi dòng dữ liệu là một việc. Các cột sau đều được
 đọc là cột ghi người phụ trách (tiêu đề cột và vài giá trị):
@@ -144,7 +163,7 @@ def _prompts_digest() -> str:
     """What was learnt holds for the questions as they were asked: a change of a prompt (how dates are read: bd3's
     December plan kept "06/12" read as 12 June from a reading made before the fix) makes it be asked again."""
     return _digest(STRUCTURE_PROMPT, DOC_QUESTION, ROWS_PROMPT, VALUES_PROMPT, ONE_COLUMN_PROMPT, OWNER_COLUMNS_PROMPT,
-                   BLOCKER_RULE)
+                   BLOCKER_RULE, NAMES_PROMPT, sorted(ONE_COLUMN_ROLES.items()))
 
 
 def _digest(*parts) -> str:
@@ -294,7 +313,7 @@ async def _one_column_each(name: str, sheet: str, rows: list[tuple[int, list[str
         if chosen in letters:
             for letter in letters:
                 if letter != chosen:
-                    roles[letter] = 'khac'
+                    roles[letter] = ONE_COLUMN_OTHERS.get(kind, 'khac')
     # Owners can be in several columns (AM and presale), but a column of the units leading or helping (bd2-sibca J
     # "Đơn vị chủ trì/phối hợp": "Chủ đầu tư; tư vấn thiết kế") made outsiders owners of every row: with several owner
     # columns, the model says which hold the people given the work; the others are read as helpers.
@@ -515,6 +534,21 @@ async def _read_sheet(
             title = _title(str(raw.get('ten') or '').strip())
             if number in mine and request and title:
                 gaps.append({'sheet': sheet, 'dong': number, 'ten': title, 'yeu_cau': request})
+    # Every row marked for a name of its own gets one: the model sometimes answered "ten": {} for a whole part (bd2's OPP
+    # sheet: cells listing a deal's steps "- Ký hợp đồng … - Đốc thúc giao hàng …" became the names as written). The
+    # rows still without a name are asked once more, alone; code only checks which rows got one.
+    unnamed = [(n, r) for n, r in body if n in answered and n in long_rows and not titles.get(n)
+               and n not in not_tasks and n not in split]
+    for i in range(0, len(unnamed), ROWS_PER_CALL):
+        part = unnamed[i : i + ROWS_PER_CALL]
+        again = await ask(NAMES_PROMPT.format(name=name, sheet=sheet, roles=roles_line,
+                                              rows='\n'.join(_render(n, r) for n, r in part)), 3000)
+        given = (again or {}).get('ten')
+        mine = {n for n, _ in part}
+        for key, value in (given.items() if isinstance(given, dict) else []):
+            if str(key).strip().isdigit() and int(key) in mine and str(value).strip():
+                titles[int(key)] = _title(' '.join(str(value).split()))
+        report['fast_names_asked_again'] = report.get('fast_names_asked_again', 0) + len(part)
     if answered or any(known_values.get(k) != (memory.get('values') or {}).get(k) for k in known_values):
         # What this reading learnt, for the next version of the sheet (only rows the model answered for).
         new_gaps: dict[int, list] = {}
@@ -544,18 +578,24 @@ async def _read_sheet(
         # A row the model named although its task cell is empty (bd2-si-ent&sme "Công ty follow": one customer to follow
         # per row, the next-step column empty; the model named them "Follow …" and said each is work).
         name_cell = named[number] or titles[number]
-        title = titles.get(number) if number in long_rows else None
+        # A name the model gave: asked for the rows marked (long, listing steps, repeated) and for the others whose
+        # name cell does not tell the work ("- Tuần sau ký HĐ").
+        title = titles.get(number)
+        named_by_model = bool(title)
         if number in long_rows and not title:
             title = _title(name_cell)
         title = title or name_cell
         # The object the row's work is for (project, customer, province) when the task column does not name it: two
-        # rows "Theo dõi phương án xử lý" of two provinces are two pieces of work.
+        # rows "Theo dõi phương án xử lý" of two provinces are two pieces of work. A name the model gave has the
+        # object's short name already (asked so): the object cell goes to the details instead of making it longer.
         objects = [clip(' '.join(c.split()), OBJECT_CHARS) for c in _cells(row, roles, 'doi_tuong')]
         objects = [o for o in dict.fromkeys(objects) if o and normalize_key(o) not in normalize_key(title)]
-        if objects:
-            title = f'{title} – {" / ".join(objects)}'
         details = []
-        if number in long_rows and normalize_key(name_cell) not in normalize_key(title):
+        if objects and named_by_model:
+            details.append(f'Đối tượng: {" / ".join(objects)}')
+        elif objects:
+            title = f'{title} – {" / ".join(objects)}'
+        if (named_by_model or number in long_rows) and normalize_key(name_cell) not in normalize_key(title):
             details.append(clip(name_cell, 300))  # the cell as written (long, or the project the row's own name left out)
         details += [clip(' '.join(c.split()), 300) for c in _cells(row, roles, 'ghi_chu')]
         if group_of:
