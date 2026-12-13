@@ -70,7 +70,9 @@ CHOOSE_PROMPT = """Một tệp được gửi vào kênh dự án "{channel}". B
 Với mỗi dòng (mã f1, f2…) của tệp, ở cuối:
 - "reason": trước hết nêu trong một câu ngắn (dưới 30 từ) bạn chọn thế nào; không kể lại từng dòng.
 - "existing": dòng là một việc đang có -> id việc đó. Cùng bước / cùng việc của cùng đối tượng là việc đang có, kể cả
-  khi bản mới của tệp đổi hạn, trạng thái hay cách viết tên. {existing_rule}
+  khi bản mới của tệp đổi hạn, trạng thái, người phụ trách hay cách viết tên. {existing_rule} Dòng ghi "cùng mục bảng
+  với việc đang có" là cùng vị trí (sheet, dòng hoặc mã) với việc đó trong một tệp đã đọc: là việc đó khi dòng nói cùng
+  một việc (bản mới của cùng kế hoạch); tệp khác chỉ trùng tên sheet, hay nội dung đã khác hẳn, thì xét như dòng khác.
 - "closed": dòng chính là một việc đã đóng và tệp không cho thấy gì mới (vẫn như lúc đóng, hoặc tệp gửi trước ngày
   đóng) -> id việc đó; việc vẫn đóng.
 - "reopen": dòng là một việc đã đóng, tệp gửi sau ngày đóng và cho thấy việc được làm lại / chưa xong (trạng thái lùi
@@ -504,12 +506,27 @@ async def choose_rows(
     closed = [e for e in closed or [] if e.get('id')]
     closed_ids = {e['id'] for e in closed}
 
+    # The items already read from the same entry of a table (the same sheet and row or code, maybe of an older version of
+    # the file): named next to the row, so a newer version's row whose owner or deadline now reads differently is seen as
+    # that entry (bd2: the weekly rows of "Ke hoach thang chi tiet nhan sư" made a second item each, with an owner).
+    # Only shown; whether the row is that item stays the model's call (rows move between versions).
+    by_entry: dict[str, list[str]] = {}
+    for item in items:
+        for source in item.nguon:
+            if source.startswith('table:'):
+                by_entry.setdefault(source.split('#')[0], []).append(item.id)
+
+    def with_entry(ref: str, row: dict) -> str:
+        line = row_line(ref, row)
+        same = list(dict.fromkeys(by_entry.get((row.get('key') or '').split('#')[0], [])))[:4]
+        return line + (' | cùng mục bảng với việc đang có: ' + ', '.join(f'#{i}' for i in same) if same else '')
+
     async def ask(refs: dict, part: list[dict], problems: Optional[dict] = None, reason: str = '') -> tuple[dict, set]:
         block, shown = _items_block(items, await _neighbours(items, part), file_names)
         prompt = CHOOSE_PROMPT.format(
             name=name, channel=channel, kind=KIND_LABELS.get(kind['type'], kind['type']), reason=kind.get('reason') or '',
             sender=sender, sent=sent or '?', message=_clip(message, 1000) or '(không có chữ)', context=context or '(không có)',
-            rows='\n'.join(row_line(ref, row) for ref, row in refs.items()), items=block,
+            rows='\n'.join(with_entry(ref, row) for ref, row in refs.items()), items=block,
             closed=await _closed_block(closed, part), note=TEMPLATE_NOTE if kind['type'] == 'template' else LIST_NOTE,
             items_origin=' | nguồn' if TRACKER_RECONCILE else '',
             existing_rule=EXISTING_MANY if TRACKER_RECONCILE else EXISTING_ONE,

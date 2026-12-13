@@ -218,6 +218,15 @@ def test_a_newer_version_of_a_sheet_asks_only_about_its_new_rows():
     assert report['fast_rows_known'] == 2
 
 
+def test_what_was_learnt_of_a_sheet_is_asked_again_when_a_prompt_changes(monkeypatch):
+    # bd3_monthly_plan_kpi_26: "06/12" in a December plan stayed read as 12 June after the date prompt was fixed.
+    from open_webui.tracker import fastrows
+
+    before = fastrows._prompts_digest()
+    monkeypatch.setattr(fastrows, 'VALUES_PROMPT', fastrows.VALUES_PROMPT + ' ')
+    assert fastrows._prompts_digest() != before
+
+
 def test_a_sheet_with_the_same_head_keeps_its_structure():
     from open_webui.tracker import fastrows
 
@@ -314,6 +323,20 @@ def test_different_rows_of_one_file_are_never_merged():
     assert not dedupe._rows_of_one_file([a, other_sheet])  # two sheets of one file may write the same work
     assert not dedupe._rows_of_one_file([a, WorkItem(id='m', ten='Lập BoM SOC cho HuaNa', trang_thai='dang_lam',
                                                      nguon=['msg:m3'])])
+
+
+def test_the_whole_list_review_points_at_pairs_of_one_table_entry_or_one_day():
+    # bd2: the weekly row 87 read once without an owner and once with Vũ Tuấn Long; bd3: one quote in two messages.
+    a = WorkItem(id='a', ten='Bộ Tài chính – Phối hợp OPP IAM/MFA', trang_thai='chua_bat_dau', han='2026-12-11',
+                 nguon=['file:f1', 'table:Ke hoach:87#1'])
+    b = WorkItem(id='b', ten='Bộ Tài chính – phối hợp OPP IAM/MFA', phu_trach=['Vũ Tuấn Long'], trang_thai='chua_bat_dau',
+                 han='2026-12-11', nguon=['file:f2', 'table:Ke hoach:87#1'])
+    c = WorkItem(id='c', ten='Thực hiện báo giá Pentest – VNDATAX', trang_thai='chua_bat_dau', han='2026-12-18', nguon=['msg:1'])
+    d = WorkItem(id='d', ten='Thực hiện báo giá Pentest với VNDATAX', trang_thai='chua_bat_dau', han='2026-12-18', nguon=['msg:2'])
+    e = WorkItem(id='e', ten='Rà soát doanh thu tuần 3', trang_thai='chua_bat_dau', han='2026-12-18', nguon=['msg:3'])
+    hints = dedupe._hints([a, b, c, d, e])
+    assert '#a #b: cùng mục 87 của bảng "Ke hoach"' in hints and '#c #d: cùng hạn 2026-12-18' in hints
+    assert '#e' not in hints and dedupe._hints([e]) == ''
 
 
 def test_the_company_named_as_owner_is_nobody_else():

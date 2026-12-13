@@ -18,6 +18,7 @@ makes the tasks in the shape extract_table builds (extract._checked_task). A she
 the model's answers do not cover, is read the full way.
 """
 
+import collections
 import logging
 from typing import Awaitable, Callable, Optional
 
@@ -78,8 +79,10 @@ Mặc định mỗi dòng trên là MỘT việc. Chỉ liệt kê các ngoại 
 - "nhom": trong các dòng không phải việc, dòng là tiêu đề nhóm / mục (dự án, giai đoạn, khách hàng, hạng mục) mà các
   dòng việc bên dưới thuộc về.
 - "tach": dòng giao các phần việc cho NGƯỜI KHÁC NHAU hoặc ghi HẠN KHÁC NHAU (sẽ được đọc lại kỹ, mỗi phần một việc).
-- "ten": với mỗi dòng đánh dấu (*) (ô tên việc dài): tên việc ngắn tối đa 15 từ, bắt đầu bằng động từ, giữ tên đơn
-  vị, khách hàng, sản phẩm, viết cùng ngôn ngữ với dòng; không thêm thông tin không có trong dòng.
+- "ten": với mỗi dòng đánh dấu (*) (ô tên việc dài, hoặc nhiều dòng cùng một ô tên như tên dự án lặp lại mỗi tuần):
+  tên việc RIÊNG của dòng, lấy việc cụ thể ghi ở các ô khác của chính dòng đó (việc của tuần, nội dung, ghi chú) khi ô
+  tên chỉ là tên dự án / khách hàng; tên ngắn tối đa 15 từ, bắt đầu bằng động từ, giữ tên đơn vị, khách hàng, sản
+  phẩm, viết cùng ngôn ngữ với dòng; không thêm thông tin không có trong dòng.
 {blocker_rule}- "de_xuat": dòng có yêu cầu / phản hồi của người khác (khách hàng, người dùng, đơn vị) mà việc của dòng KHÔNG đáp
   ứng: "ten" là việc cần làm (bắt đầu bằng động từ), "yeu_cau" chép đúng câu yêu cầu trong dòng; tối đa 3 mỗi dòng.
 Chỉ ghi số dòng, không chép lại nội dung các dòng. Trả về đúng một JSON:
@@ -134,10 +137,20 @@ MEMORY_KEPT = 500
 MEMORY_ROWS = 5000  # rows remembered per sheet structure, the latest
 
 
+def _prompts_digest() -> str:
+    """What was learnt holds for the questions as they were asked: a change of a prompt (how dates are read: bd3's
+    December plan kept "06/12" read as 12 June from a reading made before the fix) makes it be asked again."""
+    return _digest(STRUCTURE_PROMPT, DOC_QUESTION, ROWS_PROMPT, VALUES_PROMPT, ONE_COLUMN_PROMPT, OWNER_COLUMNS_PROMPT,
+                   BLOCKER_RULE)
+
+
 def _digest(*parts) -> str:
     import hashlib
 
     return hashlib.sha256('\x1e'.join(str(p) for p in parts).encode()).hexdigest()[:40]
+
+
+_PROMPTS = _prompts_digest()
 
 
 def _row_key(row: list[str]) -> str:
@@ -214,7 +227,7 @@ async def _structure(name: str, sheet: str, rows: list[tuple[int, list[str]]], f
     from open_webui.tracker.extract import ROLES
 
     # A sheet whose first rows are those of a sheet read before (the same plan, a newer version) has its structure.
-    shape_key = _digest(sheet, first_data, need_doc, *(_render(n, r, 200) for n, r in rows[:SHAPE_ROWS]))
+    shape_key = _digest(_PROMPTS, sheet, first_data, need_doc, *(_render(n, r, 200) for n, r in rows[:SHAPE_ROWS]))
     known = await _recall('shape', shape_key)
     if known.get('roles') is not None:
         return {'doc': known.get('doc'), 'first': known.get('first'), 'roles': dict(known['roles']),
@@ -337,12 +350,17 @@ async def _read_sheet(
         return {'tasks': [], 'gaps': [], 'not_tasks': set(), 'split': set()}
     named = {n: ' '.join(' '.join(_cells(r, roles, 'ten_viec')).split()) for n, r in body}
     long_rows = {n for n, r in body if len(named[n]) > LONG_NAME or any('\n' in c for c in _cells(r, roles, 'ten_viec'))}
+    # A name cell several rows share (bd2's December plan: one row per project per week, the project in the name column,
+    # the week's work in another): each row gets its own name from its own cells, or the weeks of one project show as
+    # five items of the same name.
+    shared = collections.Counter(normalize_key(named[n]) for n, _ in body if named[n])
+    long_rows |= {n for n, _ in body if named[n] and shared[normalize_key(named[n])] > 1}
     roles_line = ', '.join(f'{k}: {v}' for k, v in sorted(roles.items()) if v != 'khac')
     head_text = ('Các dòng đầu của sheet (tiêu đề, thông tin đầu trang) để hiểu cột, KHÔNG lập việc từ chúng:\n'
                  + '\n'.join(_render(n, r, 200) for n, r in head) + '\n') if head else ''
     # Rows read before under the same structure (the same plan, an older version): what the model said of each is
     # known by the row's cells; only the other rows are asked.
-    memory_key = _digest(sheet, roles_line, head_text)
+    memory_key = _digest(_PROMPTS, sheet, roles_line, head_text)
     memory = await _recall('rows', memory_key)
     learnt = {k: v for k, v in (memory.get('rows') or {}).items()}
     known_values = {k: dict(v) for k, v in (memory.get('values') or {}).items()}
@@ -487,8 +505,8 @@ async def _read_sheet(
         if objects:
             title = f'{title} – {" / ".join(objects)}'
         details = []
-        if number in long_rows and len(name_cell) > len(title):
-            details.append(clip(name_cell, 300))
+        if number in long_rows and normalize_key(name_cell) not in normalize_key(title):
+            details.append(clip(name_cell, 300))  # the cell as written (long, or the project the row's own name left out)
         details += [clip(' '.join(c.split()), 300) for c in _cells(row, roles, 'ghi_chu')]
         if group_of:
             details.append(f'Thuộc: {clip(group_of, 120)}')
