@@ -10,7 +10,8 @@ sorts each row, by exact values only:
              (update, close, cancel, delete), nothing is asked about it;
 - 'tao_moi'  a new item (new: true, or action add): added, shown as new;
 - 'can_chon' the item was not found exactly, or a "new" item already exists under that name: the closest items of that
-             project (same words, else close in meaning) are listed for the user to choose from, or to say it is new.
+             project (same words, else close in meaning) are listed for the user to choose from, or to say it is new;
+             or several channels the user can see have the name given: they are listed (kenh_ung_vien) to choose one.
 
 The first call (confirm false) returns that plan and saves nothing; the user confirms it once. The second call
 (confirm true, the same rows, with the rows the user settled now naming the chosen id or new: true) saves every
@@ -86,6 +87,20 @@ async def similar_items(ref: str, items: list, limit: int = CANDIDATES) -> list:
     return found
 
 
+async def describe_channels_for(candidates: list[dict], ref: str) -> list[dict]:
+    """The same-name channels with whether each has this row's item (the description was made without it)."""
+    from open_webui.tracker.models import Trackers
+
+    if not ref:
+        return candidates
+    out = []
+    for entry in candidates:
+        row = await Trackers.get_state(entry['id'])
+        items = load_state(row.state if row else None).hang_muc
+        out.append({**entry, 'co_viec': bool(exact_items(ref, items))})
+    return out
+
+
 def _brief(item) -> dict:
     return {'id': item.id, 'ten': item.ten, **({'han': item.han} if item.han else {}),
             **({'phu_trach': item.phu_trach} if item.phu_trach else {})}
@@ -140,6 +155,14 @@ async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evi
                 channel, error = await _resolve_project(project, user_id, chat_id)
                 channels[project] = (channel, error)
             channel, error = channels[project]
+            if channel is None and error and json.loads(error).get('code') == 'same_name_channels':
+                # Several channels of that name: the user picks one (then the row names it by id).
+                ref = _text(row.get('item')) or _text(row.get('title'))
+                found = await describe_channels_for(json.loads(error)['candidates'], ref)
+                out.append({**entry, 'ket_qua': 'can_chon', 'ten': ref,
+                            'ly_do': f'Có nhiều kênh cùng tên "{project}": chọn kênh (project = id của kênh).',
+                            'kenh_ung_vien': found})
+                continue
             if channel is not None and not named_by_user(channel, evidence):
                 skip(f'Kênh "{channel.name}" không có trong tin nhắn hay file của người dùng: người dùng phải tự nêu kênh.')
                 continue

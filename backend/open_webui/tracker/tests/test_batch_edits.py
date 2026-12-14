@@ -27,7 +27,7 @@ STATES = {
 def fake(monkeypatch):
     calls = []
 
-    async def resolve(project, user_id, chat_id=None):
+    async def resolve(project, user_id, chat_id=None, item=''):
         found = [c for c in (A, B) if project in (c.id, c.name)]
         if found:
             return found[0], None
@@ -254,3 +254,38 @@ def test_text_in_an_image_names_the_channel(monkeypatch):
 
 async def _done(value):
     return value
+
+
+def test_same_name_channels_are_asked_not_guessed(monkeypatch):
+    from open_webui.models.users import Users
+
+    one = SimpleNamespace(id='t-1', name='test02', user_id='o1', description='Kênh của CX')
+    two = SimpleNamespace(id='t-2', name='test02', user_id='o2', description='')
+    states = {'t-1': ProjectState(hang_muc=[WorkItem(id='k1', ten='Viết tài liệu hướng dẫn sử dụng K9')]),
+              't-2': ProjectState(hang_muc=[WorkItem(id='k2', ten='Việc khác')])}
+
+    async def accessible(user_id, chat_id=None):
+        return [one, two]
+
+    async def get_state(channel_id):
+        return SimpleNamespace(state=states[channel_id].model_dump())
+
+    async def users(ids):
+        return [SimpleNamespace(id='o1', name='Hà Diệu Hương'), SimpleNamespace(id='o2', name='trien')]
+
+    monkeypatch.setattr(tools, '_accessible_channels', accessible)
+    monkeypatch.setattr(Trackers, 'get_state', get_state)
+    monkeypatch.setattr(Users, 'get_users_by_user_ids', users)
+
+    match, error = asyncio.run(tools._resolve_project('test02', 'u', None, 'viết tài liệu hướng dẫn sử dụng k9'))
+    data = json.loads(error)
+    assert match is None and data['code'] == 'same_name_channels'
+    assert [(c['id'], c['chu_kenh'], c['co_viec']) for c in data['candidates']] == [('t-1', 'Hà Diệu Hương', True),
+                                                                                   ('t-2', 'trien', False)]
+    assert data['candidates'][0]['mo_ta'] == 'Kênh của CX' and 'mo_ta' not in data['candidates'][1]
+    # chosen by id: that channel, no question
+    assert asyncio.run(tools._resolve_project('t-2', 'u', None))[0] is two
+    # a list row naming the shared name is chosen first
+    rows = [{'project': 'test02', 'item': 'Viết tài liệu hướng dẫn sử dụng K9', 'status': 'done'}]
+    planned = asyncio.run(batch_edits.plan(rows, None, 'u', None))
+    assert planned[0]['ket_qua'] == 'can_chon' and [c['co_viec'] for c in planned[0]['kenh_ung_vien']] == [True, False]

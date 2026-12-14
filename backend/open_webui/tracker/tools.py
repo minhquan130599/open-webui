@@ -133,23 +133,60 @@ async def get_project_status(
         return JSONCodec.dumps({'error': str(e)})
 
 
-async def _resolve_project(project: str, user_id: str, chat_id: Optional[str] = None):
-    """Find an accessible channel by id or name. Returns (channel, None) or (None, error JSON)."""
+async def describe_channels(channels: list, item: str = '') -> list[dict]:
+    """What tells channels of the same name apart, for the user to choose: id, description, owner, how many open
+    items, and (item given) whether it has an item of that exact name."""
+    from open_webui.models.users import Users
+
+    owners = {u.id: u.name for u in await Users.get_users_by_user_ids(list({c.user_id for c in channels if c.user_id}))}
+    out = []
+    for channel in channels:
+        row = await Trackers.get_state(channel.id)
+        items = load_state(row.state if row else None).hang_muc
+        entry = {'id': channel.id, 'name': channel.name, 'so_viec': len(items)}
+        if (getattr(channel, 'description', None) or '').strip():
+            entry['mo_ta'] = channel.description.strip()[:200]
+        if owners.get(channel.user_id):
+            entry['chu_kenh'] = owners[channel.user_id]
+        if item.strip():
+            entry['co_viec'] = any(normalize_key(i.ten) == normalize_key(item) or i.id == item.strip() for i in items)
+        out.append(entry)
+    return out
+
+
+async def _resolve_project(project: str, user_id: str, chat_id: Optional[str] = None, item: str = ''):
+    """Find an accessible channel by id or name. Returns (channel, None) or (None, error JSON). Several channels of
+    that exact name: none is chosen (the first one in the database was, silently); the user picks one by its id."""
     channels = await _accessible_channels(user_id, chat_id)
     if len(channels) == 1 and chat_id and chat_id.startswith(CHANNEL_CHAT_ID_PREFIX):
         return channels[0], None  # inside a channel, "the project" is always this channel
     key = normalize_key(project)
-    match = next((c for c in channels if c.id == project), None) or next(
-        (c for c in channels if normalize_key(c.name) == key), None
-    )
-    if match:
-        return match, None
+    by_id = next((c for c in channels if c.id == str(project or '').strip()), None)
+    if by_id:
+        return by_id, None
+    named = [c for c in channels if key and normalize_key(c.name) == key]
+    if len(named) == 1:
+        return named[0], None
+    if len(named) > 1:
+        return None, JSONCodec.dumps(
+            {
+                'error': 'Ambiguous project',
+                'code': 'same_name_channels',
+                'message': (
+                    f'Có {len(named)} kênh cùng tên "{named[0].name}". Chưa làm gì. Hỏi người dùng kênh nào (bằng '
+                    'ask_user, mỗi kênh một lựa chọn kèm chủ kênh / mô tả / số việc, hoặc trong câu trả lời), rồi '
+                    'gọi lại với project = id của kênh đã chọn; không tự chọn.'
+                ),
+                'candidates': await describe_channels(named[:10], item),
+            },
+            ensure_ascii=False,
+        )
     candidates = [c for c in channels if key and key in normalize_key(c.name)]
     if len(candidates) == 1:
         return candidates[0], None
     if candidates:
         return None, JSONCodec.dumps(
-            {'error': 'Ambiguous project', 'candidates': [{'id': c.id, 'name': c.name} for c in candidates[:10]]},
+            {'error': 'Ambiguous project', 'candidates': await describe_channels(candidates[:10], item)},
             ensure_ascii=False,
         )
     return None, JSONCodec.dumps(
@@ -967,7 +1004,7 @@ async def update_project_work(
     if kind is None:
         return _answer(error='action must be one of: ' + ', '.join(WRITE_ACTIONS))
     try:
-        match, error = await _resolve_project(project, __user__.get('id'), __chat_id__)
+        match, error = await _resolve_project(project, __user__.get('id'), __chat_id__, item or title or '')
         if error:
             return error
         if not in_channel and not named_by_user(match, await user_evidence(__messages__, __files__, __chat_id__)):
@@ -1102,7 +1139,8 @@ async def update_project_work_batch(
     Two steps. 1) confirm=false: nothing is saved; the answer is the plan, one entry per row: "cap_nhat" (the item was
     found exactly: it will be changed, nothing to ask), "tao_moi" (a new item: it will be created; say so),
     "can_chon" (not found exactly, or a new item whose name already exists: similar items of that project are listed
-    in ung_vien; ask the user which one, or whether it is new), "bo_qua" (not saved, with the reason: no project,
+    in ung_vien; ask the user which one, or whether it is new; or several channels share the name given: they are in
+    kenh_ung_vien, ask which one and set project to its id), "bo_qua" (not saved, with the reason: no project,
     project not found, no right, bad value...). Show the whole plan in one message, grouped, and ask ONE
     confirmation. 2) After the user agrees: call again with the same rows and confirm=true, setting item to the chosen
     id (or new=true / force_new=true) on the rows the user settled. Every cap_nhat and tao_moi row is saved in one go
