@@ -8,7 +8,7 @@ from open_webui.constants import ERROR_MESSAGES
 from open_webui.models.channels import Channels
 from open_webui.models.users import Users
 from open_webui.tracker import edits, media, mywork, reminders, team
-from open_webui.tracker.config import ENABLE_PROJECT_TRACKER
+from open_webui.tracker.config import EDIT_LEVELS, ENABLE_PROJECT_TRACKER
 from open_webui.tracker.models import TrackerItemModel, Trackers
 from open_webui.tracker.schema import drop_marked_files, load_state, render_state_markdown
 from open_webui.utils.auth import get_admin_user, get_verified_user
@@ -33,8 +33,9 @@ class TrackerStateResponse(BaseModel):
     # The viewer owns the channel or is an admin: may close, cancel and reopen items.
     can_manage: bool = False
     # Changes by hand (tracker.edits.can_edit): the channel's level, whether the viewer may change items (all of them
-    # when can_manage; at the 'thanh_vien' level a member only the work given to them), and may choose the level.
-    edit_level: str = 'quan_ly'
+    # when can_manage or at the 'moi_nguoi' level; at the 'thanh_vien' level a member only the work given to them),
+    # and may choose the level.
+    edit_level: str = 'moi_nguoi'
     can_edit: bool = False
     can_set_level: bool = False
 
@@ -149,7 +150,10 @@ async def reopen_work_item(channel_id: str, item_id: str, user=Depends(get_verif
 async def confirm_pending_item(channel_id: str, item_id: str, user=Depends(get_verified_user)):
     """A work item read without a source message joins the progress (open, nobody assigned yet)."""
     await _get_editable_channel(channel_id, user, 'duyet_cho')
-    result = await edits.resolve_pending(channel_id, item_id, True, user=user)
+    try:
+        result = await edits.resolve_pending(channel_id, item_id, True, user=user)
+    except edits.EditError as error:  # a proposed change whose item is gone (tracker.permits)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
     if result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
     return {'status': True, 'id': result}
@@ -182,8 +186,13 @@ async def resolve_pending_items(channel_id: str, form: PendingManyForm, user=Dep
     """Add several waiting items to the progress at once, or delete them (a file's planned steps)."""
     await _get_editable_channel(channel_id, user, 'duyet_cho' if form.confirm else 'bo_cho')
     logged: list = []
-    done = [i for i in form.ids
-            if await edits.resolve_pending(channel_id, i, form.confirm, user=user, notify=False, out=logged) is not None]
+    done = []
+    for item_id in form.ids:
+        try:
+            if await edits.resolve_pending(channel_id, item_id, form.confirm, user=user, notify=False, out=logged) is not None:
+                done.append(item_id)
+        except edits.EditError:
+            continue  # a proposed change whose item is gone stays for the manager to delete
     await edits.announce(channel_id, logged, user)  # one message for the whole choice
     return {'status': True, 'count': len(done)}
 
@@ -350,7 +359,7 @@ class OwnerForm(BaseModel):
 
 
 class EditSettingsForm(BaseModel):
-    quyen_sua: Optional[Literal['admin', 'quan_ly', 'thanh_vien']] = None  # None: the system default
+    quyen_sua: Optional[Literal['admin', 'quan_ly', 'thanh_vien', 'moi_nguoi']] = None  # None: the system default
     thong_bao_sua: Optional[bool] = None
 
 
@@ -515,7 +524,7 @@ class ReminderSettingsForm(BaseModel):
 
 class EditLevelForm(BaseModel):
     # None or '': back to the server's default (TRACKER_EDIT_LEVEL)
-    edit_level: Optional[Literal['admin', 'quan_ly', 'thanh_vien', '']] = None
+    edit_level: Optional[Literal['admin', 'quan_ly', 'thanh_vien', 'moi_nguoi', '']] = None
 
 
 @router.get('/edit-level')
@@ -526,7 +535,7 @@ async def get_edit_level(user=Depends(get_admin_user)):
 
     _require_tracker()
     stored = (await Config.get_many('tracker.edit_level')).get('tracker.edit_level')
-    return {'edit_level': stored if stored in ('admin', 'quan_ly', 'thanh_vien') else '', 'server_default': TRACKER_EDIT_LEVEL}
+    return {'edit_level': stored if stored in EDIT_LEVELS else '', 'server_default': TRACKER_EDIT_LEVEL}
 
 
 @router.post('/edit-level')

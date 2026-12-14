@@ -37,7 +37,7 @@ from open_webui.tracker.prompts import (
     is_trivial,
     two_tier_items,
 )
-from open_webui.tracker import assign, channel_config, check, dedupe
+from open_webui.tracker import assign, channel_config, chat_edits, check, dedupe
 from open_webui.tracker.people import channel_people, channel_roles, link_owners
 from open_webui.tracker.schema import (
     SCHEMA_VERSION,
@@ -129,6 +129,7 @@ async def _to_prompt_messages(messages: list[Message], edited_ids: set[str]) -> 
                 edited_at=(getattr(m, 'updated_at', None) or None) if m.id in edited_ids else None,
                 files=_file_names(m),
                 asks_ai=bool(ai_mentions(m.content or '')),
+                ai_edits=chat_edits.tags(meta),
             )
         )
     return result
@@ -800,7 +801,8 @@ def _clip_text(text: Optional[str], limit: int) -> str:
 def _promote_waiting(state, delta) -> set[str]:
     """Waiting entries a message gave an owner, a due date or progress (the model wrote a task with the entry's id):
     they join the progress, with their sources, and the change is applied to them like to any item."""
-    waiting = {entry.id: entry for entry in state.cho_xac_nhan}
+    waiting = {entry.id: entry for entry in state.cho_xac_nhan if not entry.de_nghi_sua}
+    proposals = [entry for entry in state.cho_xac_nhan if entry.de_nghi_sua]
     promoted = set()
     for change in delta.cap_nhat:
         entry = waiting.pop(change.id, None)
@@ -810,7 +812,7 @@ def _promote_waiting(state, delta) -> set[str]:
         state.hang_muc.append(WorkItem.model_validate({**data, 'nguon': list(entry.tin_lien_quan)}))
         promoted.add(entry.id)
         log.info('Tracker: waiting item "%s" joins the progress, a message gave it its details', entry.ten)
-    state.cho_xac_nhan = list(waiting.values())
+    state.cho_xac_nhan = [*waiting.values(), *proposals]
     return promoted
 
 
@@ -1680,6 +1682,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         pending: list[dict] = []
         promoted: set[str] = set()
         answers: list[dict] = []
+        # Below the 'moi_nguoi' level, what a message changes without its sender's right waits for a manager.
+        from open_webui.tracker import edits as edits_rights, permits
+
+        level = await edits_rights.edit_level(channel_id)
         while groups:
             group = groups.pop(0)
             # The day these messages were sent: "today" for the model (relative dates such as "thứ 6 tuần này") and
@@ -1714,9 +1720,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 else None
             )
             closed = await _closed_for_prompt(archive_by_id, texts)
-            waiting_shown = await _closest(
-                state.cho_xac_nhan, [item_text(e) for e in state.cho_xac_nhan], texts, WAITING_SHOWN, CLOSED_MIN_SCORE
-            )
+            # A proposed change of an open item (tracker.permits) is not work a message could give details to.
+            askable = [e for e in state.cho_xac_nhan if not e.de_nghi_sua]
+            waiting_shown = await _closest(askable, [item_text(e) for e in askable], texts, WAITING_SHOWN, CLOSED_MIN_SCORE)
             llm.note_time('embedding', time.monotonic() - matching)
             shown_ids: list[str] = []
             senders = {author_of.get(m.id) for m in group} - {None}
@@ -1817,6 +1823,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 looking = time.monotonic()
                 await _second_look(channel.name, delta, readable, raw, counts, answers, day)
                 llm.note_time('xem_lai_tin', time.monotonic() - looking)
+            before_rights = {i.id: i.model_copy(deep=True) for i in state.hang_muc} if permits.checked(level) else None
             promoted |= _promote_waiting(state, delta)
             ref_sources, ref_days, sender_of = {}, {}, {}
             for ref, source in ref_map.items():
@@ -1896,6 +1903,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     item.doi_nhom = changed_groups[item.id].teams
                     kept = {n: i for n, i in item.phu_trach_links.items() if n in item.phu_trach}
                     item.phu_trach_links = {**kept, **changed_groups[item.id].links}
+            if before_rights is not None:
+                people = await permits.senders(channel, level, [raw[m.id] for m in group if m.id in raw])
+                refused = permits.gate(state, before_rights, people, day)
+                pending += refused
+                if refused:
+                    counts['cho_quyen'] = counts.get('cho_quyen', 0) + len(refused)
             merged_away |= merged
             file_drops += _quoted_drops(delta, [m.content or '' for m in group], counts)
             if delta.tom_tat_lo:

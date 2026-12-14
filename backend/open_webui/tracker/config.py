@@ -16,12 +16,17 @@ ENABLE_PROJECT_TRACKER = _bool_env('ENABLE_PROJECT_TRACKER', False)
 # Private-chat/Telegram mutations are paused until the workflow has been fully validated.
 # Read-only project tools and edits made through the channel UI are independent of this switch.
 TRACKER_ENABLE_CHAT_EDITS = _bool_env('TRACKER_ENABLE_CHAT_EDITS', False)
-# Who may change a channel's progress by hand when the channel did not choose (tracker.edits.can_edit):
-# 'admin' admins only, 'quan_ly' admins + the channel's owner and managers, 'thanh_vien' also every member for the
-# work given to them.
-TRACKER_EDIT_LEVEL = os.getenv('TRACKER_EDIT_LEVEL', 'quan_ly').strip().lower()
-if TRACKER_EDIT_LEVEL not in ('admin', 'quan_ly', 'thanh_vien'):
-    TRACKER_EDIT_LEVEL = 'quan_ly'
+# The assistant changing work items when asked inside the channel (tracker.tools.update_project_work): the asking
+# message is tagged with what was saved, so the tracker reading it does not write the same change again.
+TRACKER_ENABLE_CHANNEL_EDITS = _bool_env('TRACKER_ENABLE_CHANNEL_EDITS', True)
+# Who may change a channel's progress when the channel did not choose (tracker.edits.can_edit): 'admin' admins only,
+# 'quan_ly' admins + the channel's owner and managers, 'thanh_vien' also every member for the work given to them,
+# 'moi_nguoi' every member, everything a manager may. Below 'moi_nguoi' the same level applies to what messages
+# change: a change read from the message of someone who may not make it waits for a manager (tracker.permits).
+EDIT_LEVELS = ('admin', 'quan_ly', 'thanh_vien', 'moi_nguoi')
+TRACKER_EDIT_LEVEL = os.getenv('TRACKER_EDIT_LEVEL', 'moi_nguoi').strip().lower()
+if TRACKER_EDIT_LEVEL not in EDIT_LEVELS:
+    TRACKER_EDIT_LEVEL = 'moi_nguoi'
 
 # 'app' runs the worker loop inside every Open WebUI process; 'external' expects
 # `python -m open_webui.tracker.worker` to run in its own container.
@@ -207,7 +212,6 @@ RUNTIME_KEYS = {
     # Who may change a channel's progress by hand when the channel did not choose (tracker.edits.can_edit).
     'tracker.edit_level': ('edit_level', str),
 }
-EDIT_LEVELS = ('admin', 'quan_ly', 'thanh_vien')
 RUNTIME_CACHE_SECONDS = 10
 _runtime_cache: tuple[float, dict] = (0.0, {})
 

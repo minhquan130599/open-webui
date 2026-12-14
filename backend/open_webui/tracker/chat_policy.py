@@ -7,13 +7,25 @@ the write tool enforces that separately.
 from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX
 
 
-def project_work_chat_policy(chat_id: str | None, *, tracker_enabled: bool, chat_edits_enabled: bool) -> str:
+def project_work_chat_policy(chat_id: str | None, *, tracker_enabled: bool, chat_edits_enabled: bool,
+                             channel_edits_enabled: bool = False) -> str:
     if not tracker_enabled:
         return ''
     in_channel = bool(
         chat_id and chat_id.startswith(CHANNEL_CHAT_ID_PREFIX) and chat_id.removeprefix(CHANNEL_CHAT_ID_PREFIX)
     )
-    if in_channel:
+    if in_channel and channel_edits_enabled:
+        context = (
+            'Ngữ cảnh thực tế: lượt này đang ở TRONG KÊNH. Tracker tự đọc tin nhắn trong kênh (báo cáo, giao việc) '
+            'để cập nhật tiến độ bất đồng bộ. Khi người dùng nhờ sửa một đầu việc cụ thể (đổi hạn, người, trạng '
+            'thái, tiến độ, vướng mắc, tên), thêm, đóng, hủy, xóa hay mở lại đầu việc, hãy dùng update_project_work '
+            '(tìm đúng việc bằng get_project_status trước; thêm/đóng/hủy/xóa phải hỏi xác nhận rồi mới gọi lại với '
+            'confirm=true; đóng/hủy/xóa nhiều việc một lúc thì truyền tất cả vào items trong một lần gọi, hỏi xác nhận một lần). Quyền của chính người hỏi được kiểm tra trong tool; tool báo không có quyền thì nói rõ '
+            'như vậy. Chỉ nói đã lưu/đã cập nhật khi tool trả kết quả thành công; xem trước, chờ xác nhận hay lỗi '
+            'không phải thành công. Khi người dùng chỉ báo cáo hay giao việc mà không nhờ sửa bảng, không cần gọi '
+            'tool: chỉ xác nhận đã nhận nội dung, không khẳng định đã lưu.'
+        )
+    elif in_channel:
         context = (
             'Ngữ cảnh thực tế: lượt này đang ở TRONG KÊNH. Tracker có thể đọc tin nhắn trong kênh để xử lý '
             'bất đồng bộ. Khi nhận báo cáo/giao việc, chỉ xác nhận đã nhận nội dung; không khẳng định đã lưu '

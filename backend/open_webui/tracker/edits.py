@@ -375,7 +375,8 @@ async def replay(channel_id: str, state: dict, archive: Optional[list], since: i
 
 # ---- Who may change the progress by hand: a level per channel (channel_config.quyen_sua), else the system's. ----
 
-LEVEL_WORDS = {'admin': 'Chỉ admin', 'quan_ly': 'Admin, chủ kênh và quản lý kênh', 'thanh_vien': 'Mọi thành viên'}
+LEVEL_WORDS = {'admin': 'Chỉ admin', 'quan_ly': 'Admin, chủ kênh và quản lý kênh', 'thanh_vien': 'Mọi thành viên (việc của mình)',
+               'moi_nguoi': 'Mọi thành viên (toàn quyền)'}
 # What a member may do at the 'thanh_vien' level: report on the work given to them, and add work.
 MEMBER_FIELDS = ('trang_thai', 'tien_do', 'vuong_mac', 'han', 'han_gio')
 MEMBER_ACTIONS = ('sua', 'them')
@@ -389,11 +390,32 @@ async def edit_level(channel_id: str) -> str:
     return (await channel_config.get(channel_id)).get('quyen_sua') or (await runtime())['edit_level']
 
 
+def allows(level: str, *, admin: bool, manager: bool, user_id: str, action: str = 'sua',
+           item: Optional[WorkItem] = None, fields: Optional[dict] = None) -> bool:
+    """The rule of can_edit, for a person already known to be an admin or a manager or neither (also used for the
+    senders of messages, tracker.permits). admin: admins only; quan_ly: admins, the owner and the channel's managers;
+    thanh_vien: also every member, for the work given to them (status, progress, blocker, deadline) and new work;
+    moi_nguoi: every member, everything a manager may. item None with action 'sua': may they change some items."""
+    if admin:
+        return True
+    if level == 'admin':
+        return False
+    if manager or level == 'moi_nguoi':
+        return True
+    if level != 'thanh_vien' or action not in MEMBER_ACTIONS:
+        return False
+    if action == 'them':
+        return not fields or not fields.get('phu_trach_ids') or fields.get('phu_trach_ids') == [user_id]
+    if item is None:
+        return fields is None
+    if user_id not in (item.phu_trach_ids or []) and user_id not in (item.phu_trach_links or {}).values():
+        return False
+    return all(f in MEMBER_FIELDS for f in (fields or {}) if f in FIELDS or f.startswith('phu_trach'))
+
+
 async def can_edit(channel, user, action: str = 'sua', item: Optional[WorkItem] = None,
                    fields: Optional[dict] = None) -> bool:
-    """May this person make this change? admin: admins only; quan_ly: admins, the owner and the channel's managers;
-    thanh_vien: also every member, for the work given to them (status, progress, blocker, deadline) and new work.
-    item None with action 'sua': may they change some items (to show the buttons)."""
+    """May this person make this change by hand (the panel, or the assistant on their behalf)? See allows."""
     from open_webui.tracker import team
 
     if user.role == 'admin':
@@ -401,17 +423,8 @@ async def can_edit(channel, user, action: str = 'sua', item: Optional[WorkItem] 
     level = await edit_level(channel.id)
     if level == 'admin':
         return False
-    if await team.can_manage(channel, user):
-        return True
-    if level != 'thanh_vien' or action not in MEMBER_ACTIONS:
-        return False
-    if action == 'them':
-        return not fields or not fields.get('phu_trach_ids') or fields.get('phu_trach_ids') == [user.id]
-    if item is None:
-        return fields is None
-    if user.id not in (item.phu_trach_ids or []) and user.id not in (item.phu_trach_links or {}).values():
-        return False
-    return all(f in MEMBER_FIELDS for f in (fields or {}) if f in FIELDS or f.startswith('phu_trach'))
+    manager = await team.can_manage(channel, user)
+    return allows(level, admin=False, manager=manager, user_id=user.id, action=action, item=item, fields=fields)
 
 
 async def can_set_level(channel, user, level: Optional[str]) -> bool:
@@ -681,6 +694,9 @@ async def resolve_pending(channel_id: str, item_id: str, confirm: bool, *, user,
 
     row = await Trackers.get_state(channel_id)
     entry = next((p for p in load_state(row.state if row else None).cho_xac_nhan if p.id == item_id), None)
+    if entry is not None and entry.de_nghi_sua.get('id'):
+        return await _resolve_proposal(channel_id, entry, confirm, user=user, via=via, chat_id=chat_id, notify=notify,
+                                       out=out)
     result = await Trackers.resolve_pending(channel_id, item_id, confirm, user.id)
     if result is None or entry is None:
         return result
@@ -694,3 +710,31 @@ async def resolve_pending(channel_id: str, item_id: str, confirm: bool, *, user,
     if notify:
         await announce(channel_id, [edit], user)
     return result
+
+
+async def _resolve_proposal(channel_id: str, entry: PendingItem, confirm: bool, *, user, via: str,
+                            chat_id: Optional[str], notify: bool, out: Optional[list]) -> Optional[str]:
+    """A change read from the message of someone without the right to make it (tracker.permits): confirmed, it is
+    applied to its item as this manager's change by hand; either way the entry leaves the waiting list, logged by
+    its name only (a rebuild makes the same entry from the same message, and the log takes it out again without
+    touching other entries of that message). Returns the item's id when applied, '' otherwise."""
+    from open_webui.tracker.models import Trackers
+
+    proposal = entry.de_nghi_sua
+    applied = None
+    if confirm:
+        try:
+            applied = await edit_item(channel_id, proposal['id'], dict(proposal.get('fields') or {}), user=user, via=via,
+                                      chat_id=chat_id, notify=False)
+        except LookupError:
+            raise EditError(f'Việc «{proposal.get("ten") or ""}» không còn trong tiến độ (đã đóng, hủy hoặc gộp)')
+    if await Trackers.resolve_pending(channel_id, entry.id, False, user.id) is None:
+        return None
+    dropped = await record(channel_id, 'bo_cho', user_id=user.id, user_name=user.name or '', item_id=entry.id,
+                           ref={'ten': entry.ten, 'nguon': []}, via=via, chat_id=chat_id)
+    shown = [applied] if applied else ([] if confirm else [dropped])
+    if out is not None:
+        out.extend(shown)
+    if notify and shown:
+        await announce(channel_id, shown, user)
+    return proposal['id'] if confirm else ''

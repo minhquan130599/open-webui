@@ -1,0 +1,164 @@
+"""Below the 'moi_nguoi' level, what a message changes follows its sender's right (tracker.permits); the assistant's
+edits in a channel are told to the tracker (tracker.chat_edits). Pure: no database, no model."""
+
+from open_webui.tracker import chat_edits, edits, permits
+from open_webui.tracker.chat_policy import project_work_chat_policy
+from open_webui.tracker.prompts import PromptMessage, format_message_line, get_tz
+from open_webui.tracker.schema import ProjectState, WorkItem
+
+DAY = '2026-12-14'
+
+
+def _people(level: str, **rights) -> permits.Senders:
+    """Senders: msg:m_<user> sent by <user>; rights user -> 'admin' | 'manager' | 'member'."""
+    people = permits.Senders(level=level)
+    for user, right in rights.items():
+        people.by_source[f'msg:m_{user}'] = user
+        people.rights[user] = (right == 'admin', right == 'manager')
+        people.names[user] = user.upper()
+    return people
+
+
+def _item(**fields) -> WorkItem:
+    base = {'id': 'i1', 'ten': 'Lắp đặt 42 điểm', 'han': '2026-12-02', 'trang_thai': 'chua_bat_dau', 'nguon': ['msg:old'],
+            'phu_trach': ['Lan'], 'phu_trach_ids': ['lan'], 'phu_trach_links': {'Lan': 'lan'}}
+    return WorkItem(**{**base, **fields})
+
+
+def test_allows_levels():
+    item = _item()
+    for level, member_may_rename in (('admin', False), ('quan_ly', False), ('thanh_vien', False), ('moi_nguoi', True)):
+        assert edits.allows(level, admin=True, manager=False, user_id='a', action='sua', item=item, fields={'ten': 'x'})
+        assert edits.allows(level, admin=False, manager=True, user_id='m', action='huy', item=item) == (level != 'admin')
+        assert edits.allows(level, admin=False, manager=False, user_id='u', action='sua', item=item,
+                            fields={'ten': 'x'}) == member_may_rename
+    # thanh_vien: the owner reports on their own work, nobody else's
+    assert edits.allows('thanh_vien', admin=False, manager=False, user_id='lan', action='sua', item=item, fields={'han': DAY})
+    assert not edits.allows('thanh_vien', admin=False, manager=False, user_id='u', action='sua', item=item, fields={'han': DAY})
+    assert edits.allows('moi_nguoi', admin=False, manager=False, user_id='u', action='bo_cho')
+
+
+def test_checked_only_below_everyone():
+    assert not permits.checked('moi_nguoi') and not permits.checked(None)
+    assert permits.checked('quan_ly') and permits.checked('thanh_vien') and permits.checked('admin')
+
+
+def test_member_change_becomes_a_proposal_and_is_reverted():
+    old = _item()
+    new = _item(han='2026-12-15', trang_thai='dang_lam', nguon=['msg:old', 'msg:m_u'],
+                bang_chung={'han': ['msg:m_u'], 'trang_thai': ['msg:m_u']}, moc={'han': DAY, 'trang_thai': DAY})
+    state = ProjectState(hang_muc=[new])
+    waiting = permits.gate(state, {'i1': old}, _people('quan_ly', u='member'), DAY)
+    item = state.hang_muc[0]
+    assert (item.han, item.trang_thai) == ('2026-12-02', 'chua_bat_dau')  # back to what it was
+    assert 'han' not in item.bang_chung and 'han' not in item.moc
+    assert 'msg:m_u' in item.nguon  # the message stays a source
+    assert len(waiting) == 1
+    proposal = permits.proposal_of(waiting[0])
+    assert proposal['id'] == 'i1'
+    assert proposal['fields']['han'] == '2026-12-15' and proposal['fields']['trang_thai'] == 'dang_lam'
+    assert waiting[0]['ten'].startswith('Đề nghị sửa «Lắp đặt 42 điểm»:') and 'hạn 02/12/2026 → 15/12/2026' in waiting[0]['ten']
+    assert waiting[0]['tin_lien_quan'] == ['msg:m_u'] and 'U' in waiting[0]['ly_do']
+
+
+def test_manager_or_everyone_level_keeps_the_change():
+    for level, right in (('quan_ly', 'manager'), ('moi_nguoi', 'member'), ('admin', 'admin')):
+        new = _item(han='2026-12-15', nguon=['msg:old', 'msg:m_u'], bang_chung={'han': ['msg:m_u']})
+        state = ProjectState(hang_muc=[new])
+        assert permits.gate(state, {'i1': _item()}, _people(level, u=right), DAY) == []
+        assert state.hang_muc[0].han == '2026-12-15'
+
+
+def test_thanh_vien_owner_reports_but_may_not_rename():
+    new = _item(ten='Lắp 40 điểm', han='2026-12-15', nguon=['msg:old', 'msg:m_lan'],
+                bang_chung={'han': ['msg:m_lan'], 'ten': ['msg:m_lan']})
+    state = ProjectState(hang_muc=[new])
+    waiting = permits.gate(state, {'i1': _item()}, _people('thanh_vien', lan='member'), DAY)
+    item = state.hang_muc[0]
+    assert item.han == '2026-12-15'  # her own deadline: kept
+    assert item.ten == 'Lắp đặt 42 điểm'  # renaming: waits
+    assert list(permits.proposal_of(waiting[0])['fields']) == ['ten']
+
+
+def test_new_item_from_a_member_waits_whole():
+    state = ProjectState(hang_muc=[_item(), WorkItem(id='n1', ten='Nhận hàng đợt 2', han='2026-12-12', nguon=['msg:m_u'])])
+    waiting = permits.gate(state, {'i1': _item()}, _people('quan_ly', u='member'), DAY)
+    assert [i.id for i in state.hang_muc] == ['i1']
+    assert waiting[0]['ten'] == 'Nhận hàng đợt 2' and waiting[0]['han'] == '2026-12-12' and not permits.proposal_of(waiting[0])
+    # thanh_vien lets members add work
+    state = ProjectState(hang_muc=[WorkItem(id='n1', ten='Nhận hàng đợt 2', nguon=['msg:m_u'])])
+    assert permits.gate(state, {}, _people('thanh_vien', u='member'), DAY) == [] and len(state.hang_muc) == 1
+
+
+def test_change_nobody_of_this_call_said_is_kept():
+    # a role declared in the channel replaced the owners: no message of this call is its source
+    new = _item(phu_trach=['Lan', 'Minh'], nguon=['msg:old'])
+    state = ProjectState(hang_muc=[new])
+    assert permits.gate(state, {'i1': _item()}, _people('quan_ly', u='member'), DAY) == []
+    assert state.hang_muc[0].phu_trach == ['Lan', 'Minh']
+
+
+def test_one_allowed_sender_is_enough():
+    new = _item(han='2026-12-15', nguon=['msg:old', 'msg:m_u', 'msg:m_boss'], bang_chung={'han': ['msg:m_u', 'msg:m_boss']})
+    state = ProjectState(hang_muc=[new])
+    assert permits.gate(state, {'i1': _item()}, _people('quan_ly', u='member', boss='manager'), DAY) == []
+
+
+def test_ai_edit_tags_reach_the_prompt():
+    meta = {'tracker_ai': [{'khoa': 'huy:i1', 'trang_thai': 'da_luu', 'noi_dung': 'hủy việc «Lắp đặt 42 điểm»'},
+                           {'khoa': 'them:x', 'trang_thai': 'cho_xac_nhan', 'noi_dung': 'thêm việc «X»'},
+                           {'khoa': 'bad', 'trang_thai': 'khac', 'noi_dung': 'y'}]}
+    found = chat_edits.tags(meta)
+    assert found == ['đã lưu vào tiến độ: hủy việc «Lắp đặt 42 điểm»', 'chờ người gửi xác nhận, chưa lưu: thêm việc «X»']
+    assert chat_edits.tags(None) == [] and chat_edits.tags({}) == []
+    line = format_message_line('M1', PromptMessage(id='m', created_at=1, user_name='Hà', content='Knight hủy việc lắp đặt',
+                                                   asks_ai=True, ai_edits=found), get_tz('Asia/Ho_Chi_Minh'), None, 500)
+    assert 'trợ lý AI đã lưu vào tiến độ: hủy việc «Lắp đặt 42 điểm»' in line and 'hỏi trợ lý AI' in line
+
+
+def test_ai_edit_entry_replaces_same_key():
+    entries = chat_edits._with([{'khoa': 'huy:i1', 'trang_thai': 'cho_xac_nhan', 'noi_dung': 'a'}],
+                               {'khoa': 'huy:i1', 'trang_thai': 'da_luu', 'noi_dung': 'b'})
+    assert entries == [{'khoa': 'huy:i1', 'trang_thai': 'da_luu', 'noi_dung': 'b'}]
+
+
+def test_channel_policy_offers_the_edit_tool_when_on():
+    on = project_work_chat_policy('channel:p', tracker_enabled=True, chat_edits_enabled=False, channel_edits_enabled=True)
+    off = project_work_chat_policy('channel:p', tracker_enabled=True, chat_edits_enabled=False)
+    assert 'update_project_work' in on and 'update_project_work' not in off
+
+
+def test_archive_many_one_preview_one_change(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+
+    from open_webui.tracker import tools
+
+    state = ProjectState(hang_muc=[WorkItem(id=f'i{n}', ten=f'Việc quá hạn {n}', han='2026-11-30') for n in range(1, 4)]
+                         + [WorkItem(id='i9', ten='Việc khác')])
+    tagged, archived = [], []
+
+    async def can_edit(channel, user, action, item=None, fields=None):
+        return True
+
+    async def archive(channel_id, ids, kind, **kw):
+        archived.append((kind, list(ids)))
+        return [{'item_id': i, 'action': kind, 'item_ref': {'ten': f'x{i}'}} for i in ids]
+
+    async def tag(key, status, text):
+        tagged.append((key, status))
+
+    monkeypatch.setattr(edits, 'can_edit', can_edit)
+    monkeypatch.setattr(edits, 'archive', archive)
+    match = SimpleNamespace(id='ch', name='Dự án A')
+    refs = ['Việc quá hạn 1', 'i2', 'Việc quá hạn 3']
+    preview = json.loads(asyncio.run(tools._archive_many(match, state, None, 'huy', refs, False, tag, 'channel:ch')))
+    assert preview['needs_confirmation'] and '3 việc' in preview['preview'] and not archived
+    done = json.loads(asyncio.run(tools._archive_many(match, state, None, 'huy', refs, True, tag, 'channel:ch')))
+    assert done['ok'] and archived == [('huy', ['i1', 'i2', 'i3'])]  # one change for all
+    assert tagged == [('huy:i1,i2,i3', 'cho_xac_nhan'), ('huy:i1,i2,i3', 'da_luu')]  # same key: the request is marked saved
+    # one name matching several items, or none: nothing saved
+    archived.clear()
+    bad = json.loads(asyncio.run(tools._archive_many(match, state, None, 'huy', ['Việc quá hạn', 'không có'], True, tag, 'c')))
+    assert 'error' in bad and bad['not_found'] == ['không có'] and bad['ambiguous'] and not archived

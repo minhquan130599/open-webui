@@ -74,8 +74,19 @@
 	let hideCompleted: boolean = readView().hideCompleted ?? false;
 	// 'task': one list; 'person': the same items grouped by owner.
 	let groupBy: 'task' | 'person' = readView().groupBy ?? 'task';
+	// Order of the list: as the tracker keeps it, or by deadline, last update, first seen, name or progress.
+	type SortBy = 'default' | 'due' | 'updated' | 'created' | 'name' | 'progress';
+	const SORTS: [SortBy, string][] = [
+		['default', 'Default order'],
+		['due', 'Deadline (soonest first)'],
+		['updated', 'Last updated (newest first)'],
+		['created', 'Created (newest first)'],
+		['name', 'Name (A–Z)'],
+		['progress', 'Progress (lowest first)']
+	];
+	let sortBy: SortBy = SORTS.some(([v]) => v === readView().sortBy) ? readView().sortBy : 'default';
 	$: try {
-		localStorage.setItem(VIEW_KEY, JSON.stringify({ expanded, hideCompleted, groupBy }));
+		localStorage.setItem(VIEW_KEY, JSON.stringify({ expanded, hideCompleted, groupBy, sortBy }));
 	} catch {}
 
 	let filter: Filter = 'all';
@@ -399,14 +410,41 @@
 		);
 	const found = (item: Parameters<typeof searchable>[0], words: string[]) =>
 		!words.length || words.every((word) => searchable(item).includes(word));
-	$: visibleItems = all.filter(
-		(item) => matches(item, filter, hideCompleted) && found(item, queryWords)
+	// Items without the value sorted on (no deadline, never updated...) come last; ties keep the tracker's order.
+	const sortValue = (item: TrackerWorkItem, by: SortBy): string | number | null => {
+		if (by === 'due') return item.han ? `${item.han} ${item.han_gio ?? '99:99'}` : null;
+		if (by === 'updated') return item.cap_nhat_luc ?? item.tao_luc ?? null;
+		if (by === 'created') return item.tao_luc ?? null;
+		if (by === 'name') return item.ten ?? null;
+		if (by === 'progress') return item.tien_do ?? (isDone(item) ? 100 : null);
+		return null;
+	};
+	const sortItems = (list: TrackerWorkItem[], by: SortBy) => {
+		if (by === 'default') return list;
+		const newestFirst = by === 'updated' || by === 'created';
+		return list
+			.map((item, index) => ({ item, index, value: sortValue(item, by) }))
+			.sort((a, b) => {
+				if (a.value === null || b.value === null)
+					return a.value === b.value ? a.index - b.index : a.value === null ? 1 : -1;
+				const order =
+					typeof a.value === 'number' && typeof b.value === 'number'
+						? a.value - b.value
+						: String(a.value).localeCompare(String(b.value), 'vi');
+				return (newestFirst ? -order : order) || a.index - b.index;
+			})
+			.map(({ item }) => item);
+	};
+	$: visibleItems = sortItems(
+		all.filter((item) => matches(item, filter, hideCompleted) && found(item, queryWords)),
+		sortBy
 	);
 	$: canManage = tracker?.can_manage ?? false;
 	// Changes by hand follow the channel's edit level: a manager may be held back ('admin' level); at the
-	// 'thanh_vien' level a member reports on the work given to them.
+	// 'thanh_vien' level a member reports on the work given to them; at 'moi_nguoi' every member may do what a
+	// manager may.
 	$: canEdit = tracker?.can_edit ?? canManage;
-	$: manageEdits = canManage && canEdit;
+	$: manageEdits = (canManage || tracker?.edit_level === 'moi_nguoi') && canEdit;
 	$: memberReports = !canManage && canEdit && tracker?.edit_level === 'thanh_vien';
 	const canEditItem = (item: TrackerWorkItem) => manageEdits || (memberReports && isMine(item));
 	$: archive = tracker?.archive ?? [];
@@ -919,7 +957,18 @@
 						? 'hidden'
 						: ''}"
 				>
-					<span>{$i18n.t('Work items')} ({visibleItems.length})</span>
+					<span class="flex items-center gap-2">
+						<span>{$i18n.t('Work items')} ({visibleItems.length})</span>
+						<select
+							class="rounded-md bg-transparent py-0 pl-1 pr-5 text-[0.6875rem] font-medium normal-case tracking-normal text-gray-600 outline-none hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
+							aria-label={$i18n.t('Sort work items')}
+							bind:value={sortBy}
+						>
+							{#each SORTS as [value, label]}
+								<option {value}>{$i18n.t(label)}</option>
+							{/each}
+						</select>
+					</span>
 					{#if completedCount}
 						<span class="flex items-center gap-2 normal-case tracking-normal font-medium">
 							{#if filter === 'all' || filter === 'mine'}

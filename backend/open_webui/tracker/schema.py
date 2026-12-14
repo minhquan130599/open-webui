@@ -359,10 +359,14 @@ class PendingItem(WorkItem):
     # A message asked to cancel this item: the grounds it gave. The manager confirms the cancelling (the item goes to
     # the archive as cancelled, like cancelling by hand) or adds it back to the progress.
     de_nghi_huy: str = ''
+    # A change of an open item read from the message of someone the channel's level does not let make it
+    # (tracker.permits): {'id': the item, 'ten': its name then, 'fields': the values, as a change by hand}. Confirming
+    # applies it to that item; the entry never becomes an item of its own.
+    de_nghi_sua: dict = Field(default_factory=dict)
 
 
 # Fields of a waiting entry that are not part of the work item it becomes.
-PENDING_ONLY = frozenset({'tin_lien_quan', 'phu_trach_doc_duoc', 'ly_do', 'de_nghi_huy'})
+PENDING_ONLY = frozenset({'tin_lien_quan', 'phu_trach_doc_duoc', 'ly_do', 'de_nghi_huy', 'de_nghi_sua'})
 
 
 def to_review(item: 'WorkItem', reason: str, cancel_reason: str = '') -> dict:

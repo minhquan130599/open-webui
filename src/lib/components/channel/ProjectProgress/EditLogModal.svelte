@@ -22,7 +22,8 @@
 		['', 'System default'],
 		['admin', 'Admins only'],
 		['quan_ly', 'Admins, owner and managers'],
-		['thanh_vien', 'Every member (their own work)']
+		['thanh_vien', 'Every member (their own work)'],
+		['moi_nguoi', 'Every member (full rights)']
 	];
 
 	let edits: TrackerEdit[] | null = null;

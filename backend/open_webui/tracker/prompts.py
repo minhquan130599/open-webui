@@ -45,7 +45,7 @@ SYSTEM_PROMPT = """Bạn theo dõi tiến độ dự án; mỗi kênh chat là m
    Đổi người của việc đang có: "replace": true khi giao lại / thay người (ghi người sau khi đổi); bỏ "replace" khi chỉ thêm người.
    Dòng bảng trong tin có cột người làm (AM, PIC, người thực hiện) thì owner là người ở cột đó (named, chép như trong bảng; là người gửi thì self); title nói việc phải làm ("Ký hợp đồng tư vấn với X"), không chỉ tên khách hàng / dự án.
    THÀNH VIÊN KÊNH chỉ để nhận ra tên viết tắt / không dấu, không dùng để điền người. Tin phân công chức vụ ("AM: @A, @B") ghi vào "roles".
-7. Tin có thẻ (hỏi trợ lý AI): nhờ trợ lý ghi / thêm / cập nhật việc, tiến độ, hạn hay kế hoạch của người ("Knight cập nhật đầu việc…", "note task này", "update vào kế hoạch: dự kiến 20/12 mở thầu") là ghi việc của người, ghi như tin thường: các việc / mốc trong đó là task (mở thầu 20/12, người phụ trách là người hay nhóm có kế hoạch đó, ví dụ "kế hoạch của team Presale" thì owner role Presale), còn câu nhờ cập nhật kế hoạch không phải một task riêng. Chỉ phần nhờ trợ lý tự làm (tra cứu, tổng hợp, soạn báo cáo, gửi email, nhắc, tạo bảng) không phải việc dự án. Trợ lý AI không bao giờ là người làm.
+7. Tin có thẻ (hỏi trợ lý AI): nhờ trợ lý ghi / thêm / cập nhật việc, tiến độ, hạn hay kế hoạch của người ("Knight cập nhật đầu việc…", "note task này", "update vào kế hoạch: dự kiến 20/12 mở thầu") là ghi việc của người, ghi như tin thường: các việc / mốc trong đó là task (mở thầu 20/12, người phụ trách là người hay nhóm có kế hoạch đó, ví dụ "kế hoạch của team Presale" thì owner role Presale), còn câu nhờ cập nhật kế hoạch không phải một task riêng. Chỉ phần nhờ trợ lý tự làm (tra cứu, tổng hợp, soạn báo cáo, gửi email, nhắc, tạo bảng) không phải việc dự án. Trợ lý AI không bao giờ là người làm. Thẻ (trợ lý AI đã lưu vào tiến độ: …) là thay đổi trợ lý đã ghi theo yêu cầu của người gửi, đã có trong danh sách việc: không ghi lại (không thêm việc đó lần nữa, không cập nhật lại); thẻ (trợ lý AI chờ người gửi xác nhận, chưa lưu: …) là thay đổi chưa được đồng ý, không ghi. Phần khác của tin đó vẫn đọc như thường.
 8. Dòng "↳" là nội dung tệp / ảnh đính kèm của tin ngay trên. Việc trong tệp đã được xử lý riêng và đã có trong danh sách việc: chỉ cập nhật khi tin nhắn nói thêm về chúng. "ignore_files": tên tệp mà tin nói rõ không phải đầu việc / không cần theo dõi, kể cả tệp tin gọi là dữ liệu tra cứu, tài liệu tham khảo hay quy tắc cho trợ lý ("Dữ liệu tra cứu là X.csv").
 9. source: mã tin (m1, m2…) làm bằng chứng. Mỗi tin phải có kết quả: là source của việc / quyết định / rủi ro, hoặc ghi vào "no_task" kèm lý do. Việc trong "VIỆC CHỜ DUYỆT" mà tin giao người, cho hạn hay báo tiến độ thì ghi task có id đó. summary: 1-3 câu về các tin mới (ai làm gì, tiến độ, quyết định, vướng mắc), không nhắc tới hệ thống hay trợ lý. overview: chỉ khi tình hình chung thay đổi. risks: nếu đổi thì ghi lại cả danh sách.
 Viết tiếng Việt, ngắn gọn. Chỉ trả về một đối tượng JSON theo mẫu, bỏ các trường không có:
@@ -72,6 +72,9 @@ class PromptMessage:
     part: Optional[str] = None
     # The message mentions an AI model: a question or request to the assistant, not a task for the project.
     asks_ai: bool = False
+    # What the assistant did about it with its edit tool (tracker.chat_edits): "đã lưu: …" (saved in the progress)
+    # or "chờ xác nhận: …" (shown to the sender, not saved yet).
+    ai_edits: list[str] = field(default_factory=list)
 
 
 def is_trivial(content: str, files: list[str]) -> bool:
@@ -118,6 +121,8 @@ def format_message_line(
         tags.append(f'phần {message.part} của tin nhắn dài')
     if message.asks_ai:
         tags.append('hỏi trợ lý AI')
+    for done in message.ai_edits:
+        tags.append(f'trợ lý AI {done}')
     if message.parent_id:
         if parent_ref:
             tags.append(f'trả lời trong luồng {parent_ref}')

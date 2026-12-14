@@ -2835,10 +2835,11 @@ async def process_chat_payload(request, form_data, user, metadata, model):
     # A skill can be edited in the workspace or pinned to an older version in a saved chat. Supply the current
     # capability/context independently, including when builtin tools are disabled or tools: [] was supplied.
     from open_webui.tracker.chat_policy import project_work_chat_policy
-    from open_webui.tracker.config import TRACKER_ENABLE_CHAT_EDITS
+    from open_webui.tracker.config import TRACKER_ENABLE_CHANNEL_EDITS, TRACKER_ENABLE_CHAT_EDITS
 
     work_chat_policy = project_work_chat_policy(
-        chat_id, tracker_enabled=ENABLE_PROJECT_TRACKER, chat_edits_enabled=TRACKER_ENABLE_CHAT_EDITS
+        chat_id, tracker_enabled=ENABLE_PROJECT_TRACKER, chat_edits_enabled=TRACKER_ENABLE_CHAT_EDITS,
+        channel_edits_enabled=TRACKER_ENABLE_CHANNEL_EDITS,
     )
     if work_chat_policy:
         form_data['messages'] = add_or_update_system_message(work_chat_policy, form_data['messages'], append=True)

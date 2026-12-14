@@ -920,7 +920,7 @@ async def get_builtin_tools(
         )
 
     # Project tracker tools - per-channel project status maintained in the background
-    from open_webui.tracker.config import ENABLE_PROJECT_TRACKER, TRACKER_ENABLE_CHAT_EDITS
+    from open_webui.tracker.config import ENABLE_PROJECT_TRACKER, TRACKER_ENABLE_CHANNEL_EDITS, TRACKER_ENABLE_CHAT_EDITS
 
     if (
         ENABLE_PROJECT_TRACKER
@@ -950,14 +950,14 @@ async def get_builtin_tools(
                 search_project_evidence,
             ]
         )
-        # Changing work by hand from a private chat (or the Telegram bot). Not in a channel: there the tracker reads
-        # the message asking the assistant to note the work itself, and a change made by the tool as well would write
-        # the same work twice.
+        # Changing work by hand from a private chat (or the Telegram bot), or inside the channel. In a channel the
+        # tracker also reads the message asking the assistant: the tool tags it with what it saved
+        # (tracker.chat_edits), so the same change is not written twice.
         in_channel = any(
             str(value or '').startswith(CHANNEL_CHAT_ID_PREFIX)
             for value in (metadata.get('chat_id'), metadata.get('session_id'), extra_params.get('__chat_id__'))
         )
-        if TRACKER_ENABLE_CHAT_EDITS and not in_channel:
+        if TRACKER_ENABLE_CHANNEL_EDITS if in_channel else TRACKER_ENABLE_CHAT_EDITS:
             builtin_functions.append(update_project_work)
 
     # Skills tools - overview, targeted search, and bounded reads of relevant passages.

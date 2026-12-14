@@ -1789,6 +1789,9 @@ async def model_response_handler(request, channel, message, user, db=None, colle
                             'meta': {
                                 'model_id': model_id,
                                 'model_name': model.get('name', model_id),
+                                # The message it answers: the tracker's edit tool tags it with what it saved
+                                # (tracker.chat_edits), so the tracker does not write the same change again.
+                                'asked_by': message.id,
                             },
                         }
                     ),

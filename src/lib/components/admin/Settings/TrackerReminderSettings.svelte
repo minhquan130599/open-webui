@@ -22,11 +22,12 @@
 	// Who may change the progress by hand in channels that did not choose ('' = the server's default).
 	let editLevel: EditLevel | '' = '';
 	let savedLevel: EditLevel | '' = '';
-	let serverLevel: EditLevel = 'quan_ly';
+	let serverLevel: EditLevel = 'moi_nguoi';
 	const LEVEL_LABELS: Record<EditLevel, string> = {
 		admin: 'Admins only',
 		quan_ly: 'Admins, owner and managers',
-		thanh_vien: 'Every member (their own work)'
+		thanh_vien: 'Every member (their own work)',
+		moi_nguoi: 'Every member (full rights)'
 	};
 
 	onMount(async () => {

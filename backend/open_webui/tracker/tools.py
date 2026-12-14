@@ -605,11 +605,16 @@ STATUS_IN = {'todo': 'chua_bat_dau', 'doing': 'dang_lam', 'blocked': 'bi_chan', 
 
 
 def _find_items(item: str, entries: list[dict]) -> list[dict]:
-    """The entries an item reference names: its id, else every entry whose name has all the words given."""
+    """The entries an item reference names: its id, else its exact name, else every entry whose name has all the
+    words given."""
     item = (item or '').strip().lstrip('#')
     exact = [e for e in entries if e.get('id') == item]
     if exact:
         return exact
+    # The exact name first: "Việc quá hạn 1" is not also "Việc quá hạn 12" (short words are not compared below).
+    named = [e for e in entries if normalize_key(e.get('ten') or '') == normalize_key(item)]
+    if named:
+        return named
     words = query_words(item)
     return [e for e in entries if words and matches_all(words, e.get('ten') or '')]
 
@@ -618,10 +623,64 @@ def _answer(**data) -> str:
     return JSONCodec.dumps(data, ensure_ascii=False)
 
 
+MANY_ITEMS = 50
+MANY_WORDS = {'dong': 'đóng (coi như hoàn thành)', 'huy': 'hủy', 'xoa': 'xóa (không phải việc thật, bỏ khỏi báo cáo)'}
+
+
+async def _archive_many(match, state, user, kind: str, refs: list[str], confirm: bool, tag, chat_id) -> str:
+    """Close, cancel or delete several items in one change: each reference must name exactly one open item the user
+    may change, else nothing is saved and the user is asked. One preview, one confirmation, one notice."""
+    from open_webui.tracker import edits
+
+    refs = [str(r).strip() for r in refs or [] if str(r or '').strip()]
+    if len(refs) > MANY_ITEMS:
+        return _answer(error=f'Tối đa {MANY_ITEMS} việc mỗi lần; chia làm nhiều lần.')
+    pool = [{'id': i.id, 'ten': i.ten} for i in state.hang_muc]
+    chosen, missing, unclear = {}, [], []
+    for ref in refs:
+        found = _find_items(ref, pool)
+        if not found:
+            missing.append(ref)
+        elif len(found) > 1:
+            unclear.append({'tham_chieu': ref, 'ung_vien': found[:5]})
+        else:
+            chosen[found[0]['id']] = found[0]
+    if missing or unclear:
+        return _answer(error='Chưa lưu gì. Có việc không tìm thấy hoặc khớp nhiều việc trong dự án ' + match.name
+                       + '; xem lại bằng get_project_status rồi gọi lại với id.',
+                       not_found=missing, ambiguous=unclear)
+    if not chosen:
+        return _answer(error='Không có việc nào để làm.')
+    by_id = {i.id: i for i in state.hang_muc}
+    refused = [e['ten'] for e in chosen.values() if not await edits.can_edit(match, user, kind, by_id.get(e['id']))]
+    if refused:
+        return _answer(error='Chưa lưu gì. Người dùng không có quyền ' + MANY_WORDS[kind].split(' ')[0]
+                       + ' các việc: ' + '; '.join(refused))
+    ids = sorted(chosen)
+    key = f'{kind}:' + ','.join(ids)
+    names = [chosen[i]['ten'] for i in ids]
+    listed = '; '.join(f'«{n}»' for n in names)
+    if not confirm:
+        await tag(key, 'cho_xac_nhan', f'{MANY_WORDS[kind]} {len(ids)} việc: {listed}')
+        return _answer(needs_confirmation=True,
+                       preview=f'Sẽ {MANY_WORDS[kind]} {len(ids)} việc trong dự án {match.name}: ' + listed + '.',
+                       note='Hỏi người dùng xác nhận một lần cho cả danh sách; chỉ khi họ đồng ý mới gọi lại với đúng '
+                            'các items này và confirm=true.')
+    done = await edits.archive(match.id, ids, kind, user=user, via='chat', chat_id=chat_id)
+    if not done:
+        return _answer(error='Không làm được (các việc có thể vừa được người khác thay đổi).')
+    await tag(key, 'da_luu', f'{edits.ACTION_WORDS[kind]} {len(done)} việc: '
+              + '; '.join(f'«{(e.get("item_ref") or {}).get("ten") or ""}»' for e in done))
+    skipped = [chosen[i]['ten'] for i in ids if i not in {e.get('item_id') for e in done}]
+    return _answer(ok=True, project=match.name, done=[edits.describe(e) for e in done],
+                   **({'not_done': skipped} if skipped else {}), note='Đã lưu và thông báo trong kênh (một tin).')
+
+
 async def update_project_work(
     project: str,
     action: str,
     item: Optional[str] = None,
+    items: Optional[list[str]] = None,
     title: Optional[str] = None,
     due: Optional[str] = None,
     due_time: Optional[str] = None,
@@ -633,6 +692,7 @@ async def update_project_work(
     __request__: Request = None,
     __user__: dict = None,
     __chat_id__: str = None,
+    __message_id__: str = None,
 ) -> str:
     """
     Change a project's work items when the user asks to (one channel = one project): update an item's due date,
@@ -646,13 +706,17 @@ async def update_project_work(
     yourself. Find the item with get_project_status and pass its exact name (or id) as item.
 
     add / close / cancel / delete are done in two steps: call once without confirm, show the user the preview (which
-    project, which item, the values), and call again with confirm=true only after the user agrees. When a value
+    project, which item, the values), and call again with confirm=true only after the user agrees. To close, cancel or
+    delete several items at once ("hủy 10 việc quá hạn"), pass them all in items (exact names or ids from
+    get_project_status) in one call: one preview, one confirmation, one change; call again with the same items and
+    confirm=true. When a value
     cannot be applied (an owner not found among the channel's members, an item not found), nothing is saved: tell the
     user and ask, never save the rest without it. Never guess a value the user did not give.
 
     :param project: Channel ID or channel name of the project
     :param action: update | add | close | cancel | delete | reopen (delete: the item is not real work)
     :param item: The work item's exact name or id (not for add)
+    :param items: Several items' exact names or ids, for close / cancel / delete of all of them at once (at most 50)
     :param title: New name (update), or the name of the new item (add)
     :param due: Due date YYYY-MM-DD (empty string clears it)
     :param due_time: Due time HH:MM
@@ -663,9 +727,12 @@ async def update_project_work(
     :param confirm: true only after the user agreed to the preview (add / close / cancel / delete)
     :return: What was changed, or what is still needed
     """
-    from open_webui.tracker.config import TRACKER_ENABLE_CHAT_EDITS
+    from open_webui.tracker.config import TRACKER_ENABLE_CHANNEL_EDITS, TRACKER_ENABLE_CHAT_EDITS
 
-    if not TRACKER_ENABLE_CHAT_EDITS:
+    in_channel = str(__chat_id__ or '').startswith(CHANNEL_CHAT_ID_PREFIX)
+    if in_channel and not TRACKER_ENABLE_CHANNEL_EDITS:
+        return _answer(error='Trong kênh không dùng tool này: hệ thống tự ghi việc từ tin nhắn. Chỉ xác nhận ngắn sẽ ghi gì.')
+    if not in_channel and not TRACKER_ENABLE_CHAT_EDITS:
         return _answer(
             error='Tạm tắt tạo, sửa, đóng, hủy, xóa và mở lại đầu việc từ chat ngoài vào kênh. '
                   'Chưa lưu thay đổi nào. Hãy thao tác trực tiếp trong kênh hoặc trang tiến độ dự án.',
@@ -678,9 +745,15 @@ async def update_project_work(
 
     if not __user__:
         return _answer(error='User context not available')
-    if str(__chat_id__ or '').startswith(CHANNEL_CHAT_ID_PREFIX):
-        # In a channel the tracker reads the message itself; writing it here too would record the work twice.
-        return _answer(error='Trong kênh không dùng tool này: hệ thống tự ghi việc từ tin nhắn. Chỉ xác nhận ngắn sẽ ghi gì.')
+
+    async def tag(key: str, status: str, text: str) -> None:
+        # In a channel the tracker also reads the asking message: it is told what was saved or is still waiting
+        # (tracker.chat_edits), so it does not write the change a second time.
+        if in_channel:
+            from open_webui.tracker import chat_edits
+
+            await chat_edits.note(match.id, __message_id__, __user__.get('id'), key, status, text)
+
     kind = WRITE_ACTIONS.get(str(action or '').strip().lower())
     if kind is None:
         return _answer(error='action must be one of: ' + ', '.join(WRITE_ACTIONS))
@@ -716,17 +789,23 @@ async def update_project_work(
                 return _answer(error='Cần tên việc (title) để thêm.')
             if not await edits.can_edit(match, user, 'them', None, fields):
                 return _answer(error='Người dùng không có quyền thêm việc trong kênh này.')
+            key = f'them:{normalize_key(fields["ten"])}'
             if not confirm:
                 values = '; '.join(f'{edits.LABELS[f]}: {edits._shown(f, v)}' for f, v in fields.items()
                                    if f in edits.LABELS and f != 'ten' and v not in (None, '', []))
+                await tag(key, 'cho_xac_nhan', f'thêm việc «{fields["ten"]}»' + (f' ({values})' if values else ''))
                 return _answer(needs_confirmation=True,
                                preview=f'Sẽ thêm việc «{fields["ten"]}» vào dự án {match.name}'
                                        + (f' ({values})' if values else '') + '.',
                                note='Hỏi người dùng xác nhận đúng dự án và các giá trị; chỉ khi họ đồng ý mới gọi lại '
                                     'với confirm=true.')
             edit = await edits.add_item(match.id, fields, user=user, via='chat', chat_id=__chat_id__)
+            await tag(key, 'da_luu', edits.describe(edit))
             return _answer(ok=True, project=match.name, done=edits.describe(edit), item_id=edit['item_id'],
                            note='Đã lưu và thông báo trong kênh.')
+
+        if items and kind in ('dong', 'huy', 'xoa'):
+            return await _archive_many(match, state, user, kind, items, confirm, tag, __chat_id__)
 
         if kind == 'mo_lai':
             pool = [{'id': e.get('id'), 'ten': e.get('ten')} for e in (row.archive if row else None) or []]
@@ -749,9 +828,12 @@ async def update_project_work(
             edit = await edits.edit_item(match.id, target['id'], fields, user=user, via='chat', chat_id=__chat_id__)
             if edit is None:
                 return _answer(ok=True, note='Việc đã có đúng các giá trị này, không cần sửa.')
+            await tag(f'sua:{target["id"]}', 'da_luu', edits.describe(edit))
             return _answer(ok=True, project=match.name, done=edits.describe(edit), note='Đã lưu và thông báo trong kênh.')
+        key = f'{kind}:{target["id"]}'
         if kind in CONFIRM_ACTIONS and not confirm:
             word = {'dong': 'đóng (coi như hoàn thành)', 'huy': 'hủy', 'xoa': 'xóa (không phải việc thật, bỏ khỏi báo cáo)'}[kind]
+            await tag(key, 'cho_xac_nhan', f'{word} việc «{target["ten"]}»')
             return _answer(needs_confirmation=True, preview=f'Sẽ {word} việc «{target["ten"]}» trong dự án {match.name}.',
                            note='Hỏi người dùng xác nhận; chỉ khi họ đồng ý mới gọi lại với confirm=true.')
         if kind == 'mo_lai':
@@ -761,6 +843,7 @@ async def update_project_work(
             done = await edits.archive(match.id, [target['id']], kind, user=user, via='chat', chat_id=__chat_id__)
         if not done:
             return _answer(error='Không làm được (việc có thể vừa được người khác thay đổi).')
+        await tag(key, 'da_luu', edits.describe(done[0]))
         return _answer(ok=True, project=match.name, done=edits.describe(done[0]), note='Đã lưu và thông báo trong kênh.')
     except edits.EditError as e:
         return _answer(error=str(e))

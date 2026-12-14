@@ -68,13 +68,14 @@ export type TrackerState = {
 	archive: TrackerArchivedItem[]; // newest first
 	can_manage: boolean; // channel owner or admin: may close, cancel and reopen items
 	// Changes by hand: who may make them in this channel, whether the viewer may change items (all of them with
-	// can_manage; at the 'thanh_vien' level a member only the work given to them), and may choose the level.
+	// can_manage or at the 'moi_nguoi' level; at the 'thanh_vien' level a member only the work given to them), and may
+	// choose the level.
 	edit_level?: EditLevel;
 	can_edit?: boolean;
 	can_set_level?: boolean;
 };
 
-export type EditLevel = 'admin' | 'quan_ly' | 'thanh_vien';
+export type EditLevel = 'admin' | 'quan_ly' | 'thanh_vien' | 'moi_nguoi';
 
 // One change made by hand (progress panel or the AI in a private chat), as the log keeps it.
 export type TrackerEdit = {

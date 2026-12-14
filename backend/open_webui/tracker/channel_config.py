@@ -10,19 +10,19 @@ computed from an older snapshot: an edit made meanwhile would be lost. Roles the
     khong_nhan_chung  [user ids] left out of work given to everyone (admins, the owner and managers always are)
     bi_danh           {normalize_key(name): user id} a name in messages that means this account in this channel
     thong_bao_sua     bool: each change made by hand is announced in the channel (tracker.edits), on by default
-    quyen_sua         who may change the progress by hand: 'admin' | 'quan_ly' | 'thanh_vien', or None for the
-                      system default (tracker.edits.can_edit)
+    quyen_sua         who may change the progress: 'admin' | 'quan_ly' | 'thanh_vien' | 'moi_nguoi', or None for the
+                      system default (tracker.edits.can_edit, tracker.permits)
 """
 
 import time
 from typing import Optional
 
 from open_webui.internal.db import get_async_db_context
+from open_webui.tracker.config import EDIT_LEVELS
 from open_webui.tracker.models import TrackerItem
 from open_webui.tracker.schema import normalize_key
 
 EMPTY = {'vai_tro': {}, 'khong_nhan_chung': [], 'bi_danh': {}, 'thong_bao_sua': True, 'quyen_sua': None}
-EDIT_LEVELS = ('admin', 'quan_ly', 'thanh_vien')
 
 
 def _id(channel_id: str) -> str:
