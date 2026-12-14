@@ -815,6 +815,9 @@ async def update_project_work(
     can fit several channels), ask them first, listing the matching projects from list_my_projects; never choose one
     yourself. Find the item with get_project_status and pass its exact name (or id) as item.
 
+    update (a new due date, status, progress, blocker, owners or title) has no confirmation step: once the user has
+    named the project (in a message or a question-box answer) and the item is found, call it at once and report what
+    was saved; never ask "xác nhận nhé?" yourself first, the user's request is the confirmation.
     add / close / cancel / delete are done in two steps: call once without confirm, show the user the preview (which
     project, which item, the values), and call again with confirm=true only after the user agrees. To close, cancel or
     delete several items at once ("hủy 10 việc quá hạn"), pass them all in items (exact names or ids from
