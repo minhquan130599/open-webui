@@ -631,12 +631,66 @@ def _message_text(content) -> str:
     return ''
 
 
-async def user_evidence(messages: Optional[list], files: Optional[list] = None) -> Optional[str]:
-    """What the user wrote in this chat (their messages) and the text of the files they attached, normalized; None
-    when the conversation is not known (then nothing can be checked against it)."""
+# What the user answered in the assistant's question box (tools.builtin.ask_user), by chat: (time, text). The answer
+# comes from the browser, not from a message, and the write tool runs in the same request right after it.
+ANSWER_SECONDS = 1800
+_answers: dict[str, list[tuple[float, str]]] = {}
+
+
+def _flatten(answers) -> list[str]:
+    """The user's own part of question-box answers: the label of the option they chose, or the text they typed (the
+    option's description was written by the model, it is not what the user said)."""
+    out = []
+    for answer in (answers.values() if isinstance(answers, dict) else answers or []):
+        if isinstance(answer, str):
+            out.append(answer)
+        elif isinstance(answer, dict):
+            out += [str(answer.get(k)) for k in ('label', 'text') if isinstance(answer.get(k), str)]
+        elif isinstance(answer, list):
+            out += _flatten(answer)
+    return out
+
+
+def note_user_answers(chat_id: Optional[str], answers) -> None:
+    """Keep what the user chose or typed in the question box of this chat, for user_evidence."""
+    if not chat_id:
+        return
+    now = time.time()
+    kept = [(t, s) for t, s in _answers.get(chat_id, []) if now - t < ANSWER_SECONDS]
+    _answers[chat_id] = [*kept, *[(now, s) for s in _flatten(answers) if s.strip()]][-50:]
+    for key in [k for k, v in _answers.items() if not v or now - v[-1][0] >= ANSWER_SECONDS]:
+        _answers.pop(key, None)
+
+
+def _box_answers(messages: list) -> list[str]:
+    """Answers to the question box kept in the conversation: the outputs of the assistant's ask_user calls."""
+    asked = set()
+    for m in messages:
+        if isinstance(m, dict) and m.get('role') == 'assistant':
+            for call in m.get('tool_calls') or []:
+                if isinstance(call, dict) and (call.get('function') or {}).get('name') == 'ask_user':
+                    asked.add(call.get('id'))
+    texts = []
+    for m in messages:
+        if isinstance(m, dict) and m.get('role') == 'tool' and m.get('tool_call_id') in asked:
+            content = _message_text(m.get('content'))
+            try:
+                texts += _flatten(JSONCodec.loads(content).get('answers'))
+            except Exception:
+                continue
+    return texts
+
+
+async def user_evidence(messages: Optional[list], files: Optional[list] = None,
+                        chat_id: Optional[str] = None) -> Optional[str]:
+    """What the user wrote in this chat (their messages, their answers in the question box) and the text of the files
+    they attached, normalized; None when the conversation is not known (then nothing can be checked against it)."""
     if messages is None:
         return None
     texts = [_message_text(m.get('content')) for m in messages if isinstance(m, dict) and m.get('role') == 'user']
+    texts += _box_answers(messages)
+    now = time.time()
+    texts += [s for t, s in _answers.get(chat_id or '', []) if now - t < ANSWER_SECONDS]
     for entry in files or []:
         try:
             from open_webui.models.files import Files
@@ -817,10 +871,11 @@ async def update_project_work(
         match, error = await _resolve_project(project, __user__.get('id'), __chat_id__)
         if error:
             return error
-        if not in_channel and not named_by_user(match, await user_evidence(__messages__, __files__)):
+        if not in_channel and not named_by_user(match, await user_evidence(__messages__, __files__, __chat_id__)):
             return _answer(error='Chưa lưu gì: người dùng chưa nêu kênh (dự án). Bắt buộc người dùng tự nêu tên kênh; '
-                                 'không tự chọn kênh. Hỏi lại việc này thuộc kênh nào, có thể gợi ý các kênh có việc '
-                                 'cùng tên, rồi chỉ gọi lại khi người dùng đã viết tên kênh.',
+                                 'không tự chọn kênh. Hỏi lại việc này thuộc kênh nào (bằng ask_user với các kênh gợi '
+                                 'ý làm lựa chọn, hoặc hỏi trong câu trả lời), rồi gọi lại khi người dùng đã chọn hay '
+                                 'viết tên kênh.',
                            code='project_not_named',
                            channels_with_item=await _channels_with_item(item or title or '', __user__.get('id'), __chat_id__))
         user = await Users.get_user_by_id(__user__.get('id'))
@@ -973,7 +1028,7 @@ async def update_project_work_batch(
         from open_webui.models.users import Users
 
         user = await Users.get_user_by_id(__user__.get('id'))
-        evidence = None if in_channel else await user_evidence(__messages__, __files__)
+        evidence = None if in_channel else await user_evidence(__messages__, __files__, __chat_id__)
         planned = await batch_edits.plan(rows, user, __user__.get('id'), __chat_id__, evidence)
         counts: dict[str, int] = {}
         for entry in planned:

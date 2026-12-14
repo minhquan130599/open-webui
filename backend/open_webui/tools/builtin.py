@@ -686,6 +686,7 @@ async def ask_user(
     allow_other: bool = True,
     timeout_ms: int = 120_000,
     __event_call__: callable = None,
+    __chat_id__: str = None,
 ) -> str:
     """
     Ask the user clarifying questions before continuing.
@@ -780,6 +781,13 @@ async def ask_user(
             return JSONCodec.dumps({'status': 'error', 'error': output.get('error')}, ensure_ascii=False)
         if output.get('status') == 'cancelled':
             return JSONCodec.dumps({'status': 'cancelled', 'answers': {}}, ensure_ascii=False)
+        try:
+            # What the user chose counts as what they said (e.g. the channel for a work item change, tracker.tools).
+            from open_webui.tracker.tools import note_user_answers
+
+            note_user_answers(__chat_id__, output.get('answers', {}))
+        except Exception:
+            log.debug('ask_user: could not keep the answers', exc_info=True)
 
         return JSONCodec.dumps(
             {

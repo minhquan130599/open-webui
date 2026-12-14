@@ -158,3 +158,26 @@ def test_named_by_user():
     assert tools.named_by_user(channel, asyncio.run(tools.user_evidence(
         [{'role': 'user', 'content': [{'type': 'text', 'text': 'Dự án 1'}, {'type': 'image_url'}]}])))
     assert tools.named_by_user(channel, None)  # conversation unknown: not checked
+
+
+def test_question_box_answer_names_the_channel():
+    channel = SimpleNamespace(id='abc-123', name='dự-án-1')
+    asked = [{'role': 'user', 'content': 'cập nhật đầu việc Thống nhất tài liệu đang làm, vướng mắc chưa chốt tài liệu'}]
+    assert not tools.named_by_user(channel, asyncio.run(tools.user_evidence(asked, chat_id='c1')))
+    # chosen in the box during this reply (kept by ask_user)
+    tools.note_user_answers('c1', {'kenh': {'type': 'option', 'option_index': 0, 'label': 'dự-án-1',
+                                            'description': 'Kênh test02 không có việc này'}})
+    assert tools.named_by_user(channel, asyncio.run(tools.user_evidence(asked, chat_id='c1')))
+    assert not tools.named_by_user(channel, asyncio.run(tools.user_evidence(asked, chat_id='other-chat')))
+    # the description the model wrote is not the user's answer
+    tools.note_user_answers('c2', {'kenh': {'type': 'option', 'label': 'Kênh khác', 'description': 'dự-án-1'}})
+    assert not tools.named_by_user(channel, asyncio.run(tools.user_evidence(asked, chat_id='c2')))
+    # an answer kept in the conversation (the ask_user output of an earlier reply)
+    history = [*asked,
+               {'role': 'assistant', 'content': '', 'tool_calls': [{'id': 't1', 'function': {'name': 'ask_user'}}]},
+               {'role': 'tool', 'tool_call_id': 't1',
+                'content': '{"status": "answered", "answers": {"kenh": {"type": "other", "text": "Dự án 1"}}}'}]
+    assert tools.named_by_user(channel, asyncio.run(tools.user_evidence(history, chat_id='c3')))
+    # another tool's output is not the user's answer
+    history[-2]['tool_calls'][0]['function']['name'] = 'list_my_projects'
+    assert not tools.named_by_user(channel, asyncio.run(tools.user_evidence(history, chat_id='c3')))
