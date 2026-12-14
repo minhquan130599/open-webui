@@ -13,9 +13,10 @@ def _int_env(name: str, default: int, minimum: int = 1) -> int:
 
 
 ENABLE_PROJECT_TRACKER = _bool_env('ENABLE_PROJECT_TRACKER', False)
-# Private-chat/Telegram mutations are paused until the workflow has been fully validated.
+# The assistant changing work items from a private chat (or the Telegram bot): one item (update_project_work) or a
+# list the user sent (update_project_work_batch). Every row must name its channel; the user's own rights apply.
 # Read-only project tools and edits made through the channel UI are independent of this switch.
-TRACKER_ENABLE_CHAT_EDITS = _bool_env('TRACKER_ENABLE_CHAT_EDITS', False)
+TRACKER_ENABLE_CHAT_EDITS = _bool_env('TRACKER_ENABLE_CHAT_EDITS', True)
 # The assistant changing work items when asked inside the channel (tracker.tools.update_project_work): the asking
 # message is tagged with what was saved, so the tracker reading it does not write the same change again.
 TRACKER_ENABLE_CHANNEL_EDITS = _bool_env('TRACKER_ENABLE_CHANNEL_EDITS', True)

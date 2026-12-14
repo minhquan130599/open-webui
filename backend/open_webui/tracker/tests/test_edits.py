@@ -289,8 +289,8 @@ async def test_disabled_chat_edits_block_even_confirmed_direct_calls(monkeypatch
     resolve.assert_not_awaited()
 
 
-@pytest.mark.parametrize('setting,enabled', [(None, False), ('false', False), ('true', True)])
-def test_chat_edits_switch_defaults_to_disabled(monkeypatch, setting, enabled):
+@pytest.mark.parametrize('setting,enabled', [(None, True), ('false', False), ('true', True)])
+def test_chat_edits_switch_defaults_to_enabled(monkeypatch, setting, enabled):
     import runpy
 
     from open_webui.tracker import config
