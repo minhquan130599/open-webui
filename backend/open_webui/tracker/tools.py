@@ -13,7 +13,7 @@ from fastapi import Request
 from open_webui.models.channels import Channels
 from open_webui.tracker.models import Trackers
 from open_webui.tracker.prompts import format_time
-from open_webui.tracker.schema import load_state, normalize_key
+from open_webui.tracker.schema import WorkItem, load_state, normalize_key
 from open_webui.tracker.service import TZ, build_channel_context
 from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX
 from open_webui.utils.json_codec import JSONCodec
@@ -599,8 +599,6 @@ async def export_project_report(
 
 
 WRITE_ACTIONS = {'update': 'sua', 'add': 'them', 'close': 'dong', 'cancel': 'huy', 'delete': 'xoa', 'reopen': 'mo_lai'}
-# Shown first, done when the user says yes: hard to undo, or (add) the project and values are the model's reading.
-CONFIRM_ACTIONS = ('them', 'dong', 'huy', 'xoa')
 STATUS_IN = {'todo': 'chua_bat_dau', 'doing': 'dang_lam', 'blocked': 'bi_chan', 'paused': 'tam_dung', 'done': 'hoan_thanh'}
 
 
@@ -681,6 +679,63 @@ def _box_answers(messages: list) -> list[str]:
     return texts
 
 
+IMAGES_READ = 5
+_image_texts: dict[str, str] = {}
+
+
+async def _image_text(key: str, load) -> str:
+    """The text in an image the user sent (the vision model copies it, extract.IMAGE_TEXT_PROMPT), kept per process.
+    load: returns the image as a data URI."""
+    if key in _image_texts:
+        return _image_texts[key]
+    from open_webui.tracker import extract, llm
+
+    try:
+        text = await llm.generate_text(
+            [{'role': 'user', 'content': [{'type': 'text', 'text': extract.IMAGE_TEXT_PROMPT},
+                                          {'type': 'image_url', 'image_url': {'url': await load()}}]}],
+            max_tokens=3000, purpose='tracker_extract')
+    except Exception as error:
+        log.warning('Tracker: no text read from an image of the chat (%s)', error)
+        return ''
+    text = '' if '(không có chữ)' in (text or '')[:30] else (text or '')
+    if len(_image_texts) > 200:
+        _image_texts.clear()
+    _image_texts[key] = text
+    return text
+
+
+async def _file_image(file_id: str) -> str:
+    import asyncio
+
+    from open_webui.models.files import Files
+    from open_webui.tracker import media
+
+    row = await Files.get_file_by_id(file_id)
+    data = await asyncio.to_thread(media._read_file_bytes, row.path)
+    return await asyncio.to_thread(media.downscale_image, data, 1600)
+
+
+def _uri_image(uri: str):
+    async def load() -> str:
+        import asyncio
+        import base64
+
+        from open_webui.tracker import media
+
+        data = base64.b64decode(uri.split(',', 1)[1])
+        return await asyncio.to_thread(media.downscale_image, data, 1600)
+
+    return load
+
+
+def _file_id_of(url: str) -> Optional[str]:
+    marker = '/api/v1/files/'
+    if marker not in (url or ''):
+        return None
+    return url.split(marker, 1)[1].split('/', 1)[0].split('?', 1)[0] or None
+
+
 async def user_evidence(messages: Optional[list], files: Optional[list] = None,
                         chat_id: Optional[str] = None) -> Optional[str]:
     """What the user wrote in this chat (their messages, their answers in the question box) and the text of the files
@@ -691,17 +746,51 @@ async def user_evidence(messages: Optional[list], files: Optional[list] = None,
     texts += _box_answers(messages)
     now = time.time()
     texts += [s for t, s in _answers.get(chat_id or '', []) if now - t < ANSWER_SECONDS]
+    # Files the user attached: the text read from them (Excel, Word, PDF...); an image's text is copied by the vision
+    # model. Images sent inside the user's messages too.
+    from open_webui.models.files import Files
+
+    images = 0
+    seen: set[str] = set()
     for entry in files or []:
         try:
-            from open_webui.models.files import Files
-
-            file_id = (entry.get('file') or {}).get('id') or entry.get('id') if isinstance(entry, dict) else None
-            row = await Files.get_file_by_id(file_id) if file_id else None
-            if row is not None:
-                texts.append(str((row.data or {}).get('content') or ''))
-                texts.append(row.filename or '')
+            file_id = ((entry.get('file') or {}).get('id') or entry.get('id') or _file_id_of(entry.get('url') or '')
+                       if isinstance(entry, dict) else None)
+            if not file_id or file_id in seen:
+                continue
+            seen.add(file_id)
+            row = await Files.get_file_by_id(file_id)
+            if row is None:
+                continue
+            content = str((row.data or {}).get('content') or '')
+            texts += [content, row.filename or '']
+            kind = str((row.meta or {}).get('content_type') or '')
+            if not content.strip() and kind.startswith('image/') and images < IMAGES_READ:
+                images += 1
+                texts.append(await _image_text(f'file:{file_id}', lambda fid=file_id: _file_image(fid)))
         except Exception:
             log.debug('Tracker: could not read attached file for the channel check', exc_info=True)
+    for m in messages:
+        if not (isinstance(m, dict) and m.get('role') == 'user' and isinstance(m.get('content'), list)):
+            continue
+        for part in m['content']:
+            url = ((part.get('image_url') or {}).get('url') or '') if isinstance(part, dict) else ''
+            if not url or images >= IMAGES_READ:
+                continue
+            try:
+                file_id = _file_id_of(url)
+                if file_id and file_id not in seen:
+                    seen.add(file_id)
+                    images += 1
+                    texts.append(await _image_text(f'file:{file_id}', lambda fid=file_id: _file_image(fid)))
+                elif url.startswith('data:image/'):
+                    import hashlib
+
+                    images += 1
+                    key = 'uri:' + hashlib.sha1(url.encode()).hexdigest()
+                    texts.append(await _image_text(key, _uri_image(url)))
+            except Exception:
+                log.debug('Tracker: could not read an image of the chat for the channel check', exc_info=True)
     raw = '\n'.join(texts)
     return f' {normalize_key(raw)} ' + raw
 
@@ -742,19 +831,22 @@ async def _archive_many(match, state, user, kind: str, refs: list[str], confirm:
     refs = [str(r).strip() for r in refs or [] if str(r or '').strip()]
     if len(refs) > MANY_ITEMS:
         return _answer(error=f'Tối đa {MANY_ITEMS} việc mỗi lần; chia làm nhiều lần.')
-    pool = [{'id': i.id, 'ten': i.ten} for i in state.hang_muc]
+    from open_webui.tracker import batch_edits
+
     chosen, missing, unclear = {}, [], []
     for ref in refs:
-        found = _find_items(ref, pool)
-        if not found:
-            missing.append(ref)
-        elif len(found) > 1:
-            unclear.append({'tham_chieu': ref, 'ung_vien': found[:5]})
+        found = batch_edits.exact_items(ref, state.hang_muc)
+        if len(found) == 1:
+            chosen[found[0].id] = {'id': found[0].id, 'ten': found[0].ten}
+            continue
+        near = found or await batch_edits.similar_items(ref, state.hang_muc)
+        if near:
+            unclear.append({'tham_chieu': ref, 'ung_vien': [batch_edits._brief(i) for i in near[:batch_edits.CANDIDATES]]})
         else:
-            chosen[found[0]['id']] = found[0]
+            missing.append(ref)
     if missing or unclear:
-        return _answer(error='Chưa lưu gì. Có việc không tìm thấy hoặc khớp nhiều việc trong dự án ' + match.name
-                       + '; xem lại bằng get_project_status rồi gọi lại với id.',
+        return _answer(error='Chưa lưu gì. Có việc không tên đúng như vậy trong dự án ' + match.name
+                       + ': hỏi người dùng chọn trong ung_vien (hoặc bỏ việc không tìm thấy) rồi gọi lại với id.',
                        not_found=missing, ambiguous=unclear)
     if not chosen:
         return _answer(error='Không có việc nào để làm.')
@@ -796,6 +888,7 @@ async def update_project_work(
     blocker: Optional[str] = None,
     owners: Optional[list[str]] = None,
     confirm: bool = False,
+    force_new: bool = False,
     __request__: Request = None,
     __user__: dict = None,
     __chat_id__: str = None,
@@ -815,14 +908,16 @@ async def update_project_work(
     can fit several channels), ask them first, listing the matching projects from list_my_projects; never choose one
     yourself. Find the item with get_project_status and pass its exact name (or id) as item.
 
-    update (a new due date, status, progress, blocker, owners or title) has no confirmation step: once the user has
-    named the project (in a message or a question-box answer) and the item is found, call it at once and report what
-    was saved; never ask "xác nhận nhé?" yourself first, the user's request is the confirmation.
-    add / close / cancel / delete are done in two steps: call once without confirm, show the user the preview (which
-    project, which item, the values), and call again with confirm=true only after the user agrees. To close, cancel or
-    delete several items at once ("hủy 10 việc quá hạn"), pass them all in items (exact names or ids from
-    get_project_status) in one call: one preview, one confirmation, one change; call again with the same items and
-    confirm=true. When a value
+    One item (update, add, close, cancel, delete, reopen) has no confirmation step: once the user has named the
+    project (in a message or a question-box answer), call it at once with the item's exact name or id and report what
+    was saved; never ask "xác nhận nhé?" yourself first, the user's request is the confirmation. Code changes the item
+    only when it is named exactly; otherwise nothing is saved and the answer lists candidates (the closest items of
+    that project): ask the user which one (ask_user with them as options) and call again with its id. add creates the
+    item and says it is new; when the project already has an item of that name, ask whether to update it or to add
+    anyway (force_new=true). Closed, cancelled or deleted by mistake: reopen.
+    To close, cancel or delete several items at once ("hủy 10 việc quá hạn"), pass them all in items (exact names or
+    ids from get_project_status) in one call: one preview, one confirmation, one change; call again with the same
+    items and confirm=true. When a value
     cannot be applied (an owner not found among the channel's members, an item not found), nothing is saved: tell the
     user and ask, never save the rest without it. Never guess a value the user did not give.
 
@@ -837,7 +932,8 @@ async def update_project_work(
     :param progress: Progress 0-100
     :param blocker: What the work waits on (empty string clears it)
     :param owners: Names of the channel members who do it (replaces the owners)
-    :param confirm: true only after the user agreed to the preview (add / close / cancel / delete)
+    :param confirm: true only after the user agreed to the preview of several items (items)
+    :param force_new: add even though the project has an item of that name (the user said it is new)
     :return: What was changed, or what is still needed
     """
     from open_webui.tracker.config import TRACKER_ENABLE_CHANNEL_EDITS, TRACKER_ENABLE_CHAT_EDITS
@@ -904,40 +1000,47 @@ async def update_project_work(
                                members=[p.name for p in people][:40])
             fields.update(await edits.owner_fields(match.id, ids))
 
+        from open_webui.tracker import batch_edits
+
         if kind == 'them':
             if not fields.get('ten'):
                 return _answer(error='Cần tên việc (title) để thêm.')
             if not await edits.can_edit(match, user, 'them', None, fields):
                 return _answer(error='Người dùng không có quyền thêm việc trong kênh này.')
+            same = batch_edits.exact_items(fields['ten'], state.hang_muc)
+            if same and not force_new:
+                # Same rule as a list: a "new" item that already exists is asked about, never added twice.
+                return _answer(needs_choice=True, project=match.name,
+                               error=f'Chưa lưu gì: kênh {match.name} đã có việc cùng tên. Hỏi người dùng: cập nhật việc '
+                                     'đó (gọi lại action update với item = id) hay vẫn tạo việc mới (force_new=true).',
+                               candidates=[batch_edits._brief(i) for i in same[:batch_edits.CANDIDATES]])
             key = f'them:{normalize_key(fields["ten"])}'
-            if not confirm:
-                values = '; '.join(f'{edits.LABELS[f]}: {edits._shown(f, v)}' for f, v in fields.items()
-                                   if f in edits.LABELS and f != 'ten' and v not in (None, '', []))
-                await tag(key, 'cho_xac_nhan', f'thêm việc «{fields["ten"]}»' + (f' ({values})' if values else ''))
-                return _answer(needs_confirmation=True,
-                               preview=f'Sẽ thêm việc «{fields["ten"]}» vào dự án {match.name}'
-                                       + (f' ({values})' if values else '') + '.',
-                               note='Hỏi người dùng xác nhận đúng dự án và các giá trị; chỉ khi họ đồng ý mới gọi lại '
-                                    'với confirm=true.')
             edit = await edits.add_item(match.id, fields, user=user, via='chat', chat_id=__chat_id__)
             await tag(key, 'da_luu', edits.describe(edit))
-            return _answer(ok=True, project=match.name, done=edits.describe(edit), item_id=edit['item_id'],
-                           note='Đã lưu và thông báo trong kênh.')
+            return _answer(ok=True, project=match.name, done='tạo mới: ' + edits.describe(edit), item_id=edit['item_id'],
+                           note='Đã tạo việc mới và thông báo trong kênh.')
 
         if items and kind in ('dong', 'huy', 'xoa'):
             return await _archive_many(match, state, user, kind, items, confirm, tag, __chat_id__)
 
         if kind == 'mo_lai':
-            pool = [{'id': e.get('id'), 'ten': e.get('ten')} for e in (row.archive if row else None) or []]
+            pool = [WorkItem.model_validate({**e, 'ten': e.get('ten') or '?'}) for e in (row.archive if row else None) or []
+                    if e.get('id')]
         else:
-            pool = [{'id': i.id, 'ten': i.ten} for i in state.hang_muc]
-        found = _find_items(item or '', pool)
-        if not found:
+            pool = state.hang_muc
+        # Same rule as a list: the item named exactly (its id, its exact name) is changed at once; otherwise nothing
+        # is saved and the user chooses among the closest items of this channel.
+        exact = batch_edits.exact_items(item or '', pool)
+        if len(exact) != 1:
+            near = exact or await batch_edits.similar_items(item or '', pool)
             where = 'các việc đã đóng' if kind == 'mo_lai' else 'tiến độ'
-            return _answer(error=f'Không có việc "{item}" trong {where} của dự án {match.name}. Xem lại bằng get_project_status.')
-        if len(found) > 1:
-            return _answer(error='Nhiều việc khớp, hỏi người dùng chọn một rồi gọi lại với id.', candidates=found[:10])
-        target = found[0]
+            return _answer(needs_choice=True, project=match.name,
+                           error=(f'Chưa lưu gì: {"nhiều việc cùng tên" if exact else "không có việc tên đúng như vậy"} '
+                                  f'trong {where} của dự án {match.name}. Hỏi người dùng chọn việc nào trong candidates '
+                                  '(bằng ask_user hoặc trong câu trả lời) rồi gọi lại với item = id đã chọn'
+                                  + ('' if kind == 'mo_lai' else '; hoặc đó là việc mới (action add)') + '.'),
+                           candidates=[batch_edits._brief(i) for i in near[:batch_edits.CANDIDATES]])
+        target = {'id': exact[0].id, 'ten': exact[0].ten}
         target_item = next((i for i in state.hang_muc if i.id == target['id']), None)
         if not await edits.can_edit(match, user, kind, target_item, fields if kind == 'sua' else None):
             return _answer(error='Người dùng không có quyền làm thay đổi này trong kênh này.')
@@ -951,11 +1054,6 @@ async def update_project_work(
             await tag(f'sua:{target["id"]}', 'da_luu', edits.describe(edit))
             return _answer(ok=True, project=match.name, done=edits.describe(edit), note='Đã lưu và thông báo trong kênh.')
         key = f'{kind}:{target["id"]}'
-        if kind in CONFIRM_ACTIONS and not confirm:
-            word = {'dong': 'đóng (coi như hoàn thành)', 'huy': 'hủy', 'xoa': 'xóa (không phải việc thật, bỏ khỏi báo cáo)'}[kind]
-            await tag(key, 'cho_xac_nhan', f'{word} việc «{target["ten"]}»')
-            return _answer(needs_confirmation=True, preview=f'Sẽ {word} việc «{target["ten"]}» trong dự án {match.name}.',
-                           note='Hỏi người dùng xác nhận; chỉ khi họ đồng ý mới gọi lại với confirm=true.')
         if kind == 'mo_lai':
             edit = await edits.reopen(match.id, target['id'], user=user, via='chat', chat_id=__chat_id__)
             done = [edit] if edit else []
@@ -964,7 +1062,8 @@ async def update_project_work(
         if not done:
             return _answer(error='Không làm được (việc có thể vừa được người khác thay đổi).')
         await tag(key, 'da_luu', edits.describe(done[0]))
-        return _answer(ok=True, project=match.name, done=edits.describe(done[0]), note='Đã lưu và thông báo trong kênh.')
+        return _answer(ok=True, project=match.name, done=edits.describe(done[0]),
+                       note='Đã lưu và thông báo trong kênh; mở lại được từ các việc đã đóng nếu nhầm.')
     except edits.EditError as e:
         return _answer(error=str(e))
     except Exception as e:
@@ -983,8 +1082,8 @@ async def update_project_work_batch(
     __files__: list = None,
 ) -> str:
     """
-    Apply many work item changes at once, when the user sends a list of updates (an Excel or CSV file, a pasted
-    table) or asks for several changes together. Read every row and pass them all in ONE call (at most 200 rows);
+    Apply many work item changes at once, when the user sends a list of updates (an Excel or CSV file, a Word or PDF
+    document, a photo or screenshot of a list, a pasted table) or asks for several changes together. Read every row and pass them all in ONE call (at most 200 rows);
     never call update_project_work once per row.
 
     Each change is an object:

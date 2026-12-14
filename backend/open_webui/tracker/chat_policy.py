@@ -19,8 +19,8 @@ def project_work_chat_policy(chat_id: str | None, *, tracker_enabled: bool, chat
             'Ngữ cảnh thực tế: lượt này đang ở TRONG KÊNH. Tracker tự đọc tin nhắn trong kênh (báo cáo, giao việc) '
             'để cập nhật tiến độ bất đồng bộ. Khi người dùng nhờ sửa một đầu việc cụ thể (đổi hạn, người, trạng '
             'thái, tiến độ, vướng mắc, tên), thêm, đóng, hủy, xóa hay mở lại đầu việc, hãy dùng update_project_work '
-            '(tìm đúng việc bằng get_project_status trước; thêm/đóng/hủy/xóa phải hỏi xác nhận rồi mới gọi lại với '
-            'confirm=true; đóng/hủy/xóa nhiều việc một lúc thì truyền tất cả vào items trong một lần gọi, hỏi xác nhận một lần; danh sách cập nhật nhiều việc (file Excel/CSV, bảng dán vào) thì dùng update_project_work_batch: đọc mọi dòng, gọi một lần lấy kế hoạch, hỏi xác nhận một lần rồi gọi lại với confirm=true). Sửa một việc (đổi hạn, người, trạng thái, tiến độ, vướng mắc, tên) không có bước xác nhận: khi người dùng đã nêu kênh (trong tin hoặc chọn trong hộp hỏi) và việc tìm thấy, gọi update_project_work ngay, không tự hỏi lại “xác nhận nhé?”; chỉ thêm/đóng/hủy/xóa và cập nhật theo danh sách mới hỏi xác nhận, theo kết quả xem trước của tool. Quyền của chính người hỏi được kiểm tra trong tool; tool báo không có quyền thì nói rõ '
+            '(tìm đúng việc bằng get_project_status trước; '
+            'đóng/hủy/xóa nhiều việc một lúc thì truyền tất cả vào items trong một lần gọi, hỏi xác nhận một lần; danh sách cập nhật nhiều việc (file Excel/CSV, Word, PDF, ảnh, bảng dán vào) thì dùng update_project_work_batch: đọc mọi dòng, gọi một lần lấy kế hoạch, hỏi xác nhận một lần rồi gọi lại với confirm=true). Một việc (sửa, thêm, đóng, hủy, xóa, mở lại) không có bước xác nhận: khi người dùng đã nêu kênh (trong tin hoặc chọn trong hộp hỏi), gọi update_project_work ngay với đúng tên hoặc id việc, không tự hỏi lại “xác nhận nhé?”; tool trả candidates (không có việc tên đúng như vậy, hoặc thêm việc trùng tên) thì hỏi người dùng chọn rồi gọi lại. Chỉ nhiều việc một lúc (items) và danh sách (file Excel, Word, PDF, ảnh, bảng dán vào: update_project_work_batch) mới xem trước và hỏi xác nhận một lần. Quyền của chính người hỏi được kiểm tra trong tool; tool báo không có quyền thì nói rõ '
             'như vậy. Chỉ nói đã lưu/đã cập nhật khi tool trả kết quả thành công; xem trước, chờ xác nhận hay lỗi '
             'không phải thành công. Khi người dùng chỉ báo cáo hay giao việc mà không nhờ sửa bảng, không cần gọi '
             'tool: chỉ xác nhận đã nhận nội dung, không khẳng định đã lưu.'
@@ -49,11 +49,11 @@ def project_work_chat_policy(chat_id: str | None, *, tracker_enabled: bool, chat
     else:
         context = (
             'Ngữ cảnh thực tế: lượt này là CHAT NGOÀI KÊNH. Tin nhắn ở đây không tự đi vào tracker của kênh. '
-            'Danh sách cập nhật nhiều việc (file Excel/CSV, bảng dán vào) thì dùng update_project_work_batch một lần cho cả '
+            'Danh sách cập nhật nhiều việc (file Excel/CSV, Word, PDF, ảnh chụp, bảng dán vào) thì dùng update_project_work_batch một lần cho cả '
             'danh sách: mỗi dòng bắt buộc có kênh (dự án), dòng không có kênh không được cập nhật. '
             'Kênh phải do người dùng tự nêu (trong tin hoặc file); không tự chọn kênh, kể cả khi chỉ một kênh có việc '
             'cùng tên: hỏi lại người dùng. '
-            'Sửa một việc (đổi hạn, người, trạng thái, tiến độ, vướng mắc, tên) không có bước xác nhận: khi người dùng đã nêu kênh (trong tin hoặc chọn trong hộp hỏi) và việc tìm thấy, gọi update_project_work ngay, không tự hỏi lại “xác nhận nhé?”; chỉ thêm/đóng/hủy/xóa và cập nhật theo danh sách mới hỏi xác nhận, theo kết quả xem trước của tool. '
+            'Một việc (sửa, thêm, đóng, hủy, xóa, mở lại) không có bước xác nhận: khi người dùng đã nêu kênh (trong tin hoặc chọn trong hộp hỏi), gọi update_project_work ngay với đúng tên hoặc id việc, không tự hỏi lại “xác nhận nhé?”; tool trả candidates (không có việc tên đúng như vậy, hoặc thêm việc trùng tên) thì hỏi người dùng chọn rồi gọi lại. Chỉ nhiều việc một lúc (items) và danh sách (file Excel, Word, PDF, ảnh, bảng dán vào: update_project_work_batch) mới xem trước và hỏi xác nhận một lần. '
             'Chỉ được nói đã lưu/cập nhật đầu việc khi update_project_work thực sự được cung cấp, được gọi '
             'và trả kết quả thành công; xem trước, chờ xác nhận hoặc lỗi không phải thành công.'
         )

@@ -181,3 +181,76 @@ def test_question_box_answer_names_the_channel():
     # another tool's output is not the user's answer
     history[-2]['tool_calls'][0]['function']['name'] = 'list_my_projects'
     assert not tools.named_by_user(channel, asyncio.run(tools.user_evidence(history, chat_id='c3')))
+
+
+@pytest.fixture
+def single(fake, monkeypatch):
+    from open_webui.models.users import Users
+    from open_webui.tracker import config
+
+    monkeypatch.setattr(config, 'TRACKER_ENABLE_CHAT_EDITS', True)
+
+    async def get_user(user_id):
+        return SimpleNamespace(id=user_id, name='U', role='user')
+
+    async def owner_fields(channel_id, ids):
+        return {}
+
+    monkeypatch.setattr(Users, 'get_user_by_id', get_user)
+    monkeypatch.setattr(edits, 'owner_fields', owner_fields)
+    return fake
+
+
+def _call(**kw):
+    said = kw.pop('said', 'kênh Dự án Hà Tĩnh: ' + str(kw.get('item') or kw.get('title')))
+    return json.loads(asyncio.run(tools.update_project_work(
+        __user__={'id': 'u'}, __chat_id__='chat-1', __messages__=[{'role': 'user', 'content': said}], **kw)))
+
+
+def test_one_item_named_exactly_is_done_at_once(single):
+    for action, kind in (('cancel', 'huy'), ('close', 'dong'), ('delete', 'xoa')):
+        single.clear()
+        done = _call(project='Dự án Hà Tĩnh', action=action, item='nhận hàng đợt 2')
+        assert done['ok'] and (kind, 'ch-a', ['a2']) in single  # no preview, no confirm
+    single.clear()
+    assert _call(project='Dự án Hà Tĩnh', action='update', item='a1', due='2026-12-20')['ok']
+    assert single[0][:3] == ('sua', 'ch-a', 'a1')
+
+
+def test_one_item_not_named_exactly_is_chosen_first(single):
+    near = _call(project='Dự án Hà Tĩnh', action='cancel', item='Lắp đặt điểm đợt 1')
+    assert near['needs_choice'] and near['candidates'][0]['id'] == 'a1' and not single
+
+
+def test_add_is_new_unless_the_name_exists(single):
+    added = _call(project='Dự án Hà Tĩnh', action='add', title='Bàn giao HCC', due='2026-12-20')
+    assert added['ok'] and added['done'].startswith('tạo mới') and ('them', 'ch-a', 'Bàn giao HCC') in single
+    single.clear()
+    same = _call(project='Dự án Hà Tĩnh', action='add', title='chốt biên bản nghiệm thu')
+    assert same['needs_choice'] and same['candidates'][0]['id'] == 'a3' and not single
+    assert _call(project='Dự án Hà Tĩnh', action='add', title='chốt biên bản nghiệm thu', force_new=True)['ok']
+
+
+def test_channel_not_named_saves_nothing(single):
+    out = _call(project='Dự án Hà Tĩnh', action='cancel', item='Nhận hàng đợt 2', said='hủy việc Nhận hàng đợt 2')
+    assert out['code'] == 'project_not_named' and not single
+
+
+def test_text_in_an_image_names_the_channel(monkeypatch):
+    from open_webui.tracker import llm
+
+    async def copy_text(messages, **kw):
+        return 'KẾ HOẠCH TUẦN | Kênh: Dự án 1 | Việc A xong'
+
+    monkeypatch.setattr(llm, 'generate_text', copy_text)
+    tools._image_texts.clear()
+    channel = SimpleNamespace(id='abc-123', name='dự-án-1')
+    photo = [{'role': 'user', 'content': [{'type': 'text', 'text': 'cập nhật theo ảnh này'},
+                                          {'type': 'image_url', 'image_url': {'url': 'data:image/png;base64,AAAA'}}]}]
+    monkeypatch.setattr(tools, '_uri_image', lambda uri: (lambda: _done('data:image/jpeg;base64,x')))
+    assert tools.named_by_user(channel, asyncio.run(tools.user_evidence(photo)))
+    assert not tools.named_by_user(SimpleNamespace(id='z', name='test02'), asyncio.run(tools.user_evidence(photo)))
+
+
+async def _done(value):
+    return value

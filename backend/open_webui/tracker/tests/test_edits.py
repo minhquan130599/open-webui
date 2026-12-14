@@ -248,25 +248,26 @@ async def test_the_ai_changes_work_from_the_main_chat(owner, monkeypatch):
     log = await edits.history(channel.id)
     assert (log[-1]['via'], log[-1]['chat_id']) == ('chat', 'chat-1')
 
-    assert 'error' in await call(action='update', item='Việc không có', progress=10)
-    in_channel = json.loads(await update_project_work(project=channel.id, action='add', title='X', confirm=True,
+    # Not named exactly: nothing saved, the closest items are offered to choose from.
+    unknown = await call(action='update', item='Việc không có', progress=10)
+    assert unknown['needs_choice'] and 'Chưa lưu gì' in unknown['error']
+    monkeypatch.setattr(config, 'TRACKER_ENABLE_CHANNEL_EDITS', False)
+    in_channel = json.loads(await update_project_work(project=channel.id, action='add', title='X',
                                                       __user__=me, __chat_id__=f'channel:{channel.id}'))
     assert 'Trong kênh' in in_channel['error'] and 'X' not in await _items(channel.id)
     assert 'error' in await call(action='update', item='Việc A', owners=['Người Lạ'])
-    preview = await call(action='delete', item='Báo cáo tuần')
-    assert preview['needs_confirmation'] and 'Báo cáo tuần' in preview['preview']
-    assert 'Báo cáo tuần' in await _items(channel.id)  # nothing done before the user agrees
-    assert (await call(action='delete', item='Báo cáo tuần', confirm=True))['ok']
+    # One item named exactly: done at once, no confirmation step.
+    assert (await call(action='delete', item='Báo cáo tuần'))['ok']
     row = await Trackers.get_state(channel.id)
     assert [(e['ten'], e['archive_kind']) for e in row.archive] == [('Báo cáo tuần', 'xoa')]
-    preview = await call(action='add', title='Gửi hợp đồng', due='2026-12-30', status='doing')
-    assert preview['needs_confirmation'] and 'Gửi hợp đồng' not in await _items(channel.id)
-    assert preview['preview'] == f'Sẽ thêm việc «Gửi hợp đồng» vào dự án {channel.name} (hạn: 30/12/2026; trạng thái: đang làm).'
-    missing = await call(action='add', title='Gửi hợp đồng', owners=['Người Lạ'], confirm=True)
+    missing = await call(action='add', title='Gửi hợp đồng', owners=['Người Lạ'])
     assert 'Chưa lưu gì' in missing['error'] and 'Lan' in missing['members']
     assert 'Gửi hợp đồng' not in await _items(channel.id)  # nothing saved without the owner asked for
-    added = await call(action='add', title='Gửi hợp đồng', due='2026-12-30', confirm=True)
-    assert added['ok'] and (await _items(channel.id))['Gửi hợp đồng']['han'] == '2026-12-30'
+    added = await call(action='add', title='Gửi hợp đồng', due='2026-12-30', status='doing')
+    assert added['ok'] and added['done'].startswith('tạo mới') and (await _items(channel.id))['Gửi hợp đồng']['han'] == '2026-12-30'
+    again = await call(action='add', title='gửi hợp đồng')  # the same name: asked, never added twice
+    assert again['needs_choice'] and again['candidates'][0]['ten'] == 'Gửi hợp đồng'
+    assert (await call(action='add', title='gửi hợp đồng', force_new=True))['ok']
 
 
 @pytest.mark.asyncio(loop_scope='module')
