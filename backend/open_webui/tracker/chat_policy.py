@@ -51,6 +51,8 @@ def project_work_chat_policy(chat_id: str | None, *, tracker_enabled: bool, chat
             'Ngữ cảnh thực tế: lượt này là CHAT NGOÀI KÊNH. Tin nhắn ở đây không tự đi vào tracker của kênh. '
             'Danh sách cập nhật nhiều việc (file Excel/CSV, bảng dán vào) thì dùng update_project_work_batch một lần cho cả '
             'danh sách: mỗi dòng bắt buộc có kênh (dự án), dòng không có kênh không được cập nhật. '
+            'Kênh phải do người dùng tự nêu (trong tin hoặc file); không tự chọn kênh, kể cả khi chỉ một kênh có việc '
+            'cùng tên: hỏi lại người dùng. '
             'Chỉ được nói đã lưu/cập nhật đầu việc khi update_project_work thực sự được cung cấp, được gọi '
             'và trả kết quả thành công; xem trước, chờ xác nhận hoặc lỗi không phải thành công.'
         )

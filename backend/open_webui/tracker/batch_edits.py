@@ -3,7 +3,7 @@
 The assistant reads the list and passes every row in one call (tracker.tools.update_project_work_batch). Code then
 sorts each row, by exact values only:
 
-- 'bo_qua'   not saved: no project (channel) given, a project the user cannot see or that names several channels,
+- 'bo_qua'   not saved: no project (channel) given or one the user did not write (in their messages or files), a project the user cannot see or that names several channels,
              in a channel chat a project other than this channel, a value that is not valid, an owner who is not a
              member, nothing to change, no right to make the change (edits.can_edit);
 - 'cap_nhat' the item is named exactly (its id, or its exact name in that project): changed as the row says
@@ -105,11 +105,12 @@ async def _owners(channel, names: list) -> tuple[dict, list[str]]:
     return await edits.owner_fields(channel.id, ids), []
 
 
-async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str]) -> list[dict]:
-    """Each row with its outcome ('cap_nhat' | 'tao_moi' | 'can_chon' | 'bo_qua') and what is needed to save it."""
+async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evidence: Optional[str] = None) -> list[dict]:
+    """Each row with its outcome ('cap_nhat' | 'tao_moi' | 'can_chon' | 'bo_qua') and what is needed to save it.
+    evidence: what the user wrote and the files they sent (tools.user_evidence); a channel not in it is not saved."""
     from open_webui.tracker import edits
     from open_webui.tracker.models import Trackers
-    from open_webui.tracker.tools import _accessible_channels, _resolve_project
+    from open_webui.tracker.tools import _accessible_channels, _resolve_project, named_by_user
     from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX
 
     in_channel = str(chat_id or '').startswith(CHANNEL_CHAT_ID_PREFIX)
@@ -139,6 +140,9 @@ async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str]) -> 
                 channel, error = await _resolve_project(project, user_id, chat_id)
                 channels[project] = (channel, error)
             channel, error = channels[project]
+            if channel is not None and not named_by_user(channel, evidence):
+                skip(f'Kênh "{channel.name}" không có trong tin nhắn hay file của người dùng: người dùng phải tự nêu kênh.')
+                continue
             if channel is None:
                 data = json.loads(error) if error else {}
                 skip(f'Không xác định được kênh "{project}"' + (': khớp nhiều kênh' if data.get('candidates') else ': không tìm thấy'),

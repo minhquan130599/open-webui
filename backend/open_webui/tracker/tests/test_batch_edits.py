@@ -132,3 +132,29 @@ def test_in_a_channel_rows_of_other_channels_are_not_saved(fake):
 def test_same_rows_same_key():
     assert batch_edits.key_of(ROWS) == batch_edits.key_of([dict(r) for r in ROWS])
     assert batch_edits.key_of(ROWS) != batch_edits.key_of(ROWS[:3])
+
+
+def test_channel_must_be_named_by_the_user(fake):
+    # The model filled "Dự án Nghệ An" itself: the user's messages and files only name Hà Tĩnh.
+    evidence = asyncio.run(tools.user_evidence(
+        [{'role': 'user', 'content': 'Cập nhật theo file cho dự án hà tĩnh'},
+         {'role': 'assistant', 'content': 'Dự án Nghệ An cũng có việc này'}]))
+    rows = [{'project': 'Dự án Hà Tĩnh', 'item': 'Lắp đặt 42 điểm', 'due': '2026-12-15'},
+            {'project': 'Dự án Nghệ An', 'item': 'Khảo sát hiện trạng', 'status': 'done'}]
+    planned = asyncio.run(batch_edits.plan(rows, None, 'u', None, evidence))
+    assert [e['ket_qua'] for e in planned] == ['cap_nhat', 'bo_qua']
+    assert 'phải tự nêu kênh' in planned[1]['ly_do']
+
+
+def test_named_by_user():
+    channel = SimpleNamespace(id='abc-123', name='dự-án-1')
+    said = lambda *texts: asyncio.run(tools.user_evidence([{'role': 'user', 'content': t} for t in texts]))  # noqa: E731
+    assert tools.named_by_user(channel, said('kênh Dự án 1: việc A xong'))
+    assert tools.named_by_user(channel, said('việc A xong', 'à, ở dự-án-1 nhé'))
+    assert tools.named_by_user(channel, said('kênh abc-123'))
+    assert not tools.named_by_user(channel, said('cập nhật đầu việc Thống nhất tài liệu đã hoàn thành'))
+    assert not tools.named_by_user(channel, said('dự án 12 xong'))  # another channel's name is not this one
+    # parts of a message (text + image)
+    assert tools.named_by_user(channel, asyncio.run(tools.user_evidence(
+        [{'role': 'user', 'content': [{'type': 'text', 'text': 'Dự án 1'}, {'type': 'image_url'}]}])))
+    assert tools.named_by_user(channel, None)  # conversation unknown: not checked

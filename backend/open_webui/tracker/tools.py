@@ -623,6 +623,59 @@ def _answer(**data) -> str:
     return JSONCodec.dumps(data, ensure_ascii=False)
 
 
+def _message_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return ' '.join(str(part.get('text') or '') for part in content if isinstance(part, dict))
+    return ''
+
+
+async def user_evidence(messages: Optional[list], files: Optional[list] = None) -> Optional[str]:
+    """What the user wrote in this chat (their messages) and the text of the files they attached, normalized; None
+    when the conversation is not known (then nothing can be checked against it)."""
+    if messages is None:
+        return None
+    texts = [_message_text(m.get('content')) for m in messages if isinstance(m, dict) and m.get('role') == 'user']
+    for entry in files or []:
+        try:
+            from open_webui.models.files import Files
+
+            file_id = (entry.get('file') or {}).get('id') or entry.get('id') if isinstance(entry, dict) else None
+            row = await Files.get_file_by_id(file_id) if file_id else None
+            if row is not None:
+                texts.append(str((row.data or {}).get('content') or ''))
+                texts.append(row.filename or '')
+        except Exception:
+            log.debug('Tracker: could not read attached file for the channel check', exc_info=True)
+    raw = '\n'.join(texts)
+    return f' {normalize_key(raw)} ' + raw
+
+
+def named_by_user(channel, evidence: Optional[str]) -> bool:
+    """The user (or a file they sent) gave this channel: its name (accents, case, dashes aside) or its id. Checked
+    by code, because the model picked a channel itself when the user named none (dự-án-1, 14/12/2026)."""
+    if evidence is None:
+        return True
+    name = normalize_key(getattr(channel, 'name', '') or '')
+    return bool(name and f' {name} ' in evidence) or bool(channel.id and channel.id in evidence)
+
+
+async def _channels_with_item(ref: str, user_id: str, chat_id: Optional[str]) -> list[str]:
+    """Channels the user can see that have an open item named like this (suggestions when no channel was named)."""
+    if not ref.strip():
+        return []
+    found = []
+    for channel in await _accessible_channels(user_id, chat_id):
+        row = await Trackers.get_state(channel.id)
+        items = [{'id': i.id, 'ten': i.ten} for i in load_state(row.state if row else None).hang_muc]
+        if _find_items(ref, items):
+            found.append(channel.name)
+        if len(found) >= 5:
+            break
+    return found
+
+
 MANY_ITEMS = 50
 MANY_WORDS = {'dong': 'đóng (coi như hoàn thành)', 'huy': 'hủy', 'xoa': 'xóa (không phải việc thật, bỏ khỏi báo cáo)'}
 
@@ -693,6 +746,8 @@ async def update_project_work(
     __user__: dict = None,
     __chat_id__: str = None,
     __message_id__: str = None,
+    __messages__: list = None,
+    __files__: list = None,
 ) -> str:
     """
     Change a project's work items when the user asks to (one channel = one project): update an item's due date,
@@ -701,7 +756,8 @@ async def update_project_work(
     announced in the channel; nothing has to be posted in the channel. Only call it when the user asks for a change,
     never to answer a question. The user's own permission applies.
 
-    The project must be the one the user named. When the user did not say which project (a customer or product name
+    The project must be the one the user named in this chat (code checks the user wrote the channel's name; a call
+    with a channel the user did not write saves nothing). When the user did not say which project (a customer or product name
     can fit several channels), ask them first, listing the matching projects from list_my_projects; never choose one
     yourself. Find the item with get_project_status and pass its exact name (or id) as item.
 
@@ -761,6 +817,12 @@ async def update_project_work(
         match, error = await _resolve_project(project, __user__.get('id'), __chat_id__)
         if error:
             return error
+        if not in_channel and not named_by_user(match, await user_evidence(__messages__, __files__)):
+            return _answer(error='Chưa lưu gì: người dùng chưa nêu kênh (dự án). Bắt buộc người dùng tự nêu tên kênh; '
+                                 'không tự chọn kênh. Hỏi lại việc này thuộc kênh nào, có thể gợi ý các kênh có việc '
+                                 'cùng tên, rồi chỉ gọi lại khi người dùng đã viết tên kênh.',
+                           code='project_not_named',
+                           channels_with_item=await _channels_with_item(item or title or '', __user__.get('id'), __chat_id__))
         user = await Users.get_user_by_id(__user__.get('id'))
         row = await Trackers.get_state(match.id)
         state = load_state(row.state if row else None)
@@ -859,6 +921,8 @@ async def update_project_work_batch(
     __user__: dict = None,
     __chat_id__: str = None,
     __message_id__: str = None,
+    __messages__: list = None,
+    __files__: list = None,
 ) -> str:
     """
     Apply many work item changes at once, when the user sends a list of updates (an Excel or CSV file, a pasted
@@ -866,7 +930,8 @@ async def update_project_work_batch(
     never call update_project_work once per row.
 
     Each change is an object:
-      project  channel name or id of the project: REQUIRED. Rows without one are not saved. In a channel chat it is
+      project  channel name or id of the project, as the user's file or message writes it: REQUIRED. Never fill
+               it in yourself; rows whose channel the user did not give are not saved. In a channel chat it is
                that channel (leave empty or give its name).
       item     exact name or id of the existing work item to change (from the file, or get_project_status)
       new      true when the row is a new work item (then title is its name)
@@ -908,7 +973,8 @@ async def update_project_work_batch(
         from open_webui.models.users import Users
 
         user = await Users.get_user_by_id(__user__.get('id'))
-        planned = await batch_edits.plan(rows, user, __user__.get('id'), __chat_id__)
+        evidence = None if in_channel else await user_evidence(__messages__, __files__)
+        planned = await batch_edits.plan(rows, user, __user__.get('id'), __chat_id__, evidence)
         counts: dict[str, int] = {}
         for entry in planned:
             counts[entry['ket_qua']] = counts.get(entry['ket_qua'], 0) + 1
