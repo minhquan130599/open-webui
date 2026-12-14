@@ -850,3 +850,87 @@ async def update_project_work(
     except Exception as e:
         log.exception(f'update_project_work error: {e}')
         return _answer(error=str(e))
+
+
+async def update_project_work_batch(
+    changes: list[dict],
+    confirm: bool = False,
+    __request__: Request = None,
+    __user__: dict = None,
+    __chat_id__: str = None,
+    __message_id__: str = None,
+) -> str:
+    """
+    Apply many work item changes at once, when the user sends a list of updates (an Excel or CSV file, a pasted
+    table) or asks for several changes together. Read every row and pass them all in ONE call (at most 200 rows);
+    never call update_project_work once per row.
+
+    Each change is an object:
+      project  channel name or id of the project: REQUIRED. Rows without one are not saved. In a channel chat it is
+               that channel (leave empty or give its name).
+      item     exact name or id of the existing work item to change (from the file, or get_project_status)
+      new      true when the row is a new work item (then title is its name)
+      action   update (default) | add | close | cancel | delete
+      title    new name (update with item), or the name of a new item; without item, it names the item to update
+      due      YYYY-MM-DD ("" clears it); due_time HH:MM; status todo|doing|blocked|paused|done; progress 0-100;
+      blocker  ("" clears it); owners  [names of channel members] (replaces the owners)
+      row      the row's number or label in the file, to report back
+      force_new  true when the user said a "new" row that has the same name as an existing item is new anyway
+
+    Two steps. 1) confirm=false: nothing is saved; the answer is the plan, one entry per row: "cap_nhat" (the item was
+    found exactly: it will be changed, nothing to ask), "tao_moi" (a new item: it will be created; say so),
+    "can_chon" (not found exactly, or a new item whose name already exists: similar items of that project are listed
+    in ung_vien; ask the user which one, or whether it is new), "bo_qua" (not saved, with the reason: no project,
+    project not found, no right, bad value...). Show the whole plan in one message, grouped, and ask ONE
+    confirmation. 2) After the user agrees: call again with the same rows and confirm=true, setting item to the chosen
+    id (or new=true / force_new=true) on the rows the user settled. Every cap_nhat and tao_moi row is saved in one go
+    and announced once per channel; rows still can_chon or bo_qua are not saved, report them. Never guess an item or
+    a project the user did not give.
+
+    :param changes: The rows, as described above
+    :param confirm: false for the plan, true to save after the user confirmed the plan
+    :return: The plan, or what was saved
+    """
+    from open_webui.tracker import batch_edits, chat_edits
+    from open_webui.tracker.config import TRACKER_ENABLE_CHANNEL_EDITS, TRACKER_ENABLE_CHAT_EDITS
+
+    in_channel = str(__chat_id__ or '').startswith(CHANNEL_CHAT_ID_PREFIX)
+    if not (TRACKER_ENABLE_CHANNEL_EDITS if in_channel else TRACKER_ENABLE_CHAT_EDITS):
+        return _answer(error='Tạm tắt cập nhật đầu việc từ chat. Chưa lưu thay đổi nào.', code='project_chat_edits_disabled')
+    if not __user__:
+        return _answer(error='User context not available')
+    rows = [r for r in (changes or []) if isinstance(r, dict)]
+    if not rows:
+        return _answer(error='Không có dòng nào để cập nhật.')
+    if len(rows) > batch_edits.MAX_ROWS:
+        return _answer(error=f'Tối đa {batch_edits.MAX_ROWS} dòng mỗi lần; chia file làm nhiều lần.')
+    try:
+        from open_webui.models.users import Users
+
+        user = await Users.get_user_by_id(__user__.get('id'))
+        planned = await batch_edits.plan(rows, user, __user__.get('id'), __chat_id__)
+        counts: dict[str, int] = {}
+        for entry in planned:
+            counts[entry['ket_qua']] = counts.get(entry['ket_qua'], 0) + 1
+        key = batch_edits.key_of(rows)
+        here = next((e['_channel'] for e in planned if e.get('_channel')), None)
+        if not confirm:
+            if in_channel and here is not None:
+                await chat_edits.note(here.id, __message_id__, __user__.get('id'), key, chat_edits.WAITING,
+                                      f'cập nhật theo danh sách {len(rows)} dòng')
+            return _answer(needs_confirmation=bool(counts.get('cap_nhat') or counts.get('tao_moi')), counts=counts,
+                           plan=batch_edits.shown(planned),
+                           note='Trình bày kế hoạch theo nhóm (cập nhật / tạo mới / cần chọn / bỏ qua) và hỏi người dùng '
+                                'xác nhận một lần; với dòng cần chọn, hỏi chọn việc nào trong ung_vien hoặc tạo mới. '
+                                'Chỉ khi họ đồng ý mới gọi lại với confirm=true.')
+        results = await batch_edits.apply(planned, user, __chat_id__)
+        saved = [r['da_lam'] for r in results if 'da_lam' in r]
+        if in_channel and here is not None and saved:
+            await chat_edits.note(here.id, __message_id__, __user__.get('id'), key, chat_edits.SAVED,
+                                  f'cập nhật theo danh sách {len(saved)} việc: ' + '; '.join(saved))
+        return _answer(ok=True, saved=results, counts=counts,
+                       not_saved=[e for e in batch_edits.shown(planned) if e['ket_qua'] in ('can_chon', 'bo_qua')],
+                       note='Đã lưu các dòng cập nhật / tạo mới và thông báo một lần mỗi kênh. Báo lại các dòng chưa lưu.')
+    except Exception as e:
+        log.exception(f'update_project_work_batch error: {e}')
+        return _answer(error=str(e))

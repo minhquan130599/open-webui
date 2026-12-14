@@ -937,6 +937,7 @@ async def get_builtin_tools(
             list_my_work,
             search_project_evidence,
             update_project_work,
+            update_project_work_batch,
         )
 
         builtin_functions.extend(
@@ -958,7 +959,7 @@ async def get_builtin_tools(
             for value in (metadata.get('chat_id'), metadata.get('session_id'), extra_params.get('__chat_id__'))
         )
         if TRACKER_ENABLE_CHANNEL_EDITS if in_channel else TRACKER_ENABLE_CHAT_EDITS:
-            builtin_functions.append(update_project_work)
+            builtin_functions.extend([update_project_work, update_project_work_batch])
 
     # Skills tools - overview, targeted search, and bounded reads of relevant passages.
     skill_ids = sorted(set(extra_params.get('__skill_ids__') or []))

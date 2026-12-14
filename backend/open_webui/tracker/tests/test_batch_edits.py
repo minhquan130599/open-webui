@@ -1,0 +1,134 @@
+"""Many changes at once from a list the user sent (tracker.batch_edits): sorted by exact values, saved in one go.
+Pure: the database, the model and the embeddings are replaced."""
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from open_webui.tracker import batch_edits, edits, relevance, tools
+from open_webui.tracker.models import Trackers
+from open_webui.tracker.schema import ProjectState, WorkItem
+
+A = SimpleNamespace(id='ch-a', name='Dự án Hà Tĩnh')
+B = SimpleNamespace(id='ch-b', name='Dự án Nghệ An')
+STATES = {
+    'ch-a': ProjectState(hang_muc=[
+        WorkItem(id='a1', ten='Lắp đặt 42 điểm', han='2026-12-02'),
+        WorkItem(id='a2', ten='Nhận hàng đợt 2', han='2026-12-12'),
+        WorkItem(id='a3', ten='Chốt biên bản nghiệm thu'),
+    ]),
+    'ch-b': ProjectState(hang_muc=[WorkItem(id='b1', ten='Khảo sát hiện trạng')]),
+}
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    calls = []
+
+    async def resolve(project, user_id, chat_id=None):
+        found = [c for c in (A, B) if project in (c.id, c.name)]
+        if found:
+            return found[0], None
+        return None, json.dumps({'error': 'Project not found'})
+
+    async def accessible(user_id, chat_id=None):
+        return [A] if str(chat_id or '').startswith('channel:') else [A, B]
+
+    async def get_state(channel_id):
+        return SimpleNamespace(state=STATES[channel_id].model_dump())
+
+    async def can_edit(channel, user, action='sua', item=None, fields=None):
+        return not (channel.id == 'ch-b' and action == 'xoa')
+
+    async def scores(items, texts):
+        return [0.9 if 'lắp' in t.lower() else 0.1 for t in items]
+
+    async def edit_item(channel_id, item_id, fields, **kw):
+        calls.append(('sua', channel_id, item_id, fields))
+        return {'action': 'sua', 'item_id': item_id, 'fields': fields, 'before': {}, 'item_ref': {'ten': item_id}}
+
+    async def add_item(channel_id, fields, **kw):
+        calls.append(('them', channel_id, fields['ten']))
+        return {'action': 'them', 'item_id': 'new', 'fields': fields, 'item_ref': {'ten': fields['ten']}}
+
+    async def archive(channel_id, ids, kind, **kw):
+        calls.append((kind, channel_id, list(ids)))
+        return [{'action': kind, 'item_id': i, 'item_ref': {'ten': i}} for i in ids]
+
+    async def announce(channel_id, changes, user):
+        calls.append(('thong_bao', channel_id, len(changes)))
+
+    monkeypatch.setattr(tools, '_resolve_project', resolve)
+    monkeypatch.setattr(tools, '_accessible_channels', accessible)
+    monkeypatch.setattr(Trackers, 'get_state', get_state)
+    monkeypatch.setattr(edits, 'can_edit', can_edit)
+    monkeypatch.setattr(relevance, 'item_scores', scores)
+    monkeypatch.setattr(edits, 'edit_item', edit_item)
+    monkeypatch.setattr(edits, 'add_item', add_item)
+    monkeypatch.setattr(edits, 'archive', archive)
+    monkeypatch.setattr(edits, 'announce', announce)
+    return calls
+
+
+ROWS = [
+    {'row': 2, 'project': 'Dự án Hà Tĩnh', 'item': 'Lắp đặt 42 điểm', 'due': '2026-12-15', 'progress': 20},
+    {'row': 3, 'project': 'Dự án Hà Tĩnh', 'item': 'nhận hàng đợt 2', 'status': 'done'},  # exact name, other case
+    {'row': 4, 'project': 'Dự án Hà Tĩnh', 'item': 'Lắp đặt điểm đợt 1', 'due': '2026-12-20'},  # not exact
+    {'row': 5, 'project': 'Dự án Hà Tĩnh', 'new': True, 'title': 'Bàn giao HCC', 'due': '2026-12-20'},
+    {'row': 6, 'item': 'Khảo sát hiện trạng', 'status': 'done'},  # no channel
+    {'row': 7, 'project': 'Dự án Quảng Bình', 'item': 'X'},  # unknown channel
+    {'row': 8, 'project': 'Dự án Nghệ An', 'item': 'Khảo sát hiện trạng', 'action': 'delete'},  # no right
+    {'row': 9, 'project': 'Dự án Nghệ An', 'item': 'Khảo sát hiện trạng', 'due': 'mai'},  # bad value
+    {'row': 10, 'project': 'Dự án Hà Tĩnh', 'new': True, 'title': 'Chốt biên bản nghiệm thu'},  # "new" but exists
+    {'row': 11, 'project': 'Dự án Hà Tĩnh', 'item': 'a3', 'action': 'cancel'},
+]
+
+
+def test_plan_sorts_rows_by_exact_values(fake):
+    planned = asyncio.run(batch_edits.plan(ROWS, None, 'u', None))
+    outcome = {e['dong']: e['ket_qua'] for e in planned}
+    assert outcome == {'2': 'cap_nhat', '3': 'cap_nhat', '4': 'can_chon', '5': 'tao_moi', '6': 'bo_qua', '7': 'bo_qua',
+                       '8': 'bo_qua', '9': 'bo_qua', '10': 'can_chon', '11': 'cap_nhat'}
+    by_row = {e['dong']: e for e in planned}
+    assert 'bắt buộc phải có kênh' in by_row['6']['ly_do']
+    assert by_row['4']['ung_vien'][0]['id'] == 'a1'  # the closest item of that project is offered
+    assert by_row['10']['ung_vien'][0]['id'] == 'a3'
+    assert by_row['2']['thay_doi'] == 'hạn 02/12/2026 → 15/12/2026; tiến độ (trống) → 20%'
+    assert by_row['3']['_fields'] == {'trang_thai': 'hoan_thanh'}
+    assert all(not k.startswith('_') for e in batch_edits.shown(planned) for k in e)
+    assert asyncio.run(fake_nothing_saved(fake))
+
+
+async def fake_nothing_saved(calls):
+    return not calls  # planning saves nothing
+
+
+def test_apply_saves_in_one_go_per_channel(fake):
+    planned = asyncio.run(batch_edits.plan(ROWS, None, 'u', None))
+    results = asyncio.run(batch_edits.apply(planned, None, None))
+    assert ('sua', 'ch-a', 'a1', {'han': '2026-12-15', 'tien_do': 20}) in fake
+    assert ('them', 'ch-a', 'Bàn giao HCC') in fake and ('huy', 'ch-a', ['a3']) in fake
+    assert [c for c in fake if c[0] == 'thong_bao'] == [('thong_bao', 'ch-a', 4)]  # one notice for the channel
+    assert sorted(r['dong'] for r in results) == ['11', '2', '3', '5']
+
+
+def test_settled_rows_are_saved_on_confirm(fake):
+    rows = [dict(r) for r in ROWS]
+    rows[2]['item'] = 'a1'  # the user chose the suggested item
+    rows[8]['force_new'] = True  # and said this one is new anyway
+    planned = asyncio.run(batch_edits.plan(rows, None, 'u', None))
+    assert {e['dong']: e['ket_qua'] for e in planned}['4'] == 'cap_nhat'
+    assert {e['dong']: e['ket_qua'] for e in planned}['10'] == 'tao_moi'
+
+
+def test_in_a_channel_rows_of_other_channels_are_not_saved(fake):
+    rows = [{'item': 'Lắp đặt 42 điểm', 'due': '2026-12-15'}, {'project': 'Dự án Nghệ An', 'item': 'Khảo sát hiện trạng'}]
+    planned = asyncio.run(batch_edits.plan(rows, None, 'u', 'channel:ch-a'))
+    assert [e['ket_qua'] for e in planned] == ['cap_nhat', 'bo_qua']
+
+
+def test_same_rows_same_key():
+    assert batch_edits.key_of(ROWS) == batch_edits.key_of([dict(r) for r in ROWS])
+    assert batch_edits.key_of(ROWS) != batch_edits.key_of(ROWS[:3])
