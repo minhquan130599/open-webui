@@ -122,8 +122,10 @@
 					<li class="text-xs">
 						<div class="text-gray-800 dark:text-gray-200">{edit.text}</div>
 						<div class="text-[0.6875rem] text-gray-500">
-							{edit.user_name} · {when(edit.created_at)}{edit.via === 'chat'
-								? ` · ${$i18n.t('via the AI assistant')}`
+							{edit.via === 'chat'
+								? $i18n.t('AI assistant, asked by {{name}}', { name: edit.user_name })
+								: edit.user_name} · {when(edit.created_at)}{edit.via === 'chat'
+								? ` · ${edit.yeu_cau?.kenh ? $i18n.t('in the channel') : $i18n.t('private chat')}${(edit.yeu_cau?.tep ?? []).length ? ` · ${(edit.yeu_cau?.tep ?? []).join(', ')}` : ''}`
 								: ''}
 						</div>
 					</li>

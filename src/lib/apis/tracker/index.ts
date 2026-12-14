@@ -88,6 +88,8 @@ export type TrackerEdit = {
 	user_id: string;
 	user_name: string;
 	via: 'ui' | 'chat';
+	// Through the assistant: where the user asked (in the channel or a private chat) and the files the list came from.
+	yeu_cau?: { kenh?: boolean; tep?: string[]; chat_id?: string | null };
 	day: string;
 	created_at: number; // ns
 	text: string; // "sửa «Việc A»: hạn 10/12/2026 → 20/12/2026"

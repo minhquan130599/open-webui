@@ -21,6 +21,7 @@ message sent after the edit is among the sources of that value (WorkItem.bang_ch
 never undoes it. An edit whose item cannot be found again (a rebuild read the work differently) waits for a manager.
 """
 
+import contextvars
 import logging
 import time
 import uuid
@@ -97,6 +98,23 @@ def describe(edit: dict) -> str:
     return f'{ACTION_WORDS.get(action, action)} «{name}»'
 
 
+# Where a change made through the assistant was asked (set by tracker.tools for the call): {'kenh': True when asked
+# inside the channel, 'tep': [names of the files the list came from], 'chat_id'}. Kept with the edit ('yeu_cau') and
+# written in the channel's notice, so anyone can tell who asked the assistant for what, from where.
+ORIGIN: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar('tracker_edit_origin', default=None)
+
+
+def origin_words(origin: Optional[dict]) -> str:
+    """'chat riêng, file «KH tuần.xlsx»' / 'trong kênh'."""
+    if not origin:
+        return ''
+    parts = ['trong kênh' if origin.get('kenh') else 'chat riêng với trợ lý']
+    files = [str(f) for f in origin.get('tep') or [] if f]
+    if files:
+        parts.append('file ' + ', '.join(f'«{f}»' for f in files[:3]) + ('…' if len(files) > 3 else ''))
+    return ', '.join(parts)
+
+
 async def record(
     channel_id: str, action: str, *, user_id: str, user_name: str = '', item_id: Optional[str] = None,
     fields: Optional[dict] = None, before: Optional[dict] = None, ref: Optional[dict] = None, via: str = 'ui',
@@ -110,6 +128,8 @@ async def record(
         'item_ref': ref or {}, 'user_id': user_id, 'user_name': user_name, 'via': via, 'chat_id': chat_id,
         'day': today(), 'created_at': now,
     }
+    if via == 'chat' and ORIGIN.get():
+        edit['yeu_cau'] = dict(ORIGIN.get())
     async with get_async_db_context() as db:
         db.add(TrackerItem(
             id=edit['id'], channel_id=channel_id, source_type=SOURCE_TYPE, source_ids=[item_id] if item_id else [],
@@ -447,15 +467,23 @@ SHOWN_CHANGES = 3
 
 
 def notice_text(changes: list[dict], user_name: str) -> str:
-    via = ' (qua trợ lý AI)' if any(e.get('via') == 'chat' for e in changes) else ''
+    """A change by hand: "✏️ Lan đã …". Through the assistant: "✏️ Trợ lý AI đã … theo yêu cầu của Lan (chat riêng với
+    trợ lý, file «KH.xlsx»)", so the channel sees who asked for it and where."""
+    by_ai = any(e.get('via') == 'chat' for e in changes)
+    actor = 'Trợ lý AI' if by_ai else user_name
+    if by_ai:
+        where = origin_words(next((e.get('yeu_cau') for e in changes if e.get('yeu_cau')), None))
+        asked = f' theo yêu cầu của {user_name}' + (f' ({where})' if where else '')
+    else:
+        asked = ''
     lines = [describe(e) for e in changes]
     if len(lines) == 1:
-        return f'✏️ {user_name} đã {lines[0]}{via}'
+        return f'✏️ {actor} đã {lines[0]}' + (f' —{asked}' if asked else '')
     counts: dict[str, int] = {}
     for edit in changes:
         word = COUNT_WORDS.get(edit.get('action'), 'cập nhật')
         counts[word] = counts.get(word, 0) + 1
-    head = f'✏️ {user_name} đã ' + ', '.join(f'{word} {n} việc' for word, n in counts.items()) + f'{via}:\n'
+    head = f'✏️ {actor} đã ' + ', '.join(f'{word} {n} việc' for word, n in counts.items()) + f'{asked}:\n'
     listed = [f'- {line}' for line in lines]
     if len(lines) <= FOLD_AFTER:
         return head + '\n'.join(listed)

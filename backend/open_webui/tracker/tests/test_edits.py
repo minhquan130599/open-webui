@@ -167,7 +167,7 @@ async def test_each_change_is_announced_in_the_channel_and_never_read_as_work(ow
     edit = await edits.edit_item(channel.id, item['id'], {'han': '2026-12-20', 'tien_do': 40}, user=owner, via='chat')
     messages = await Messages.get_messages_by_channel_id(channel.id, 0, 10)
     notice = next(m for m in messages if (m.meta or {}).get('tracker_edit'))
-    assert notice.content == '✏️ Lan đã sửa «Việc A»: hạn 10/12/2026 → 20/12/2026; tiến độ (trống) → 40% (qua trợ lý AI)'
+    assert notice.content == '✏️ Trợ lý AI đã sửa «Việc A»: hạn 10/12/2026 → 20/12/2026; tiến độ (trống) → 40% — theo yêu cầu của Lan'
     assert notice.meta['tracker_edit'] == [edit['id']]
     assert not service.is_tracked_message(notice)
     assert (await edits.history(channel.id))[0]['notice_id'] == notice.id

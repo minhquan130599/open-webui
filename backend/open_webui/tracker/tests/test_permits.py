@@ -162,3 +162,32 @@ def test_archive_many_one_preview_one_change(monkeypatch):
     archived.clear()
     bad = json.loads(asyncio.run(tools._archive_many(match, state, None, 'huy', ['Việc quá hạn', 'không có'], True, tag, 'c')))
     assert 'error' in bad and bad['not_found'] == ['không có'] and bad['ambiguous'] and not archived
+
+
+def test_notice_says_the_assistant_did_it_for_whom_and_from_where():
+    origin = {'kenh': False, 'tep': ['KH tuần.xlsx'], 'chat_id': 'c1'}
+    sua = {'action': 'sua', 'via': 'chat', 'yeu_cau': origin, 'item_ref': {'ten': 'Việc A'},
+           'before': {'han': '2026-12-10'}, 'fields': {'han': '2026-12-20'}}
+    them = {'action': 'them', 'via': 'chat', 'yeu_cau': origin, 'item_ref': {'ten': 'Việc B'}}
+    assert edits.notice_text([sua], 'Lan') == ('✏️ Trợ lý AI đã sửa «Việc A»: hạn 10/12/2026 → 20/12/2026 — theo yêu '
+                                               'cầu của Lan (chat riêng với trợ lý, file «KH tuần.xlsx»)')
+    assert edits.notice_text([sua, them], 'Lan').startswith(
+        '✏️ Trợ lý AI đã sửa 1 việc, thêm 1 việc theo yêu cầu của Lan (chat riêng với trợ lý, file «KH tuần.xlsx»):\n')
+    in_channel = {**sua, 'yeu_cau': {'kenh': True, 'tep': []}}
+    assert edits.notice_text([in_channel], 'Lan').endswith('— theo yêu cầu của Lan (trong kênh)')
+    by_hand = {**sua, 'via': 'ui'}
+    by_hand.pop('yeu_cau')
+    assert edits.notice_text([by_hand], 'Lan') == '✏️ Lan đã sửa «Việc A»: hạn 10/12/2026 → 20/12/2026'
+
+
+def test_origin_is_kept_with_the_edit_only_through_the_assistant():
+    from open_webui.tracker import tools
+
+    origin = tools._origin(False, 'c1', [{'name': 'KH tuần.xlsx'}, {'file': {'filename': 'Biên bản.pdf'}}, {'id': 'x'}])
+    assert origin == {'kenh': False, 'tep': ['KH tuần.xlsx', 'Biên bản.pdf'], 'chat_id': 'c1'}
+    token = edits.ORIGIN.set(origin)
+    try:
+        assert edits.ORIGIN.get()['tep'] == ['KH tuần.xlsx', 'Biên bản.pdf']
+    finally:
+        edits.ORIGIN.reset(token)
+    assert edits.ORIGIN.get() is None

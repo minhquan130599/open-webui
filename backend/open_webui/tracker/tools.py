@@ -658,6 +658,17 @@ def _answer(**data) -> str:
     return JSONCodec.dumps(data, ensure_ascii=False)
 
 
+def _origin(in_channel: bool, chat_id: Optional[str], files: Optional[list]) -> dict:
+    """Where the user asked the assistant for a change (edits.ORIGIN): in the channel or a private chat, from which files."""
+    names = []
+    for entry in files or []:
+        if isinstance(entry, dict):
+            name = entry.get('name') or (entry.get('file') or {}).get('filename') or entry.get('filename')
+            if name and name not in names:
+                names.append(str(name))
+    return {'kenh': in_channel, 'tep': names[:10], 'chat_id': chat_id}
+
+
 def _message_text(content) -> str:
     if isinstance(content, str):
         return content
@@ -1003,6 +1014,7 @@ async def update_project_work(
     kind = WRITE_ACTIONS.get(str(action or '').strip().lower())
     if kind is None:
         return _answer(error='action must be one of: ' + ', '.join(WRITE_ACTIONS))
+    origin = edits.ORIGIN.set(_origin(in_channel, __chat_id__, __files__))
     try:
         match, error = await _resolve_project(project, __user__.get('id'), __chat_id__, item or title or '')
         if error:
@@ -1106,6 +1118,8 @@ async def update_project_work(
     except Exception as e:
         log.exception(f'update_project_work error: {e}')
         return _answer(error=str(e))
+    finally:
+        edits.ORIGIN.reset(origin)
 
 
 async def update_project_work_batch(
@@ -1164,6 +1178,9 @@ async def update_project_work_batch(
         return _answer(error='Không có dòng nào để cập nhật.')
     if len(rows) > batch_edits.MAX_ROWS:
         return _answer(error=f'Tối đa {batch_edits.MAX_ROWS} dòng mỗi lần; chia file làm nhiều lần.')
+    from open_webui.tracker import edits
+
+    origin = edits.ORIGIN.set(_origin(in_channel, __chat_id__, __files__))
     try:
         from open_webui.models.users import Users
 
@@ -1195,3 +1212,5 @@ async def update_project_work_batch(
     except Exception as e:
         log.exception(f'update_project_work_batch error: {e}')
         return _answer(error=str(e))
+    finally:
+        edits.ORIGIN.reset(origin)
