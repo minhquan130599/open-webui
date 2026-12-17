@@ -394,6 +394,9 @@ class ProjectState(BaseModel):
     viec_tiep_theo: list[NextStep] = Field(default_factory=list)
     # The day (YYYY-MM-DD) the open items were last looked over for the same work written twice (dedupe.py).
     ra_trung_luc: Optional[str] = None
+    # When (ns) the state last looked over was read: an item the AI assistant added after it (tracker.edits) gets the
+    # list looked over again on the next run, even with no new message (service._ai_added_since).
+    ra_trung_den: int = 0
 
     @field_validator('tong_quan', mode='before')
     @classmethod

@@ -1523,6 +1523,45 @@ async def _marks_from_chat(channel_id: str, names: list[str], now: int) -> tuple
     return marks, unmatched
 
 
+async def _ai_added_since(channel_id: str, since: int) -> bool:
+    """Whether the AI assistant added an item after `since` (ns): what it adds is checked against the list only by
+    exact name, so the whole list is looked over for the same work again (dedupe.py) on the next run."""
+    from open_webui.tracker import edits as edits_log
+
+    if not TRACKER_DEDUPE_DAILY:
+        return False
+    return any(e.get('action') == 'them' and e.get('via') == 'chat' for e in await edits_log.history(channel_id, since=since))
+
+
+async def _dedupe_only(channel, row, loaded_at: int) -> tuple[dict, set[str], dict]:
+    """A run with no new message after the assistant added items: only the look over the whole list for the same work
+    written twice. Returns (state to store, ids merged away, batch record)."""
+    state = load_state(row.state)
+    ensure_item_ids(state)
+    today = format_time(time.time_ns(), TZ)[:10]
+    counts: dict = {}
+    answers: list = []
+    if TRACKER_RECONCILE:
+        merged = await dedupe.review_all(channel.name, state, counts, answers, today)
+    else:
+        merged = await dedupe.review(channel.name, state, counts, answers, today)
+    state.ra_trung_luc, state.ra_trung_den = today, loaded_at
+    now = time.time_ns()
+    record = {
+        'source_type': 'message_batch',
+        'source_ids': [],
+        'period_start': now,
+        'period_end': now,
+        'summary': f'Rà trùng sau khi trợ lý AI thêm việc: gộp {len(merged)} việc.' if merged else '',
+        'data': {
+            'ra_trung_sau_tro_ly': True,
+            **({'giao_viec': counts} if counts else {}),
+            **({'tra_loi_model': _clip_answers(answers)} if answers else {}),
+        },
+    }
+    return {**state.model_dump(), 'schema_version': SCHEMA_VERSION}, merged, record
+
+
 async def process_channel(channel_id: str, lease_id: str) -> None:
     try:
         loaded_at = time.time_ns()  # edits by hand after this are applied again to the result (Trackers.complete)
@@ -1646,14 +1685,20 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         }
         candidates = edited + reread_messages + batch
         if not candidates and not deletions and not vanished and not extractions:
+            stored, merged, record = None, set(), None
+            if not rebuilding and row.state and await _ai_added_since(channel_id, load_state(row.state).ra_trung_den):
+                stored, merged, record = await _dedupe_only(channel, row, loaded_at)
             await Trackers.complete(
                 channel_id,
                 lease_id,
-                state=None,
+                state=stored,
                 watermark=watermark,
                 edit_watermark=edit_watermark,
+                item=record if merged else None,
                 retry_after_ns=retry_after_ns,
                 reread_done=reread_done,
+                merged_away=merged,
+                loaded_at=loaded_at if stored else None,
             )
             return
 
@@ -1957,13 +2002,14 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         added = len({i.id for i in state.hang_muc} - {i.id for i in old_state.hang_muc})
         if TRACKER_DEDUPE_DAILY and len(state.hang_muc) > 1 and (
             (state.ra_trung_luc or '') < today or (TRACKER_RECONCILE and added >= dedupe.REVIEW_AFTER_NEW)
+            or (not rebuilding and await _ai_added_since(channel_id, state.ra_trung_den))
         ):
             deduping = time.monotonic()
             if TRACKER_RECONCILE:
                 merged_away |= await dedupe.review_all(channel.name, state, counts, answers, today)
             else:
                 merged_away |= await dedupe.review(channel.name, state, counts, answers, today)
-            state.ra_trung_luc = today
+            state.ra_trung_luc, state.ra_trung_den = today, loaded_at
             llm.note_time('ra_trung', time.monotonic() - deduping)
         pending += _drop_ai_tasks(state, old_state, candidates, await _ai_names(candidates), today)
         chat_marks, unmatched = await _marks_from_chat(channel_id, file_drops, time.time_ns()) if file_drops else ({}, [])

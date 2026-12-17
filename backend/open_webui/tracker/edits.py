@@ -658,6 +658,10 @@ async def add_item(channel_id: str, fields: dict, *, user, via: str = 'ui', chat
     kept = {k: v for k, v in fields.items() if k in FIELDS or k in ('phu_trach_ids', 'phu_trach_links', 'chi_tiet')}
     edit = await record(channel_id, 'them', user_id=user.id, user_name=user.name or '', item_id=item.id, fields=kept,
                         ref=item_ref(item), via=via, chat_id=chat_id, edit_id=source)
+    if via == 'chat':
+        # The assistant checks only the exact name against the list: the tracker looks the whole list over for the
+        # same work written twice on its next run, without waiting for a message (service._ai_added_since).
+        await Trackers.request_refresh(channel_id)
     if notify:
         await announce(channel_id, [edit], user)
     return edit

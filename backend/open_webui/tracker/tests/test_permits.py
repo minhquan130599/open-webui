@@ -258,3 +258,39 @@ def test_members_text_tells_all_members_only_where_the_tool_is():
 
     team = _team('chien', 'e', owner='e')
     assert 'all_members' in assign.members_text(team) and 'all_members' not in assign.members_text(team, False)
+
+
+def test_items_added_by_the_assistant_get_the_list_looked_over_again(monkeypatch):
+    """The assistant's add is checked only by exact name: an item it added after the last look over the whole list
+    (ra_trung_den) gets the list looked over on the next run, even with no new message (báo-cáo-1-2: "Đi ngủ…" twice,
+    the day's look over had already run)."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from open_webui.tracker import dedupe, service
+    from open_webui.tracker import edits as edits_log
+
+    log = [{'action': 'sua', 'via': 'chat', 'created_at': 50}, {'action': 'them', 'via': 'ui', 'created_at': 60},
+           {'action': 'them', 'via': 'chat', 'created_at': 70}]
+
+    async def history(channel_id, item_id=None, since=0, limit=500):
+        return [e for e in log if e['created_at'] > since]
+
+    monkeypatch.setattr(edits_log, 'history', history)
+    assert asyncio.run(service._ai_added_since('c', 0))
+    assert not asyncio.run(service._ai_added_since('c', 70)), 'looked over after it: nothing to do'
+
+    asked = []
+
+    async def review_all(channel, state, counts, answers, today=None):
+        asked.append([i.ten for i in state.hang_muc])
+        state.hang_muc = state.hang_muc[:1]
+        return {'i2'}
+
+    monkeypatch.setattr(dedupe, 'review_all', review_all)
+    monkeypatch.setattr(dedupe, 'review', review_all)
+    items = [_item(id='i1', ten='Đi ngủ vào lúc 22h hàng ngày'), _item(id='i2', ten='Đi ngủ vào lúc 22h hàng ngày')]
+    row = SimpleNamespace(state=ProjectState(hang_muc=items).model_dump())
+    stored, merged, record = asyncio.run(service._dedupe_only(SimpleNamespace(name='báo-cáo-1-2'), row, 123))
+    assert asked and merged == {'i2'} and [i['id'] for i in stored['hang_muc']] == ['i1']
+    assert stored['ra_trung_den'] == 123 and 'gộp 1 việc' in record['summary']
