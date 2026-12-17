@@ -193,29 +193,31 @@ def test_origin_is_kept_with_the_edit_only_through_the_assistant():
     assert edits.ORIGIN.get() is None
 
 
-def test_message_asking_the_assistant_waits_for_its_reply():
-    """The tracker reads a message that asks the assistant only once the reply is done (the assistant may save the
-    change itself and tag the message): read earlier, the item was written twice (báo-cáo-1-2, 17/12/2026)."""
+def test_what_is_said_to_the_assistant_is_left_to_it():
+    """Where the assistant can change items, a message calling it, a message in its thread and a message it answered
+    are not read by the tracker (it wrote the item again, or one the user was still asked about: báo-cáo-1-2,
+    17/12/2026). Messages from before it had the tool are read as before."""
     from types import SimpleNamespace as M
 
-    from open_webui.tracker.service import AI_REPLY_WAIT_NS, _awaiting_ai
+    from open_webui.tracker.service import left_to_ai
 
-    now = 10 * AI_REPLY_WAIT_NS
-    plain = M(id='a', created_at=now - 50, content='Lan xong báo cáo', meta=None)
-    ask = M(id='b', created_at=now - 40, content='<@M:Knight|Knight> thêm việc đi ngủ lúc 22h', meta=None)
-    reply = M(id='r', created_at=now - 39, content='', meta={'model_id': 'Knight', 'asked_by': 'b'})
-    batch = [plain, ask]
+    def msg(i, t, content='', parent=None, meta=None):
+        return M(id=i, created_at=t, content=content, parent_id=parent, meta=meta)
 
-    assert _awaiting_ai(batch, [], now) is ask, 'asked, no reply yet'
-    assert _awaiting_ai(batch, [plain, ask, reply], now) is ask, 'reply still being written'
-    done = M(**{**vars(reply), 'meta': {**reply.meta, 'done': True}})
-    assert _awaiting_ai(batch, [plain, ask, done], now) is None, 'answered: read it (with its tag)'
-    # A reply in a thread that did not call the assistant by name waits the same way.
-    follow = M(id='c', created_at=now - 30, content='nếu có rồi thì cập nhật thôi', meta=None)
-    assert _awaiting_ai([follow], [follow, M(id='s', created_at=now - 29, content='', meta={'asked_by': 'c'})], now) is follow
-    # The assistant never answered: after the wait the message is read anyway.
-    assert _awaiting_ai(batch, [], now + AI_REPLY_WAIT_NS) is None
-    assert _awaiting_ai([plain], [], now) is None
+    since = 1000
+    plain = msg('a', 1001, 'Lan xong báo cáo')
+    ask = msg('b', 1002, '<@M:Knight|Knight> thêm việc đi ngủ lúc 22h')
+    reply = msg('r', 1003, 'Đã thêm', parent='b', meta={'model_id': 'Knight', 'asked_by': 'b'})
+    follow = msg('c', 1004, 'nếu có rồi thì cập nhật thôi', parent='b')  # in the thread, Knight not named
+    answered = msg('d', 1005, 'giao cho Lan nhé')  # Knight answered it (asked_by), not a thread reply
+    by_knight = msg('s', 1006, 'Đã gán Lan', meta={'model_id': 'Knight', 'asked_by': 'd'})
+    other_thread = msg('e', 1007, 'Nam làm phần lắp đặt', parent='a')
+    old_ask = msg('o', 999, '<@M:Knight|Knight> ghi việc khảo sát')
+    messages = [old_ask, plain, ask, follow, answered, other_thread]
+    left = left_to_ai(messages, [reply, by_knight], since)
+    assert left == {'b', 'c', 'd'}
+    # The thread's first message only fetched as a parent (not in this run): its replies are still left.
+    assert left_to_ai([follow], [ask], since) == {'c'}
 
 
 def _team(*people, owner=None, managers=(), admins=()):
@@ -249,3 +251,10 @@ def test_the_assistant_is_told_the_members():
     assert 'E (chủ kênh)' in text and 'Lan (quản lý)' in text and 'Chien (quản trị hệ thống)' in text
     assert 'all_members=true' in text
     assert assign.members_text(_team()) == ''
+
+
+def test_members_text_tells_all_members_only_where_the_tool_is():
+    from open_webui.tracker import assign
+
+    team = _team('chien', 'e', owner='e')
+    assert 'all_members' in assign.members_text(team) and 'all_members' not in assign.members_text(team, False)

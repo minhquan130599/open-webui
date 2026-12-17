@@ -92,8 +92,9 @@ def everyone(ctx: 'Context', sender_ids: set[str], every_member: bool = False) -
 MEMBERS_SHOWN = 80
 
 
-def members_text(ctx: 'Context') -> str:
-    """The channel's members with their part, for the assistant (it gives owners by name and could not list them)."""
+def members_text(ctx: 'Context', can_edit: bool = True) -> str:
+    """The channel's members with their part, for the assistant (it gives owners by name and could not list them).
+    can_edit: the assistant has the edit tool here (else it is not told how to give work to everyone)."""
     ids = [i for i in (ctx.member_ids or [p.id for p in ctx.people]) if i in ctx.by_id]
     if not ids:
         return ''
@@ -106,8 +107,8 @@ def members_text(ctx: 'Context') -> str:
     return (
         f'THÀNH VIÊN KÊNH ({len(ids)} người; người phụ trách chỉ được chọn trong số này): '
         + '; '.join(parts) + more
-        + '\nGiao cho "tất cả / cả nhóm / mọi người trong kênh": dùng all_members=true của update_project_work (máy '
-        'tự tính như tracker), không tự liệt kê tên.'
+        + ('\nGiao cho "tất cả / cả nhóm / mọi người trong kênh": dùng all_members=true của update_project_work (máy '
+           'tự tính như tracker), không tự liệt kê tên.' if can_edit else '')
     )
 
 

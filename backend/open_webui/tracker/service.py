@@ -63,13 +63,12 @@ TZ = get_tz(TRACKER_TIMEZONE)
 MAX_EDITED_PER_BATCH = 20
 # How often a channel is retried while a posted file is still being extracted.
 FILE_RETRY_NS = 20 * 1_000_000_000
-# A message that asks the AI assistant is read once the assistant has answered it (its reply is 'done'): the assistant
-# may save the change itself (tracker.tools) and then tags the message with it (tracker.chat_edits). Read before that,
-# the same item was written twice, or the assistant found the tracker's copy and stopped (báo-cáo-1-2, 17/12/2026).
-# Not answered within AI_REPLY_WAIT_NS (the model failed or is stuck): the message is read anyway.
-AI_REPLY_WAIT_NS = 5 * 60 * 1_000_000_000
-AI_REPLY_RETRY_NS = 15 * 1_000_000_000
-AI_REPLY_SCAN = 500  # messages read after the batch's first one to find the assistant's replies
+# Where the AI assistant can change work items itself (TRACKER_ENABLE_CHANNEL_EDITS), what is said to it is left to
+# it: a message that calls it, a message in a thread it was called in, a message it answered. The tracker does not read
+# them: it wrote the same item a second time, or an item the assistant was still asking the user about (báo-cáo-1-2,
+# 17/12/2026); what the assistant saves comes in as edits (tracker.edits). Messages from before the assistant had the
+# tool (TRACKER_AI_LEFT_SINCE) are read as before, so a rebuild keeps the items they gave.
+AI_REPLY_SCAN = 500  # messages read after the first one to find the assistant's replies
 
 
 def is_tracked_message(message: Message) -> bool:
@@ -163,25 +162,38 @@ def _select_batch(messages: list[Message]) -> tuple[list[Message], int]:
     return selected, watermark
 
 
-def _awaiting_ai(batch: list[Message], later: list[Message], now: int) -> Optional[Message]:
-    """The first message of the batch the assistant is still answering: one of its replies (meta.asked_by) is not
-    done, or it calls the assistant and no reply exists yet. Messages older than AI_REPLY_WAIT_NS never wait."""
-    replies: dict[str, list[dict]] = {}
-    for message in later:
-        meta = message.meta or {}
-        if meta.get('asked_by'):
-            replies.setdefault(meta['asked_by'], []).append(meta)
-    for message in batch:
-        if now - message.created_at >= AI_REPLY_WAIT_NS:
+def left_to_ai(messages: list[Message], around: list[Message], since_ns: int) -> set[str]:
+    """Ids of the messages left to the assistant: posted from since_ns on, calling it, answered by it (a reply's
+    meta.asked_by), or in a thread whose first message is one of those. around: the messages that may answer them or
+    start their thread."""
+    answered = {(m.meta or {}).get('asked_by') for m in around} - {None}
+    by_id = {m.id: m for m in [*around, *messages]}
+
+    def asks(message: Message) -> bool:
+        return bool(ai_mentions(message.content or '')) or message.id in answered
+
+    left = set()
+    for message in messages:
+        if (message.created_at or 0) < since_ns:
             continue
-        answers = replies.get(message.id)
-        if answers is None:
-            if ai_mentions(message.content or ''):
-                return message
-            continue
-        if not all(answer.get('done') for answer in answers):
-            return message
-    return None
+        parent = by_id.get(message.parent_id) if message.parent_id else None
+        if asks(message) or (parent is not None and asks(parent)):
+            left.add(message.id)
+    return left
+
+
+async def _left_to_ai(channel_id: str, messages: list[Message]) -> set[str]:
+    from open_webui.tracker import config
+
+    if not config.TRACKER_ENABLE_CHANNEL_EDITS or not messages:
+        return set()
+    since = config.TRACKER_AI_LEFT_SINCE_NS
+    recent = [m for m in messages if (m.created_at or 0) >= since]
+    if not recent:
+        return set()
+    later = await Trackers.get_messages_since(channel_id, min(m.created_at for m in recent), AI_REPLY_SCAN)
+    parents = await Trackers.get_messages_by_ids(channel_id, {m.parent_id for m in recent if m.parent_id})
+    return left_to_ai(recent, [*later, *parents], since)
 
 
 async def _summarize_batch_attachments(
@@ -1550,14 +1562,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         new_messages = await Trackers.get_new_messages(channel_id, row.watermark, TRACKER_BATCH_MAX_MESSAGES)
         batch, watermark = _select_batch(new_messages)
         watermark = watermark if watermark is not None else row.watermark
-        # Stop before a message the assistant is still answering; it and what follows are read on a later run.
-        held = None
-        if batch:
-            later = await Trackers.get_messages_since(channel_id, batch[0].created_at, AI_REPLY_SCAN)
-            held = _awaiting_ai(batch, later, time.time_ns())
-        if held:
-            batch = batch[: batch.index(held)]
-            watermark = _watermark_before(new_messages, held, row.watermark)
+        # What was said to the AI assistant is left to it (the watermark still moves past it).
+        left = await _left_to_ai(channel_id, batch)
+        if left:
+            batch = [m for m in batch if m.id not in left]
 
         extractions: dict[str, list[dict]] = {}
         # Files marked as reference material are not read (nor their items extracted).
@@ -1569,7 +1577,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         )
         if stop:
             watermark = _watermark_before(new_messages, stop, row.watermark)
-        retry_after_ns = FILE_RETRY_NS if waiting else AI_REPLY_RETRY_NS if held else 0
+        retry_after_ns = FILE_RETRY_NS if waiting else 0
 
         edited = [
             m
@@ -1593,6 +1601,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             ready.append(message)
         edited = ready
         edit_watermark = max([row.edit_watermark] + [m.updated_at for m in edited])
+        left_edited = await _left_to_ai(channel_id, edited)
+        edited = [m for m in edited if m.id not in left_edited]
 
         # Files unmarked since they were last read are read again; a message already read in this run is not.
         reread = dict(marks.get('reread') or {})
@@ -2077,7 +2087,10 @@ async def build_channel_context(channel_id: str, exclude_message_ids: Optional[s
         parts.append('TRẠNG THÁI DỰ ÁN: chưa có bản tổng hợp.')
     try:
         channel = await Channels.get_channel_by_id(channel_id)
-        members = assign.members_text(await assign.build_context(channel)) if channel else ''
+        from open_webui.tracker import config as tracker_config
+
+        can_edit = tracker_config.TRACKER_ENABLE_CHANNEL_EDITS or tracker_config.TRACKER_ENABLE_CHAT_EDITS
+        members = assign.members_text(await assign.build_context(channel), can_edit) if channel else ''
         if members:
             parts.append(members)
     except Exception:

@@ -191,6 +191,9 @@ async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evi
             from open_webui.tracker import assign
 
             everyone = assign.everyone(await assign.build_context(channel), {user_id})
+            if not everyone:
+                skip('Kênh không có danh sách thành viên để giao cho tất cả: cần tên người phụ trách.')
+                continue
             fields.update(await edits.owner_fields(channel.id, list(everyone.values())))
         elif row.get('owners'):
             owner, unknown = await _owners(channel, list(row['owners']))

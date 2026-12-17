@@ -324,3 +324,16 @@ def test_everyone_in_the_channel_is_worked_out_like_the_tracker(single, monkeypa
     assert given[-1] == ['u', 'chu'], 'nobody left: every member'
     plan = asyncio.run(batch_edits.plan([{'project': 'Dự án Hà Tĩnh', 'item': 'a1', 'all_members': True}], None, 'u', None))
     assert plan[0]['ket_qua'] == 'cap_nhat' and given[-1] == ['u', 'chu']
+
+
+def test_everyone_with_no_member_list_saves_nothing(single, monkeypatch):
+    from open_webui.tracker import assign
+
+    async def empty(channel):
+        return assign.Context(people=[], member_ids=[], owner_id=None, manager_ids=set(), admin_ids=set(), config={})
+
+    monkeypatch.setattr(assign, 'build_context', empty)
+    out = _call(project='Dự án Hà Tĩnh', action='update', item='a1', all_members=True)
+    assert out.get('error') and not single
+    plan = asyncio.run(batch_edits.plan([{'project': 'Dự án Hà Tĩnh', 'item': 'a1', 'all_members': True}], None, 'u', None))
+    assert plan[0]['ket_qua'] == 'bo_qua'

@@ -1041,6 +1041,9 @@ async def update_project_work(
             from open_webui.tracker import assign
 
             everyone = assign.everyone(await assign.build_context(match), {__user__.get('id')})
+            if not everyone:
+                return _answer(error='Chưa lưu gì: kênh ' + match.name + ' không có danh sách thành viên để giao cho tất '
+                                     'cả. Hỏi người dùng tên người phụ trách.')
             fields.update(await edits.owner_fields(match.id, list(everyone.values())))
         elif owners is not None:
             people = await channel_people(match)
