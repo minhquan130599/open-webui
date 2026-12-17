@@ -937,6 +937,7 @@ async def update_project_work(
     owners: Optional[list[str]] = None,
     confirm: bool = False,
     force_new: bool = False,
+    all_members: bool = False,
     __request__: Request = None,
     __user__: dict = None,
     __chat_id__: str = None,
@@ -980,6 +981,9 @@ async def update_project_work(
     :param progress: Progress 0-100
     :param blocker: What the work waits on (empty string clears it)
     :param owners: Names of the channel members who do it (replaces the owners)
+    :param all_members: true when the user gives the work to everyone in the channel ("tất cả thành viên", "cả nhóm",
+        "mọi người"): the owners are worked out the way the tracker does (the members but the user who asks, the
+        channel owner, managers and system admins; every member when that leaves nobody). Do not list names for it.
     :param confirm: true only after the user agreed to the preview of several items (items)
     :param force_new: add even though the project has an item of that name (the user said it is new)
     :return: What was changed, or what is still needed
@@ -1033,7 +1037,12 @@ async def update_project_work(
         given = {'ten': title, 'han': due, 'han_gio': due_time, 'trang_thai': STATUS_IN.get(str(status or '').lower(), status),
                  'tien_do': progress, 'vuong_mac': blocker}
         fields = edits.clean_fields({k: v for k, v in given.items() if v is not None and not (k == 'trang_thai' and v == '')})
-        if owners is not None:
+        if all_members:
+            from open_webui.tracker import assign
+
+            everyone = assign.everyone(await assign.build_context(match), {__user__.get('id')})
+            fields.update(await edits.owner_fields(match.id, list(everyone.values())))
+        elif owners is not None:
             people = await channel_people(match)
             ids, unknown = [], []
             for name in owners:
@@ -1147,6 +1156,7 @@ async def update_project_work_batch(
       title    new name (update with item), or the name of a new item; without item, it names the item to update
       due      YYYY-MM-DD ("" clears it); due_time HH:MM; status todo|doing|blocked|paused|done; progress 0-100;
       blocker  ("" clears it); owners  [names of channel members] (replaces the owners)
+      all_members  true when the row gives the work to everyone in the channel (owners worked out like the tracker)
       row      the row's number or label in the file, to report back
       force_new  true when the user said a "new" row that has the same name as an existing item is new anyway
 

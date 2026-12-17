@@ -61,6 +61,56 @@ class Context:
         )
 
 
+async def build_context(channel) -> 'Context':
+    """Who is in a channel and what part they play, for working out owners (here and in the assistant's edit tool)."""
+    from open_webui.tracker import channel_config
+    from open_webui.tracker.people import channel_people, channel_roles
+
+    people = await channel_people(channel)
+    member_ids, manager_ids = await channel_roles(channel)
+    return Context(
+        people=people,
+        member_ids=member_ids,
+        owner_id=channel.user_id,
+        manager_ids=manager_ids,
+        admin_ids={p.id for p in people if p.role == 'admin'},
+        config=await channel_config.get(channel.id),
+    )
+
+
+def everyone(ctx: 'Context', sender_ids: set[str], every_member: bool = False) -> dict[str, str]:
+    """"Everyone" in the channel, shown name -> account: the members but the senders and (unless called with an
+    explicit @all, every_member) the system admins, the channel owner, managers and people who do not take shared
+    work. Nobody left (a small channel: the sender and its owner): every member, so the work is not left unassigned
+    (báo-cáo-1-2, 17/12/2026)."""
+    ids = [i for i in (ctx.member_ids or [p.id for p in ctx.people]) if i in ctx.by_id]
+    excluded = set(sender_ids) if every_member else ctx.left_out() | set(sender_ids)
+    chosen = [i for i in ids if i not in excluded] or ids
+    return {shown_name(ctx.by_id[i], ctx.people): i for i in chosen}
+
+
+MEMBERS_SHOWN = 80
+
+
+def members_text(ctx: 'Context') -> str:
+    """The channel's members with their part, for the assistant (it gives owners by name and could not list them)."""
+    ids = [i for i in (ctx.member_ids or [p.id for p in ctx.people]) if i in ctx.by_id]
+    if not ids:
+        return ''
+    parts = []
+    for i in ids[:MEMBERS_SHOWN]:
+        marks = [word for word, on in (('chủ kênh', i == ctx.owner_id), ('quản lý', i in ctx.manager_ids),
+                                        ('quản trị hệ thống', i in ctx.admin_ids)) if on]
+        parts.append(shown_name(ctx.by_id[i], ctx.people) + (f' ({", ".join(marks)})' if marks else ''))
+    more = f' … và {len(ids) - MEMBERS_SHOWN} người khác' if len(ids) > MEMBERS_SHOWN else ''
+    return (
+        f'THÀNH VIÊN KÊNH ({len(ids)} người; người phụ trách chỉ được chọn trong số này): '
+        + '; '.join(parts) + more
+        + '\nGiao cho "tất cả / cả nhóm / mọi người trong kênh": dùng all_members=true của update_project_work (máy '
+        'tự tính như tracker), không tự liệt kê tên.'
+    )
+
+
 @dataclass
 class Resolved:
     names: list[str] = field(default_factory=list)
@@ -205,14 +255,9 @@ def resolve(
             result.names, result.teams = [role_name], [role_name]
     elif kind == 'ca_nhom':
         senders = {s.sender_id for s in sources if s.sender_id}
-        excluded = senders if giao_cho.get('goi_tat_ca') else ctx.left_out() | senders
-        ids = ctx.member_ids or [p.id for p in ctx.people]
         result.group = 'Cả nhóm'
-        for i in ids:
-            if i not in excluded and i in ctx.by_id:
-                shown = shown_name(ctx.by_id[i], ctx.people)
-                result.names.append(shown)
-                result.links[shown] = i
+        result.links = everyone(ctx, senders, bool(giao_cho.get('goi_tat_ca')))
+        result.names = list(result.links)
     elif kind == 'tu_nhan':
         sender = next((s.sender_id for s in sources if s.sender_id in ctx.by_id), None)
         if sender:

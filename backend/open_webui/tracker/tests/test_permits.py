@@ -191,3 +191,61 @@ def test_origin_is_kept_with_the_edit_only_through_the_assistant():
     finally:
         edits.ORIGIN.reset(token)
     assert edits.ORIGIN.get() is None
+
+
+def test_message_asking_the_assistant_waits_for_its_reply():
+    """The tracker reads a message that asks the assistant only once the reply is done (the assistant may save the
+    change itself and tag the message): read earlier, the item was written twice (báo-cáo-1-2, 17/12/2026)."""
+    from types import SimpleNamespace as M
+
+    from open_webui.tracker.service import AI_REPLY_WAIT_NS, _awaiting_ai
+
+    now = 10 * AI_REPLY_WAIT_NS
+    plain = M(id='a', created_at=now - 50, content='Lan xong báo cáo', meta=None)
+    ask = M(id='b', created_at=now - 40, content='<@M:Knight|Knight> thêm việc đi ngủ lúc 22h', meta=None)
+    reply = M(id='r', created_at=now - 39, content='', meta={'model_id': 'Knight', 'asked_by': 'b'})
+    batch = [plain, ask]
+
+    assert _awaiting_ai(batch, [], now) is ask, 'asked, no reply yet'
+    assert _awaiting_ai(batch, [plain, ask, reply], now) is ask, 'reply still being written'
+    done = M(**{**vars(reply), 'meta': {**reply.meta, 'done': True}})
+    assert _awaiting_ai(batch, [plain, ask, done], now) is None, 'answered: read it (with its tag)'
+    # A reply in a thread that did not call the assistant by name waits the same way.
+    follow = M(id='c', created_at=now - 30, content='nếu có rồi thì cập nhật thôi', meta=None)
+    assert _awaiting_ai([follow], [follow, M(id='s', created_at=now - 29, content='', meta={'asked_by': 'c'})], now) is follow
+    # The assistant never answered: after the wait the message is read anyway.
+    assert _awaiting_ai(batch, [], now + AI_REPLY_WAIT_NS) is None
+    assert _awaiting_ai([plain], [], now) is None
+
+
+def _team(*people, owner=None, managers=(), admins=()):
+    from open_webui.tracker import assign
+    from open_webui.tracker.people import Person
+
+    persons = [Person(id=p, name=p.capitalize(), email='', role='admin' if p in admins else 'user') for p in people]
+    return assign.Context(people=persons, member_ids=list(people), owner_id=owner, manager_ids=set(managers),
+                          admin_ids=set(admins), config={})
+
+
+def test_everyone_leaves_out_sender_owner_and_admins_but_never_nobody():
+    """"Tất cả thành viên": the members but the sender, the owner, managers and admins; in a channel of only the sender
+    and its owner that was nobody and the item stayed unassigned (báo-cáo-1-2, 17/12/2026): then every member."""
+    from open_webui.tracker import assign
+
+    big = _team('chien', 'e', 'lan', 'nam', owner='e', admins=('chien',))
+    assert set(assign.everyone(big, {'chien'}).values()) == {'lan', 'nam'}
+    assert set(assign.everyone(big, {'chien'}, every_member=True).values()) == {'e', 'lan', 'nam'}, '@all'
+    small = _team('chien', 'e', owner='e', admins=('chien',))
+    assert set(assign.everyone(small, {'chien'}).values()) == {'chien', 'e'}
+    # The tracker's reading of such a message gives the same people.
+    resolved = assign.resolve({'kieu': 'ca_nhom'}, [], [assign.Source(text='x', sender_id='chien')], small)
+    assert set(resolved.links.values()) == {'chien', 'e'} and not resolved.unassigned
+
+
+def test_the_assistant_is_told_the_members():
+    from open_webui.tracker import assign
+
+    text = assign.members_text(_team('chien', 'e', 'lan', owner='e', managers=('lan',), admins=('chien',)))
+    assert 'E (chủ kênh)' in text and 'Lan (quản lý)' in text and 'Chien (quản trị hệ thống)' in text
+    assert 'all_members=true' in text
+    assert assign.members_text(_team()) == ''

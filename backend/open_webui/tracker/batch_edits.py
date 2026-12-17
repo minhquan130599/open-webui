@@ -187,7 +187,12 @@ async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evi
         except edits.EditError as e:
             skip(str(e))
             continue
-        if row.get('owners'):
+        if row.get('all_members'):
+            from open_webui.tracker import assign
+
+            everyone = assign.everyone(await assign.build_context(channel), {user_id})
+            fields.update(await edits.owner_fields(channel.id, list(everyone.values())))
+        elif row.get('owners'):
             owner, unknown = await _owners(channel, list(row['owners']))
             if unknown:
                 skip('Không có trong thành viên kênh (hoặc trùng tên): ' + ', '.join(unknown))

@@ -289,3 +289,38 @@ def test_same_name_channels_are_asked_not_guessed(monkeypatch):
     rows = [{'project': 'test02', 'item': 'Viết tài liệu hướng dẫn sử dụng K9', 'status': 'done'}]
     planned = asyncio.run(batch_edits.plan(rows, None, 'u', None))
     assert planned[0]['ket_qua'] == 'can_chon' and [c['co_viec'] for c in planned[0]['kenh_ung_vien']] == [True, False]
+
+
+def test_everyone_in_the_channel_is_worked_out_like_the_tracker(single, monkeypatch):
+    """"Người thực hiện: tất cả thành viên" (all_members): the same people the tracker would give the work to, not a
+    list of names the assistant guessed from the messages (báo-cáo-1-2, 17/12/2026)."""
+    from open_webui.tracker import assign
+    from open_webui.tracker.people import Person
+
+    people = [Person(id=i, name=i, role='admin' if i == 'u' else 'user') for i in ('u', 'chu', 'lan')]
+
+    async def context(channel):
+        return assign.Context(people=people, member_ids=['u', 'chu', 'lan'], owner_id='chu', manager_ids=set(),
+                              admin_ids={'u'}, config={})
+
+    given = []
+
+    async def owner_fields(channel_id, ids):
+        given.append(list(ids))
+        return {'phu_trach': list(ids), 'phu_trach_ids': list(ids)}
+
+    monkeypatch.setattr(assign, 'build_context', context)
+    monkeypatch.setattr(edits, 'owner_fields', owner_fields)
+    assert _call(project='Dự án Hà Tĩnh', action='add', title='Đi ngủ lúc 22h', all_members=True)['ok']
+    assert given == [['lan']]  # the sender (u), the channel owner left out
+    people[:] = people[:2]
+
+    async def small(channel):
+        return assign.Context(people=people, member_ids=['u', 'chu'], owner_id='chu', manager_ids=set(),
+                              admin_ids={'u'}, config={})
+
+    monkeypatch.setattr(assign, 'build_context', small)
+    assert _call(project='Dự án Hà Tĩnh', action='add', title='Thức dậy lúc 7h', all_members=True)['ok']
+    assert given[-1] == ['u', 'chu'], 'nobody left: every member'
+    plan = asyncio.run(batch_edits.plan([{'project': 'Dự án Hà Tĩnh', 'item': 'a1', 'all_members': True}], None, 'u', None))
+    assert plan[0]['ket_qua'] == 'cap_nhat' and given[-1] == ['u', 'chu']

@@ -418,6 +418,19 @@ class TrackerTable:
             )
             return list(result.scalars().all())
 
+    async def get_messages_since(
+        self, channel_id: str, since: int, limit: int, db: Optional[AsyncSession] = None
+    ) -> list[Message]:
+        """Messages posted at or after `since`, oldest first (model replies included)."""
+        async with get_async_db_context(db) as db:
+            result = await db.execute(
+                select(Message)
+                .where(Message.channel_id == channel_id, Message.created_at >= since)
+                .order_by(Message.created_at)
+                .limit(limit)
+            )
+            return list(result.scalars().all())
+
     async def get_tail_messages(
         self, channel_id: str, watermark: int, limit: int, db: Optional[AsyncSession] = None
     ) -> list[Message]:

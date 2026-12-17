@@ -38,7 +38,7 @@ from open_webui.tracker.prompts import (
     two_tier_items,
 )
 from open_webui.tracker import assign, channel_config, chat_edits, check, dedupe
-from open_webui.tracker.people import channel_people, channel_roles, link_owners
+from open_webui.tracker.people import link_owners
 from open_webui.tracker.schema import (
     SCHEMA_VERSION,
     Assignment,
@@ -63,6 +63,13 @@ TZ = get_tz(TRACKER_TIMEZONE)
 MAX_EDITED_PER_BATCH = 20
 # How often a channel is retried while a posted file is still being extracted.
 FILE_RETRY_NS = 20 * 1_000_000_000
+# A message that asks the AI assistant is read once the assistant has answered it (its reply is 'done'): the assistant
+# may save the change itself (tracker.tools) and then tags the message with it (tracker.chat_edits). Read before that,
+# the same item was written twice, or the assistant found the tracker's copy and stopped (báo-cáo-1-2, 17/12/2026).
+# Not answered within AI_REPLY_WAIT_NS (the model failed or is stuck): the message is read anyway.
+AI_REPLY_WAIT_NS = 5 * 60 * 1_000_000_000
+AI_REPLY_RETRY_NS = 15 * 1_000_000_000
+AI_REPLY_SCAN = 500  # messages read after the batch's first one to find the assistant's replies
 
 
 def is_tracked_message(message: Message) -> bool:
@@ -154,6 +161,27 @@ def _select_batch(messages: list[Message]) -> tuple[list[Message], int]:
         used += size
         watermark = m.created_at
     return selected, watermark
+
+
+def _awaiting_ai(batch: list[Message], later: list[Message], now: int) -> Optional[Message]:
+    """The first message of the batch the assistant is still answering: one of its replies (meta.asked_by) is not
+    done, or it calls the assistant and no reply exists yet. Messages older than AI_REPLY_WAIT_NS never wait."""
+    replies: dict[str, list[dict]] = {}
+    for message in later:
+        meta = message.meta or {}
+        if meta.get('asked_by'):
+            replies.setdefault(meta['asked_by'], []).append(meta)
+    for message in batch:
+        if now - message.created_at >= AI_REPLY_WAIT_NS:
+            continue
+        answers = replies.get(message.id)
+        if answers is None:
+            if ai_mentions(message.content or ''):
+                return message
+            continue
+        if not all(answer.get('done') for answer in answers):
+            return message
+    return None
 
 
 async def _summarize_batch_attachments(
@@ -1522,6 +1550,14 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         new_messages = await Trackers.get_new_messages(channel_id, row.watermark, TRACKER_BATCH_MAX_MESSAGES)
         batch, watermark = _select_batch(new_messages)
         watermark = watermark if watermark is not None else row.watermark
+        # Stop before a message the assistant is still answering; it and what follows are read on a later run.
+        held = None
+        if batch:
+            later = await Trackers.get_messages_since(channel_id, batch[0].created_at, AI_REPLY_SCAN)
+            held = _awaiting_ai(batch, later, time.time_ns())
+        if held:
+            batch = batch[: batch.index(held)]
+            watermark = _watermark_before(new_messages, held, row.watermark)
 
         extractions: dict[str, list[dict]] = {}
         # Files marked as reference material are not read (nor their items extracted).
@@ -1533,7 +1569,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         )
         if stop:
             watermark = _watermark_before(new_messages, stop, row.watermark)
-        retry_after_ns = FILE_RETRY_NS if waiting else 0
+        retry_after_ns = FILE_RETRY_NS if waiting else AI_REPLY_RETRY_NS if held else 0
 
         edited = [
             m
@@ -1651,17 +1687,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         seen_contents: dict = {}  # file contents matched in this run: a copy sent again is not asked about again
         file_tasks: list[dict] = []
         merged_away, summaries = set(), []
-        people = await channel_people(channel)
-        member_ids, manager_ids = await channel_roles(channel)
-        config = await channel_config.get(channel_id)
-        ctx = assign.Context(
-            people=people,
-            member_ids=member_ids,
-            owner_id=channel.user_id,
-            manager_ids=manager_ids,
-            admin_ids={p.id for p in people if p.role == 'admin'},
-            config=config,
-        )
+        ctx = await assign.build_context(channel)
+        people, config = ctx.people, ctx.config
         members = sorted({assign.display_name(p.name) for p in people if p.name})
         raw = {m.id: m for m in candidates}
         counts: dict = {}
@@ -2048,6 +2075,13 @@ async def build_channel_context(channel_id: str, exclude_message_ids: Optional[s
         )
     else:
         parts.append('TRẠNG THÁI DỰ ÁN: chưa có bản tổng hợp.')
+    try:
+        channel = await Channels.get_channel_by_id(channel_id)
+        members = assign.members_text(await assign.build_context(channel)) if channel else ''
+        if members:
+            parts.append(members)
+    except Exception:
+        log.exception('Tracker: could not list the members of channel %s', channel_id)
 
     exclude = exclude_message_ids or set()
     tail = [
