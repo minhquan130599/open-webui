@@ -26,3 +26,23 @@ def test_enabled_private_chat_still_requires_an_actual_successful_tool_result():
 
 def test_disabled_tracker_does_not_inject_channel_processing_instructions():
     assert project_work_chat_policy('channel:project', tracker_enabled=False, chat_edits_enabled=False) == ''
+
+
+def test_channel_with_edits_tells_the_assistant_to_record_what_is_said_to_it():
+    # The tracker leaves messages said to the assistant to it, so "it records itself" would lose the work.
+    policy = project_work_chat_policy('channel:project', tracker_enabled=True, chat_edits_enabled=False,
+                                      channel_edits_enabled=True)
+    assert 'KHÔNG đọc tin gửi cho trợ lý' in policy and 'tự ghi bằng update_project_work' in policy
+    assert 'không cần gọi' not in policy
+
+
+def test_channel_answer_facts_follow_the_channel_edit_switch(monkeypatch):
+    from open_webui.routers import channels
+    from open_webui.tracker import config
+
+    monkeypatch.setattr(config, 'TRACKER_ENABLE_CHANNEL_EDITS', True)
+    on = channels.tracker_facts()
+    assert 'update_project_work' in on and 'You have no tool' not in on
+    monkeypatch.setattr(config, 'TRACKER_ENABLE_CHANNEL_EDITS', False)
+    off = channels.tracker_facts()
+    assert 'You have no tool' in off and 'open_in_terminal' in off

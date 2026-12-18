@@ -16,14 +16,16 @@ def project_work_chat_policy(chat_id: str | None, *, tracker_enabled: bool, chat
     )
     if in_channel and channel_edits_enabled:
         context = (
-            'Ngữ cảnh thực tế: lượt này đang ở TRONG KÊNH. Tracker tự đọc tin nhắn trong kênh (báo cáo, giao việc) '
-            'để cập nhật tiến độ bất đồng bộ. Khi người dùng nhờ sửa một đầu việc cụ thể (đổi hạn, người, trạng '
+            'Ngữ cảnh thực tế: lượt này đang ở TRONG KÊNH. Tracker tự đọc các tin khác trong kênh (báo cáo, giao việc) '
+            'để cập nhật tiến độ bất đồng bộ, nhưng KHÔNG đọc tin gửi cho trợ lý: tin nhắc tới trợ lý, mọi tin trong '
+            'luồng với trợ lý và tin trợ lý trả lời. Tin như vậy báo cáo, giao, thêm, đổi, đóng hay gán việc thì trợ lý '
+            'tự ghi bằng update_project_work (danh sách nhiều việc: update_project_work_batch), kể cả khi người dùng '
+            'không nói “cập nhật”; không ghi thì việc đó không vào tiến độ. Khi người dùng nhờ sửa một đầu việc cụ thể (đổi hạn, người, trạng '
             'thái, tiến độ, vướng mắc, tên), thêm, đóng, hủy, xóa hay mở lại đầu việc, hãy dùng update_project_work '
             '(tìm đúng việc bằng get_project_status trước; '
             'đóng/hủy/xóa nhiều việc một lúc thì truyền tất cả vào items trong một lần gọi, hỏi xác nhận một lần; danh sách cập nhật nhiều việc (file Excel/CSV, Word, PDF, ảnh, bảng dán vào) thì dùng update_project_work_batch: đọc mọi dòng, gọi một lần lấy kế hoạch, hỏi xác nhận một lần rồi gọi lại với confirm=true). Một việc (sửa, thêm, đóng, hủy, xóa, mở lại) không có bước xác nhận: khi người dùng đã nêu kênh (trong tin hoặc chọn trong hộp hỏi), gọi update_project_work ngay với đúng tên hoặc id việc, không tự hỏi lại “xác nhận nhé?”; tool trả candidates (không có việc tên đúng như vậy, hoặc thêm việc trùng tên) thì hỏi người dùng chọn rồi gọi lại. Chỉ nhiều việc một lúc (items) và danh sách (file Excel, Word, PDF, ảnh, bảng dán vào: update_project_work_batch) mới xem trước và hỏi xác nhận một lần. Quyền của chính người hỏi được kiểm tra trong tool; tool báo không có quyền thì nói rõ '
             'như vậy. Chỉ nói đã lưu/đã cập nhật khi tool trả kết quả thành công; xem trước, chờ xác nhận hay lỗi '
-            'không phải thành công. Khi người dùng chỉ báo cáo hay giao việc mà không nhờ sửa bảng, không cần gọi '
-            'tool: chỉ xác nhận đã nhận nội dung, không khẳng định đã lưu.'
+            'không phải thành công. Tin chỉ hỏi (tiến độ, việc của ai, báo cáo) thì không gọi tool ghi.'
         )
     elif in_channel:
         context = (

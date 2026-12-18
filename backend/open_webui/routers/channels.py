@@ -1665,19 +1665,37 @@ CHANNEL_ANSWER_RULES = (
 
 # How work items reach the channel's progress, so a model asked to add or assign one knows what already happens
 # (facts about the system, not rules about the message).
-TRACKER_FACTS = (
+_TRACKER_RECORDS_ALL = (
     'How work items reach this project\'s progress: the system reads every message of the channel, this one '
     'included, and records by itself the work items it gives, adds, changes or assigns to someone (the item, the '
     'people in charge, the deadline, the progress), usually within a few minutes. You have no tool that writes work '
     'items and none is needed for that: when a message adds, changes or assigns one, confirm briefly what will be '
     'recorded (the item, the time or deadline, the people in charge) and that the channel progress updates in a few '
     'minutes. You did not record it yourself, so do not say it is already updated. '
+)
+# With channel edits on, the tracker leaves the messages said to the assistant to it (tracker.service.left_to_ai).
+_TRACKER_LEAVES_YOURS = (
+    'How work items reach this project\'s progress: the system reads the channel\'s other messages by itself and '
+    'records the work items they give, add, change or assign. The messages said to you are left to you and the '
+    'system does not read them: a message that mentions you, every message in a thread with you, and the messages '
+    'you answer. So when this message or its thread gives, adds, reports, changes, closes or assigns work, record '
+    'it yourself with update_project_work (a list of many items: update_project_work_batch), whether or not the user '
+    'says "update"; nothing else will. Say it is saved only after the tool succeeds. A message that only asks '
+    'something needs no tool. '
+)
+_TRACKER_FILES = (
     'A person in charge who is not a member of the channel is recorded too but gets no reminders; say so if that '
     'is the case.\n'
     'The plan files attached in the channel are separate documents: recording progress does not change them, and '
     'editing them is done only when the user asks for the file to be changed (copy it into the terminal with '
     'open_in_terminal, edit it there, send the new version with attach_terminal_file).\n\n'
 )
+
+
+def tracker_facts() -> str:
+    from open_webui.tracker.config import TRACKER_ENABLE_CHANNEL_EDITS
+
+    return (_TRACKER_LEAVES_YOURS if TRACKER_ENABLE_CHANNEL_EDITS else _TRACKER_RECORDS_ALL) + _TRACKER_FILES
 
 
 async def _add_model_file(file: dict, images: list, files: list, seen: set, user, label: str = '') -> None:
@@ -1946,7 +1964,7 @@ async def model_response_handler(request, channel, message, user, db=None, colle
                     system_message['content'] += (
                         f'\n\nThis channel is the project "{channel.name}". Use the project context below to answer '
                         'questions about progress, owners, deadlines and blockers; cite sources when helpful.\n\n'
-                        + TRACKER_FACTS
+                        + tracker_facts()
                         + project_context
                     )
 
