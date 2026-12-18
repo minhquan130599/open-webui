@@ -623,13 +623,21 @@ class TrackerTable:
         row.version = (row.version or 0) + 1
         row.updated_at = now
 
-    async def edit_state(self, channel_id: str, change, db: Optional[AsyncSession] = None) -> bool:
-        """Apply change(state) -> bool to the stored state under the row lock; saved when it returns True."""
+    async def edit_state(
+        self, channel_id: str, change, db: Optional[AsyncSession] = None, create: bool = False
+    ) -> bool:
+        """Apply change(state) -> bool to the stored state under the row lock; saved when it returns True.
+        create: a channel the tracker has not summed up yet (new, nothing read) starts from an empty state, so an item
+        added by hand is kept (the assistant adding the first item of a new channel failed: "123", 18/12/2026); the
+        tracker's first run then reads the messages on top of it."""
         now = time.time_ns()
         async with get_async_db_context(db) as db:
             row = await self._locked_row(db, channel_id)
-            if not row or not row.state:
+            if not create and (not row or not row.state):
                 return False
+            if row is None:
+                row = _new_state_row(channel_id, now)
+                db.add(row)
             state = load_state(row.state)
             ensure_item_ids(state)
             if not change(state):

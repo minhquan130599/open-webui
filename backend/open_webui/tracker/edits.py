@@ -653,7 +653,7 @@ async def add_item(channel_id: str, fields: dict, *, user, via: str = 'ui', chat
         state.hang_muc.append(item)
         return True
 
-    if not await Trackers.edit_state(channel_id, change):
+    if not await Trackers.edit_state(channel_id, change, create=True):
         raise LookupError('tracker')
     kept = {k: v for k, v in fields.items() if k in FIELDS or k in ('phu_trach_ids', 'phu_trach_links', 'chi_tiet')}
     edit = await record(channel_id, 'them', user_id=user.id, user_name=user.name or '', item_id=item.id, fields=kept,

@@ -2018,7 +2018,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 merged_away |= await dedupe.review(channel.name, state, counts, answers, today)
             state.ra_trung_luc, state.ra_trung_den = today, loaded_at
             llm.note_time('ra_trung', time.monotonic() - deduping)
-        pending += _drop_ai_tasks(state, old_state, candidates, await _ai_names(candidates), today)
+        # A member who goes by a model's name (an account called "Knight") is a person, not the assistant: their
+        # items were dropped or lost their owner ("123", 18/12/2026).
+        ai_names = await _ai_names(candidates) - {normalize_key(p.name or '') for p in ctx.people}
+        pending += _drop_ai_tasks(state, old_state, candidates, ai_names, today)
         chat_marks, unmatched = await _marks_from_chat(channel_id, file_drops, time.time_ns()) if file_drops else ({}, [])
         for file_id, mark in chat_marks.items():
             await Trackers.set_file_mark(channel_id, file_id, mark, mark['msg'])
