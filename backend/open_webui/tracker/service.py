@@ -1659,6 +1659,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             rereads = {m.id: m for m in await Trackers.get_messages_by_ids(channel_id, set(reread.values()))}
             for file_id, message_id in reread.items():
                 message = rereads.get(message_id)
+                if message is not None and saved_by_ai(message):
+                    message = None  # the assistant wrote this file's work: not read again
                 files = [f for f in ((message.data or {}).get('files') or []) if isinstance(f, dict)] if message else []
                 if not any(media._file_id(f) == file_id for f in files) or message.id in extractions:
                     reread_done.add(file_id)
@@ -2174,7 +2176,6 @@ async def build_channel_context(channel_id: str, exclude_message_ids: Optional[s
             header += f' ({omitted} tin cũ hơn đã lược bỏ)'
         parts.append(header + '\n<du_lieu>\n' + '\n'.join(lines) + '\n</du_lieu>')
 
-    if row and row.dirty_at:
-        await Trackers.request_refresh(channel_id)
-
+    # No run is started from here: what the assistant reads may be newer than the summary (the messages above), and
+    # the channel is run once it is quiet or someone presses refresh, never while the assistant answers.
     return '\n\n'.join(parts)

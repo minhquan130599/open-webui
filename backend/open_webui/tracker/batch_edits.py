@@ -120,9 +120,12 @@ async def _owners(channel, names: list) -> tuple[dict, list[str]]:
     return await edits.owner_fields(channel.id, ids), []
 
 
-async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evidence: Optional[str] = None) -> list[dict]:
+async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evidence: Optional[str] = None,
+               from_file: Optional[list] = None) -> list[dict]:
     """Each row with its outcome ('cap_nhat' | 'tao_moi' | 'can_chon' | 'bo_qua') and what is needed to save it.
-    evidence: what the user wrote and the files they sent (tools.user_evidence); a channel not in it is not saved."""
+    evidence: what the user wrote and the files they sent (tools.user_evidence); a channel not in it is not saved.
+    from_file: the items the tracker already wrote from the file the rows were read from; a "new" row is then one of
+    them unless the user said it is new (force_new), so it is chosen among them instead of being added again."""
     from open_webui.tracker import edits
     from open_webui.tracker.models import Trackers
     from open_webui.tracker.tools import _accessible_channels, _resolve_project, named_by_user
@@ -214,6 +217,13 @@ async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evi
                 continue
             if not await edits.can_edit(channel, user, 'them', None, fields):
                 skip('Không có quyền tạo việc trong kênh này.')
+                continue
+            if from_file and not row.get('force_new'):
+                close = await similar_items(fields['ten'], from_file) or from_file
+                out.append({**entry, 'ket_qua': 'can_chon', 'ten': fields['ten'],
+                            'ly_do': 'Tệp này đã được hệ thống đọc và ghi thành việc: dòng này là việc nào trong số đó '
+                                     '(item = id) thì cập nhật việc đó; chỉ khi chắc là việc mới mới force_new.',
+                            'ung_vien': [_brief(i) for i in close[:CANDIDATES]]})
                 continue
             near = [] if row.get('force_new') else await similar_items(fields['ten'], items)
             out.append({**entry, 'ket_qua': 'tao_moi', 'ten': fields['ten'], '_channel': channel, '_kind': kind,

@@ -201,6 +201,18 @@ class TrackerTable:
                     await db.execute(update(TrackerState).where(TrackerState.channel_id == channel_id).values(**values))
             await db.commit()
 
+    async def mark_changed(self, channel_id: str, db: Optional[AsyncSession] = None) -> None:
+        """A change made outside the channel's messages (the assistant added an item): the channel is run like after a
+        message, once it has been quiet for TRACKER_IDLE_SECONDS, never at once."""
+        now = time.time_ns()
+        async with get_async_db_context(db) as db:
+            await db.execute(
+                update(TrackerState)
+                .where(TrackerState.channel_id == channel_id)
+                .values(last_activity_at=now, dirty_at=func.coalesce(TrackerState.dirty_at, now), updated_at=now)
+            )
+            await db.commit()
+
     async def request_refresh(self, channel_id: str, db: Optional[AsyncSession] = None) -> None:
         """Process the channel on the next poll (used when someone asks). With nothing pending the run only checks
         that the items' messages still exist (no model call)."""

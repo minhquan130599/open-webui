@@ -102,3 +102,53 @@ async def note(channel_id: str, reply_id: Optional[str], user_id: str, key: str,
     except Exception:
         log.exception('Tracker: could not tag the message asking the assistant for "%s"', key)
         return None
+
+
+FILE_SCAN = 2000  # channel messages looked through, newest first, for the file the assistant read rows from
+
+
+def _same_file(entry: dict, ref: str) -> bool:
+    """The file entry is the one named: its id, or its name (with or without the extension)."""
+    from open_webui.tracker import media
+    from open_webui.tracker.schema import normalize_key
+
+    name = str(entry.get('name') or entry.get('filename') or (entry.get('file') or {}).get('filename') or '')
+    wanted = normalize_key(ref)
+    return bool(ref) and (
+        media._file_id(entry) == ref.strip() or (bool(wanted) and wanted in (normalize_key(name), normalize_key(name.rsplit('.', 1)[0])))
+    )
+
+
+async def file_messages(channel_id: str, ref: str) -> list[Message]:
+    """The channel's messages carrying the file named ref (its id or its name), oldest first."""
+    if not str(ref or '').strip():
+        return []
+    async with get_async_db_context() as db:
+        rows = (await db.execute(
+            select(Message)
+            .where(Message.channel_id == channel_id, Message.data.is_not(None))
+            .order_by(Message.created_at.desc())
+            .limit(FILE_SCAN)
+        )).scalars().all()
+    found = [
+        m for m in rows
+        if any(isinstance(f, dict) and _same_file(f, ref) for f in ((m.data or {}).get('files') or []))
+    ]
+    return sorted(found, key=lambda m: m.created_at or 0)
+
+
+async def note_messages(message_ids: list[str], key: str, status: str, text: str) -> None:
+    """Tag these messages too (the ones carrying the file the assistant saved rows from), so the tracker does not read
+    the file a second time."""
+    if not message_ids:
+        return
+    entry = {'khoa': key, 'trang_thai': status, 'noi_dung': text[:300]}
+    try:
+        async with get_async_db_context() as db:
+            for message_id in message_ids:
+                message = await db.get(Message, message_id)
+                if message is not None:
+                    await _write(db, message, entry)
+            await db.commit()
+    except Exception:
+        log.exception('Tracker: could not tag the messages of the file for "%s"', key)

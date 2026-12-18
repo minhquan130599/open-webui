@@ -380,3 +380,84 @@ def test_in_a_channel_asking_back_tags_the_message_as_waiting(single, monkeypatc
     notes.clear()
     assert call(action='add', title='Bàn giao HCC')['ok']
     assert [n[2] for n in notes] == ['da_luu']
+
+
+def test_rows_from_a_file_the_tracker_read_are_matched_not_added(fake):
+    """The tracker already wrote the file's work: a "new" row is chosen among those items, not added a second time;
+    a row the user said is new is still added."""
+    file_items = [STATES['ch-a'].hang_muc[0]]
+    rows = [{'project': 'Dự án Hà Tĩnh', 'title': 'Lắp đặt điểm đợt 1', 'new': True},
+            {'project': 'Dự án Hà Tĩnh', 'title': 'Bàn giao HCC', 'new': True, 'force_new': True}]
+    planned = asyncio.run(batch_edits.plan(rows, None, 'u', None, None, file_items))
+    assert [e['ket_qua'] for e in planned] == ['can_chon', 'tao_moi']
+    assert planned[0]['ung_vien'][0]['id'] == 'a1'
+
+
+def test_the_file_is_known_by_id_or_name():
+    from open_webui.tracker.chat_edits import _same_file
+
+    entry = {'id': 'f-1', 'name': 'Kế hoạch tháng 12.xlsx'}
+    assert _same_file(entry, 'f-1') and _same_file(entry, 'kế hoạch tháng 12.xlsx') and _same_file(entry, 'Kế hoạch tháng 12')
+    assert not _same_file(entry, 'Kế hoạch tháng 11') and not _same_file(entry, '')
+
+
+@pytest.fixture
+def in_channel(single, monkeypatch):
+    """The batch tool in channel ch-a, with the file "KH.xlsx" posted in message fm (sources msg:fm, file:f-1)."""
+    from open_webui.tracker import chat_edits, config
+
+    monkeypatch.setattr(config, 'TRACKER_ENABLE_CHANNEL_EDITS', True)
+    world = {'notes': [], 'watermark': 0, 'lease_until': None, 'file_items': []}
+    file_msg = SimpleNamespace(id='fm', created_at=100, meta=None, data={'files': [{'id': 'f-1', 'name': 'KH.xlsx'}]})
+
+    async def file_messages(channel_id, ref):
+        return [file_msg] if chat_edits._same_file(file_msg.data['files'][0], ref) else []
+
+    async def note(channel_id, reply_id, user_id, key, status, text):
+        world['notes'].append(('ask', status))
+
+    async def note_messages(ids, key, status, text):
+        world['notes'].append((tuple(ids), status))
+
+    async def get_state(channel_id):
+        items = STATES[channel_id].hang_muc + world['file_items']
+        return SimpleNamespace(state=ProjectState(hang_muc=items).model_dump(), watermark=world['watermark'],
+                               lease_until=world['lease_until'], archive=[])
+
+    monkeypatch.setattr(chat_edits, 'file_messages', file_messages)
+    monkeypatch.setattr(chat_edits, 'note', note)
+    monkeypatch.setattr(chat_edits, 'note_messages', note_messages)
+    monkeypatch.setattr(Trackers, 'get_state', get_state)
+    return world
+
+
+def _batch(**kw):
+    return json.loads(asyncio.run(tools.update_project_work_batch(
+        __user__={'id': 'u'}, __chat_id__='channel:ch-a', __message_id__='r1', **kw)))
+
+
+def test_rows_from_an_unread_file_leave_the_file_to_the_assistant(in_channel, single):
+    rows = [{'title': 'Khảo sát điểm mới', 'new': True}]
+    plan = _batch(changes=rows, file='KH.xlsx')
+    assert plan['counts'] == {'tao_moi': 1} and (('fm',), 'cho_xac_nhan') in in_channel['notes']
+    saved = _batch(changes=rows, file='KH.xlsx', confirm=True)
+    assert saved['ok'] and (('fm',), 'da_luu') in in_channel['notes'] and ('them', 'ch-a', 'Khảo sát điểm mới') in single
+
+
+def test_rows_from_a_file_already_read_are_not_added_again(in_channel, single):
+    in_channel['watermark'] = 200
+    in_channel['file_items'] = [WorkItem(id='f1', ten='Khảo sát điểm mới A', nguon=['msg:fm', 'file:f-1'])]
+    plan = _batch(changes=[{'title': 'Khảo sát điểm mới', 'new': True}], file='KH')
+    assert plan['counts'] == {'can_chon': 1} and plan['viec_tu_tep'][0]['id'] == 'f1'
+    assert not any(n[0] == ('fm',) for n in in_channel['notes'])  # the tracker's reading stays
+    assert not _batch(changes=[{'title': 'Khảo sát điểm mới', 'new': True}], file='KH', confirm=True)['saved']
+    assert not [c for c in single if c[0] == 'them']
+
+
+def test_nothing_is_saved_while_the_tracker_is_reading_the_file(in_channel, single):
+    import time
+
+    in_channel['lease_until'] = time.time_ns() + 60 * 1_000_000_000
+    out = _batch(changes=[{'title': 'Khảo sát điểm mới', 'new': True}], file='KH.xlsx', confirm=True)
+    assert 'đang đọc' in out['error'] and not single
+    assert 'không thấy tệp' in _batch(changes=[{'title': 'X', 'new': True}], file='khác.xlsx')['error']

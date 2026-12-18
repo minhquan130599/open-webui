@@ -14,7 +14,7 @@ from open_webui.models.channels import Channels
 from open_webui.tracker.models import Trackers
 from open_webui.tracker.prompts import format_time
 from open_webui.tracker.schema import WorkItem, load_state, normalize_key
-from open_webui.tracker.service import TZ, build_channel_context
+from open_webui.tracker.service import TZ, build_channel_context, saved_by_ai
 from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.search_words import matches_all, nothing_found, query_words
@@ -950,7 +950,8 @@ async def update_project_work(
     status, progress, blocker, owners or title, add a work item, or close / cancel / delete / reopen one. The change is
     saved in the project's progress under the user's name, kept when the tracker reads the channel again, and
     announced in the channel; nothing has to be posted in the channel. Only call it when the user asks for a change,
-    never to answer a question. In a channel, the tracker skips a message this saved from: save every piece of work
+    never to answer a question. Work read from a file (a plan, a list): update_project_work_batch with all its rows
+    and the file's name, never one add per row. In a channel, the tracker skips a message this saved from: save every piece of work
     that message gives, not only one; never save work from other messages of the channel (the tracker records them). The user's own permission applies.
 
     The project must be the one the user named in this chat (code checks the user wrote the channel's name; a call
@@ -1157,6 +1158,7 @@ async def update_project_work(
 async def update_project_work_batch(
     changes: list[dict],
     confirm: bool = False,
+    file: str = '',
     __request__: Request = None,
     __user__: dict = None,
     __chat_id__: str = None,
@@ -1196,8 +1198,14 @@ async def update_project_work_batch(
     and announced once per channel; rows still can_chon or bo_qua are not saved, report them. Never guess an item or
     a project the user did not give.
 
+    In a channel, when the rows were read from a file posted in the channel, give that file's name in file (as the
+    list of the channel's files writes it). The system may have read the file already: its rows that it wrote as
+    work items come back as can_chon with those items (also in viec_tu_tep); make each such row an update of its
+    item, so nothing is written twice. A file the system has not read yet is then left to these rows only.
+
     :param changes: The rows, as described above
     :param confirm: false for the plan, true to save after the user confirmed the plan
+    :param file: In a channel: the name of the channel file the rows were read from ("" when they were not)
     :return: The plan, or what was saved
     """
     from open_webui.tracker import batch_edits, chat_edits
@@ -1221,7 +1229,32 @@ async def update_project_work_batch(
 
         user = await Users.get_user_by_id(__user__.get('id'))
         evidence = None if in_channel else await user_evidence(__messages__, __files__, __chat_id__)
-        planned = await batch_edits.plan(rows, user, __user__.get('id'), __chat_id__, evidence)
+        # The file the rows come from, when it was posted in this channel: the tracker reads it too. Already read into
+        # items: the rows are matched to those items, never added again. Not read yet: its messages are tagged, so the
+        # tracker leaves the file to these rows. Being read right now: nothing is saved until that run ends.
+        file_msgs, from_file = [], None
+        if in_channel and str(file or '').strip():
+            channel = (await _accessible_channels(__user__.get('id'), __chat_id__))[0]
+            file_msgs = await chat_edits.file_messages(channel.id, file)
+            if not file_msgs:
+                return _answer(error=f'Chưa lưu gì: không thấy tệp «{file}» trong kênh. Ghi đúng tên tệp như danh sách '
+                                     'tệp của kênh; danh sách không lấy từ tệp của kênh thì để trống file.')
+            track = await Trackers.get_state(channel.id)
+            watermark = track.watermark if track else 0
+            unread = [m for m in file_msgs if not saved_by_ai(m) and (m.created_at or 0) > watermark]
+            if unread and track and track.lease_until and track.lease_until > time.time_ns():
+                return _answer(error='Chưa lưu gì: hệ thống đang đọc kênh, có cả tệp này. Thử lại sau 1-2 phút để '
+                                     'không ghi trùng những việc hệ thống vừa đọc từ tệp.')
+            from open_webui.tracker import media
+
+            sources = {f'msg:{m.id}' for m in file_msgs} | {
+                f'file:{media._file_id(f)}' for m in file_msgs for f in ((m.data or {}).get('files') or [])
+                if isinstance(f, dict) and chat_edits._same_file(f, file) and media._file_id(f)
+            }
+            from_file = [i for i in load_state(track.state if track else None).hang_muc if set(i.nguon or []) & sources]
+        planned = await batch_edits.plan(rows, user, __user__.get('id'), __chat_id__, evidence, from_file)
+        file_key = f'tep:{normalize_key(file)}'
+        file_left = bool(file_msgs) and not from_file  # the tracker has not written this file: it is left to the rows
         counts: dict[str, int] = {}
         for entry in planned:
             counts[entry['ket_qua']] = counts.get(entry['ket_qua'], 0) + 1
@@ -1231,8 +1264,12 @@ async def update_project_work_batch(
             if in_channel and here is not None:
                 await chat_edits.note(here.id, __message_id__, __user__.get('id'), key, chat_edits.WAITING,
                                       f'cập nhật theo danh sách {len(rows)} dòng')
+            if file_left:
+                await chat_edits.note_messages([m.id for m in file_msgs], file_key, chat_edits.WAITING,
+                                               f'trợ lý AI đang tạo việc từ tệp «{file}»')
             return _answer(needs_confirmation=bool(counts.get('cap_nhat') or counts.get('tao_moi')), counts=counts,
                            plan=batch_edits.shown(planned),
+                           **({'viec_tu_tep': [batch_edits._brief(i) for i in from_file[:50]]} if from_file else {}),
                            note='Trình bày kế hoạch theo nhóm (cập nhật / tạo mới / cần chọn / bỏ qua) và hỏi người dùng '
                                 'xác nhận một lần; với dòng cần chọn, hỏi chọn việc nào trong ung_vien hoặc tạo mới. '
                                 'Chỉ khi họ đồng ý mới gọi lại với confirm=true.')
@@ -1241,6 +1278,9 @@ async def update_project_work_batch(
         if in_channel and here is not None and saved:
             await chat_edits.note(here.id, __message_id__, __user__.get('id'), key, chat_edits.SAVED,
                                   f'cập nhật theo danh sách {len(saved)} việc: ' + '; '.join(saved))
+        if file_left and saved:
+            await chat_edits.note_messages([m.id for m in file_msgs], file_key, chat_edits.SAVED,
+                                           f'trợ lý AI đã tạo việc từ tệp «{file}»: {len(saved)} việc')
         return _answer(ok=True, saved=results, counts=counts,
                        not_saved=[e for e in batch_edits.shown(planned) if e['ket_qua'] in ('can_chon', 'bo_qua')],
                        note='Đã lưu các dòng cập nhật / tạo mới và thông báo một lần mỗi kênh. Báo lại các dòng chưa lưu.')
