@@ -432,21 +432,23 @@ class TrackerTable:
 
     async def get_ai_replies(
         self, channel_id: str, message_ids: set[str], db: Optional[AsyncSession] = None
-    ) -> dict[str, list[bool]]:
-        """For each of message_ids an AI model answers (its reply's meta.asked_by): whether each reply is done."""
+    ) -> dict[str, list[tuple[bool, int]]]:
+        """For each of message_ids an AI model answers (its reply's meta.asked_by): (done, last update ns) per reply."""
         if not message_ids:
             return {}
         async with get_async_db_context(db) as db:
             asked_by = Message.meta['asked_by'].as_string()
             result = await db.execute(
-                select(asked_by, Message.meta).where(
+                select(asked_by, Message.meta, Message.updated_at, Message.created_at).where(
                     Message.channel_id == channel_id, asked_by.in_(list(message_ids))
                 )
             )
-            replies: dict[str, list[bool]] = {}
-            for asked, meta in result.all():
+            replies: dict[str, list[tuple[bool, int]]] = {}
+            for asked, meta, updated_at, created_at in result.all():
                 if asked:
-                    replies.setdefault(asked, []).append(bool((meta or {}).get('done')))
+                    replies.setdefault(asked, []).append(
+                        (bool((meta or {}).get('done')), int(updated_at or created_at or 0))
+                    )
             return replies
 
     async def get_tail_messages(

@@ -67,12 +67,16 @@ FILE_RETRY_NS = 20 * 1_000_000_000
 # - a message the assistant's edit tool acted on carries its tag (Message.meta['tracker_ai'], tracker.chat_edits:
 #   saved, or shown to the sender and waiting for their yes) and is not read: what was saved comes in as edits;
 # - a message the assistant is still answering (it calls the assistant or replies to its message, and the reply is not
-#   done) is read only when the reply is done, so its tag is there by then. Not done within AI_REPLY_WAIT_NS (the
-#   model failed or is stuck): read anyway.
+#   done) is read only when the reply is done, so its tag is there by then. A long answer (a big file, the terminal)
+#   is waited for as long as its reply keeps changing; one that stopped changing for AI_REPLY_STALE_NS (the model
+#   failed), has no reply AI_REPLY_START_NS after the message (the assistant was not started), or runs past
+#   AI_REPLY_MAX_NS is read anyway.
 # Every other message is read, those the assistant answered without saving anything too (a question, a failed reply,
 # the files posted with it), so nothing is lost. The same work written from two different messages is merged by the
 # look over the whole list that runs after the assistant adds an item (_ai_added_since).
-AI_REPLY_WAIT_NS = 5 * 60 * 1_000_000_000
+AI_REPLY_START_NS = 60 * 1_000_000_000
+AI_REPLY_STALE_NS = 5 * 60 * 1_000_000_000
+AI_REPLY_MAX_NS = 30 * 60 * 1_000_000_000
 AI_REPLY_RETRY_NS = 15 * 1_000_000_000
 
 
@@ -172,14 +176,21 @@ def saved_by_ai(message: Message) -> bool:
     return bool((message.meta or {}).get(chat_edits.META_KEY))
 
 
-def awaiting_ai(messages: list[Message], replies: dict[str, list[bool]], asks: set[str], now: int) -> Optional[Message]:
-    """The first of messages the assistant is still answering: a reply to it is not done, or it asks the assistant
-    (asks: calls it or replies to its message) and no reply exists yet. Older than AI_REPLY_WAIT_NS: never."""
+def awaiting_ai(
+    messages: list[Message], replies: dict[str, list[tuple[bool, int]]], asks: set[str], now: int
+) -> Optional[Message]:
+    """The first of messages the assistant is still answering: it asks the assistant (asks: calls it or replies to its
+    message) and no reply exists yet, or a reply is not done and still changing (replies: (done, last update) each)."""
     for message in messages:
-        if now - (message.created_at or 0) >= AI_REPLY_WAIT_NS:
+        age = now - (message.created_at or 0)
+        if age >= AI_REPLY_MAX_NS:
             continue
-        done = replies.get(message.id)
-        if (done is None and message.id in asks) or (done is not None and not all(done)):
+        answers = replies.get(message.id)
+        if answers is None:
+            if message.id in asks and age < AI_REPLY_START_NS:
+                return message
+            continue
+        if any(not done and now - updated < AI_REPLY_STALE_NS for done, updated in answers):
             return message
     return None
 
@@ -188,7 +199,7 @@ async def _awaiting_ai(channel_id: str, messages: list[Message]) -> Optional[Mes
     from open_webui.tracker import config
 
     now = time.time_ns()
-    recent = [m for m in messages if now - (m.created_at or 0) < AI_REPLY_WAIT_NS]
+    recent = [m for m in messages if now - (m.created_at or 0) < AI_REPLY_MAX_NS]
     if not config.TRACKER_ENABLE_CHANNEL_EDITS or not recent:
         return None
     replies = await Trackers.get_ai_replies(channel_id, {m.id for m in recent})
@@ -1529,13 +1540,14 @@ async def _marks_from_chat(channel_id: str, names: list[str], now: int) -> tuple
 
 
 async def _ai_added_since(channel_id: str, since: int) -> bool:
-    """Whether the AI assistant added an item after `since` (ns): what it adds is checked against the list only by
-    exact name, so the whole list is looked over for the same work again (dedupe.py) on the next run."""
+    """Whether an item was added outside the messages after `since` (ns): by the AI assistant, by hand, or a waiting
+    entry approved. The tracker may have written the same work from a message, so the whole list is looked over for
+    it (dedupe.py) on the next run."""
     from open_webui.tracker import edits as edits_log
 
     if not TRACKER_DEDUPE_DAILY:
         return False
-    return any(e.get('action') == 'them' and e.get('via') == 'chat' for e in await edits_log.history(channel_id, since=since))
+    return any(e.get('action') in ('them', 'duyet_cho') for e in await edits_log.history(channel_id, since=since))
 
 
 async def _dedupe_only(channel, row, loaded_at: int) -> tuple[dict, set[str], dict]:

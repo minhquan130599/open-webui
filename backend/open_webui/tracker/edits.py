@@ -664,11 +664,10 @@ async def add_item(channel_id: str, fields: dict, *, user, via: str = 'ui', chat
     kept = {k: v for k, v in fields.items() if k in FIELDS or k in ('phu_trach_ids', 'phu_trach_links', 'chi_tiet')}
     edit = await record(channel_id, 'them', user_id=user.id, user_name=user.name or '', item_id=item.id, fields=kept,
                         ref=item_ref(item), via=via, chat_id=chat_id, edit_id=source)
-    if via == 'chat':
-        # The tracker looks the whole list over for the same work written twice on its next run
-        # (service._ai_added_since). That run comes when the channel has been quiet for a while, like after a message,
-        # not at once: a run started while the assistant was still answering read its message too early.
-        await Trackers.mark_changed(channel_id)
+    # The tracker may have written the same work from a message: it looks the whole list over on its next run
+    # (service._ai_added_since). That run comes when the channel has been quiet for a while, like after a message,
+    # not at once: a run started while the assistant was still answering read its message too early.
+    await Trackers.mark_changed(channel_id)
     if notify:
         await announce(channel_id, [edit], user)
     return edit
@@ -746,6 +745,8 @@ async def resolve_pending(channel_id: str, item_id: str, confirm: bool, *, user,
                         chat_id=chat_id)
     if out is not None:
         out.append(edit)
+    if confirm:
+        await Trackers.mark_changed(channel_id)  # an approved entry may be work written meanwhile: looked over again
     if notify:
         await announce(channel_id, [edit], user)
     return result

@@ -200,24 +200,32 @@ def test_the_tracker_and_the_assistant_never_write_the_same_message():
     without saving too, so nothing is lost."""
     from types import SimpleNamespace as M
 
-    from open_webui.tracker.service import AI_REPLY_WAIT_NS, awaiting_ai, saved_by_ai
+    from open_webui.tracker.service import (
+        AI_REPLY_MAX_NS, AI_REPLY_STALE_NS, AI_REPLY_START_NS, awaiting_ai, saved_by_ai,
+    )
 
     def msg(i, t, meta=None):
         return M(id=i, created_at=t, content='', meta=meta)
 
-    now = 10 * AI_REPLY_WAIT_NS
+    now = 100 * AI_REPLY_MAX_NS
     assert saved_by_ai(msg('s', now, {'tracker_ai': [{'trang_thai': 'da_luu'}]}))
     assert saved_by_ai(msg('w', now, {'tracker_ai': [{'trang_thai': 'cho_xac_nhan'}]}))
     assert not saved_by_ai(msg('p', now, {'asked_by': None})) and not saved_by_ai(msg('q', now))
 
-    plain, asking, answering, answered, old = (msg('a', now - 5), msg('b', now - 4), msg('c', now - 3),
-                                                msg('d', now - 2), msg('o', now - AI_REPLY_WAIT_NS))
-    replies = {'c': [False], 'd': [True]}
-    # 'b' calls the assistant and has no reply yet, 'c' has a reply not done: the run stops at the first of them.
+    plain, asking, answering, answered = msg('a', now - 5), msg('b', now - 4), msg('c', now - 3), msg('d', now - 2)
+    replies = {'c': [(False, now - 1)], 'd': [(True, now - 1)]}
+    # 'b' calls the assistant and has no reply yet, 'c' has a reply still being written: the run stops at the first.
     assert awaiting_ai([plain, asking, answering, answered], replies, {'b'}, now) is asking
     assert awaiting_ai([plain, answering, answered], replies, set(), now) is answering
     assert awaiting_ai([plain, answered], replies, set(), now) is None  # answered: read (its tag decides)
-    assert awaiting_ai([old], {'o': [False]}, {'o'}, now) is None  # stuck too long: read anyway
+    # A long answer (a big file) is waited for while its reply keeps changing, past the old 5 minutes.
+    long = msg('l', now - 12 * 60 * 1_000_000_000)
+    assert awaiting_ai([long], {'l': [(False, now - 30 * 1_000_000_000)]}, {'l'}, now) is long
+    # Read anyway: a reply that stopped changing (the model failed), no reply a minute on, or too long.
+    assert awaiting_ai([long], {'l': [(False, now - AI_REPLY_STALE_NS)]}, {'l'}, now) is None
+    assert awaiting_ai([msg('n', now - AI_REPLY_START_NS)], {}, {'n'}, now) is None
+    old = msg('o', now - AI_REPLY_MAX_NS)
+    assert awaiting_ai([old], {'o': [(False, now)]}, {'o'}, now) is None
 
 
 def _team(*people, owner=None, managers=(), admins=()):
