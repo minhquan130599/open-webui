@@ -294,3 +294,24 @@ def test_items_added_by_the_assistant_get_the_list_looked_over_again(monkeypatch
     stored, merged, record = asyncio.run(service._dedupe_only(SimpleNamespace(name='báo-cáo-1-2'), row, 123))
     assert asked and merged == {'i2'} and [i['id'] for i in stored['hang_muc']] == ['i1']
     assert stored['ra_trung_den'] == 123 and 'gộp 1 việc' in record['summary']
+
+
+def test_a_rebuild_that_reads_nothing_keeps_what_the_assistant_added(monkeypatch):
+    """All the work of a channel came through the assistant (its messages are tagged, a rebuild skips them): the
+    rebuild reads nothing, and the items the assistant added are made again from its edits instead of being lost."""
+    import asyncio
+
+    from open_webui.tracker import edits
+
+    log = [{'id': 'e1', 'action': 'them', 'via': 'chat', 'item_id': 'k1', 'created_at': 10,
+            'fields': {'ten': 'Ngủ trước 22h', 'han': '2026-12-21'}}]
+
+    async def history(channel_id, item_id=None, since=0, limit=500):
+        return [e for e in log if e['created_at'] > since]
+
+    monkeypatch.setattr(edits, 'history', history)
+    for nothing in (None, {}):
+        state = asyncio.run(edits.replay('c', nothing, None))
+        assert [(i['id'], i['ten'], i['han']) for i in state['hang_muc']] == [('k1', 'Ngủ trước 22h', '2026-12-21')]
+    log.clear()
+    assert asyncio.run(edits.replay('c', None, None)) is None  # no edits: nothing made up

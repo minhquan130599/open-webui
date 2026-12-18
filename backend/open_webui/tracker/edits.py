@@ -369,8 +369,14 @@ async def replay(channel_id: str, state: dict, archive: Optional[list], since: i
     edits = await history(channel_id, since=since, limit=5000)
     if found:
         edits = [{**e, 'item_id': found[e['id']]} if e.get('id') in found else e for e in edits]
-    if not edits or not state:
+    if not edits:
         return state
+    if not state:
+        # Nothing read from the messages (a rebuild of a channel whose work all came through the assistant or by
+        # hand): the edits alone make the list, instead of being lost.
+        from open_webui.tracker.schema import SCHEMA_VERSION
+
+        state = {**ProjectState().model_dump(), 'schema_version': SCHEMA_VERSION}
     loaded = load_state(state)
     archived_ids = {e.get('id') for e in archive or [] if e.get('id')}
     ids = {s[4:] for i in loaded.hang_muc for values in i.bang_chung.values() for s in values if str(s).startswith('msg:')}

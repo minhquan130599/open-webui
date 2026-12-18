@@ -511,6 +511,7 @@ class TrackerTable:
                 log.warning('Tracker lease lost for channel %s; dropping result', channel_id)
                 return False
 
+            look_again = False  # a rebuild swapped in: run once more when the channel is quiet (no force)
             # Counted under the row lock, so a concurrent mark_dirty either waits for us or is counted here.
             remaining = (
                 await db.execute(
@@ -527,12 +528,18 @@ class TrackerTable:
                     row.archive = kept or None
             if row.rebuild is not None:
                 self._store_rebuild(row, state, watermark, edit_watermark, remaining, pending, now, channel_id, promoted)
-                if row.rebuild is None and row.state:
-                    # Swapped in: the summary was read again from the first message; every edit made by hand is
-                    # applied again (a message sent after an edit still wins, tracker.edits).
+                if row.rebuild is None:
+                    # Swapped in: the summary was read again from the first message; every edit made by hand or by
+                    # the assistant is applied again (a message sent after an edit still wins, tracker.edits), also
+                    # when the messages gave nothing (all of it came through the assistant: it was lost).
                     from open_webui.tracker import edits
 
                     row.state = await edits.replay(channel_id, row.state, row.archive, found=edits_found)
+                    if row.state:
+                        # Same work the tracker and the assistant both wrote was merged by the look over the list;
+                        # a merge is not an edit, so the rebuild brought both back: the next run looks again.
+                        row.state = {**row.state, 'ra_trung_den': 0}
+                        look_again = True
             elif state is not None:
                 # Closes/reopens by the channel owner may have happened while the LLM was running.
                 merged = reconcile(state, row.state, row.archive, merged_away or set())
@@ -566,7 +573,9 @@ class TrackerTable:
                 remaining += len(row.pending_deletions or [])
             remaining += len((row.file_marks or {}).get('reread') or {})
             row.pending_count = remaining
-            row.dirty_at = now if remaining else None
+            row.dirty_at = now if remaining or look_again else None
+            if look_again:
+                row.last_activity_at = now
             # Keep catching up without waiting for the idle timer, unless we are waiting on files.
             row.force = bool(remaining) and not retry_after_ns
             row.lease_id = None
