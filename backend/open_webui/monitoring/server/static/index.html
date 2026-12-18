@@ -1168,6 +1168,7 @@
         ], d.errors, 'Không có lỗi.'))}
       </div>
       ${await trackerChannelsHtml()}
+      ${await trackerCoverageHtml()}
       ${await trackerFilesHtml()}`;
   }
 
@@ -1364,6 +1365,49 @@
     catch (err) { if (!editor.token) fp.key = ''; tx.items.trace = { id: itemId, error: err.message }; }
     drawTxItems();
     document.getElementById('tx-trace')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // Every message written once, none left: messages nobody read, what the AI assistant holds, merges, unsure items.
+  const CLAIM_WORDS = { dang_xu_ly: 'Trợ lý AI đang xử lý', cho_nguoi_dung: 'Chờ người gửi trả lời', da_ghi: 'Trợ lý AI đã ghi', tra_lai: 'Trả lại cho tracker' };
+  async function trackerCoverageHtml() {
+    let d;
+    try { d = await api(`/api/tracker/coverage?range=${range === '24h' || range === '1h' ? '7d' : range}`); }
+    catch (err) { return card('Độ phủ và trùng việc', `<div class="error-box">${esc(err.message)}</div>`); }
+    const c = d.claims || {}, g = d.gate || {};
+    const lapsed = (d.holding || []).filter((r) => r.lapsed).length;
+    const kpis = `<div class="grid">
+        ${kpi('Tin chưa ai đọc', d.unread.length ? `<span style="color:var(--red)">${n(d.unread.length)}</span>` : '0', 'đã qua mốc đọc mà không lần chạy nào đọc, trợ lý AI không giữ')}
+        ${kpi('Trợ lý AI đã ghi', n(c.da_ghi || 0), `${n(c.tra_lai || 0)} tin trả lại cho tracker`)}
+        ${kpi('Đang chờ người gửi', n(c.cho_nguoi_dung || 0), lapsed ? `<span style="color:var(--amber, #b45309)">${n(lapsed)} đã hết hạn, chờ tracker đọc</span>` : 'hết hạn thì tracker đọc')}
+        ${kpi('Gộp việc trùng', n((d.merges || []).length), `cổng: ${n(g.merged || 0)} · rà hằng ngày: ${n(g.daily_merged || 0)} · ${n(g.pairs || 0)} cặp đã hỏi`)}
+        ${kpi('Có thể trùng, chờ duyệt', n((d.unsure || []).length), 'model chưa chắc: quản lý quyết')}
+      </div>`;
+    const unread = table([
+      { label: 'Lúc', render: (r) => when(r.at) },
+      { label: 'Kênh', render: (r) => esc(r.channel || r.channel_id) },
+      { label: 'Tin nhắn', render: (r) => `<span style="font-size:12px">${esc(r.content || '')}</span>` },
+    ], d.unread, 'Không có tin nào bị bỏ sót.');
+    const holding = table([
+      { label: 'Kênh', render: (r) => esc(r.channel || r.channel_id) },
+      { label: 'Trạng thái', render: (r) => `${esc(CLAIM_WORDS[r.status] || r.status)}${r.lapsed ? ' <span class="pill warn">hết hạn</span>' : ''}` },
+      { label: 'Hết hạn', render: (r) => (r.expires_at ? when(r.expires_at) : '—') },
+      { label: 'Tin nhắn', render: (r) => `<span style="font-size:12px">${esc(r.content || '')}</span><div class="muted" style="font-size:11px">${esc(r.note || '')}</div>` },
+    ], d.holding, 'Trợ lý AI không giữ tin nào.');
+    const merges = table([
+      { label: 'Lúc', render: (r) => when(r.at) },
+      { label: 'Kênh', render: (r) => esc(r.channel || r.channel_id) },
+      { label: 'Gộp', render: (r) => esc(r.summary || '') },
+    ], d.merges, 'Chưa gộp việc nào trong khoảng này.');
+    const unsure = table([
+      { label: 'Ngày', render: (r) => esc(r.day || '') },
+      { label: 'Kênh', render: (r) => esc(r.channel || r.channel_id) },
+      { label: 'Việc', render: (r) => `<b>${esc(r.ten || '')}</b><div class="muted" style="font-size:11px">${esc(r.ly_do || '')}</div>` },
+    ], d.unsure, 'Không có việc nào chờ duyệt vì có thể trùng.');
+    return card('Độ phủ và trùng việc', `${kpis}
+      <h4>Tin chưa ai đọc</h4>${unread}
+      <h4>Tin trợ lý AI đang giữ</h4>${holding}
+      <h4>Việc đã gộp vì trùng</h4>${merges}
+      <h4>Việc có thể trùng, chờ quản lý duyệt</h4>${unsure}`);
   }
 
   // Work items the tracker read from files: what was extracted, what may be missing, conflicts, table descriptions.

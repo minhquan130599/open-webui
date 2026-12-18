@@ -699,3 +699,82 @@ async def rebuild_all(form: RebuildAllForm, token: str = Depends(require_session
         else:
             started.append(name)
     return {'started': started, 'skipped': skipped, 'failed': failed}
+
+
+@router.get('/api/tracker/coverage')
+async def coverage(range: str = '7d'):
+    """Whether every message was written once and none was left: messages nobody read (the tracker's watermark is past
+    them, no run read them, the AI assistant does not hold them), the assistant's claims and the waits that ran out,
+    the merges of the same work written twice, and the items sent to a manager as possibly the same work."""
+    from open_webui.monitoring.server.app import rows, window
+
+    start, now_ms, _ = window(range)
+    start_ns, now_ns = start * 1_000_000, now_ms * 1_000_000
+    unread = await rows(
+        """SELECT m.id, m.channel_id, c.name AS channel, m.created_at / 1000000 AS at, left(m.content, 400) AS content,
+                  m.data::jsonb->'files' AS files
+           FROM message m JOIN tracker_state s ON s.channel_id = m.channel_id LEFT JOIN channel c ON c.id = m.channel_id
+           WHERE m.created_at >= :start AND m.created_at <= s.watermark AND s.rebuild IS NULL
+             -- only from the channel's oldest kept run on (a channel copied from elsewhere has no earlier runs)
+             AND m.created_at >= (SELECT min(t.period_start) FROM tracker_item t
+                                  WHERE t.channel_id = m.channel_id AND t.source_type = 'message_batch')
+             AND coalesce(m.meta::jsonb->>'model_id', m.meta::jsonb->>'automation_id') IS NULL
+             AND m.meta::jsonb->'tracker_edit' IS NULL
+             AND NOT coalesce(m.meta::jsonb->'tracker_ai' @> '[{"trang_thai": "da_luu"}]'::jsonb, false)
+             AND NOT EXISTS (SELECT 1 FROM tracker_item t WHERE t.channel_id = m.channel_id
+                             AND t.source_type = 'message_batch' AND t.source_ids::jsonb ? m.id)
+             AND NOT EXISTS (SELECT 1 FROM tracker_claim k WHERE k.message_id = m.id
+                             AND (k.status = 'da_ghi' OR (k.status = 'cho_nguoi_dung' AND k.expires_at > :now)))
+           ORDER BY m.created_at DESC LIMIT 500""",
+        start=start_ns, now=now_ns,
+    )
+    # Greetings and one-word replies are skipped by the tracker on purpose (prompts.is_trivial): not left unread.
+    from open_webui.tracker.prompts import is_trivial
+
+    def names(files) -> list[str]:
+        return [str(f.get('name') or f.get('filename') or 'tệp') for f in files or [] if isinstance(f, dict)]
+
+    unread = [{k: v for k, v in r.items() if k != 'files'} for r in unread
+              if not is_trivial(r.get('content') or '', names(r.get('files')))][:100]
+    claims = await rows(
+        """SELECT status, count(*) AS n FROM tracker_claim WHERE updated_at >= :start GROUP BY status""",
+        start=start_ns,
+    )
+    waiting = await rows(
+        """SELECT k.message_id, k.channel_id, c.name AS channel, k.status, k.note, k.expires_at / 1000000 AS expires_at,
+                  k.updated_at / 1000000 AS at, left(m.content, 200) AS content
+           FROM tracker_claim k LEFT JOIN channel c ON c.id = k.channel_id LEFT JOIN message m ON m.id = k.message_id
+           WHERE k.status IN ('cho_nguoi_dung', 'dang_xu_ly')
+           ORDER BY k.expires_at LIMIT 100""",
+    )
+    merges = await rows(
+        """SELECT t.channel_id, c.name AS channel, t.created_at / 1000000 AS at, t.summary
+           FROM tracker_item t LEFT JOIN channel c ON c.id = t.channel_id
+           WHERE t.source_type = 'edit' AND t.data::jsonb->>'action' = 'gop' AND t.created_at >= :start
+           ORDER BY t.created_at DESC LIMIT 100""",
+        start=start_ns,
+    )
+    unsure = await rows(
+        """SELECT s.channel_id, c.name AS channel, e.value->>'ten' AS ten, e.value->>'ly_do' AS ly_do,
+                  e.value->>'cap_nhat_luc' AS day
+           FROM tracker_state s LEFT JOIN channel c ON c.id = s.channel_id,
+                jsonb_array_elements(coalesce(s.state::jsonb->'cho_xac_nhan', '[]'::jsonb)) AS e(value)
+           WHERE e.value->>'ly_do' LIKE 'Có thể trùng với việc%'
+           ORDER BY e.value->>'cap_nhat_luc' DESC NULLS LAST LIMIT 100""",
+    )
+    gate = await rows(
+        """SELECT coalesce(sum((t.data::jsonb->'giao_viec'->>'cong_cap')::int), 0) AS pairs,
+                  coalesce(sum((t.data::jsonb->'giao_viec'->>'cong_gop')::int), 0) AS merged,
+                  coalesce(sum((t.data::jsonb->'giao_viec'->>'cong_cho_duyet')::int), 0) AS unsure,
+                  coalesce(sum((t.data::jsonb->'giao_viec'->>'ra_trung_gop')::int), 0) AS daily_merged
+           FROM tracker_item t WHERE t.source_type = 'message_batch' AND t.created_at >= :start""",
+        start=start_ns,
+    )
+    return {
+        'unread': unread,
+        'claims': {r['status']: r['n'] for r in claims},
+        'holding': [{**r, 'lapsed': (r.get('expires_at') or 0) <= now_ms} for r in waiting],
+        'merges': merges,
+        'unsure': unsure,
+        'gate': gate[0] if gate else {},
+    }

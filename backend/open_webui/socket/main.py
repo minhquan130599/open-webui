@@ -1539,6 +1539,10 @@ async def _make_channel_emitter(request_info):
             )
 
         await Messages.update_message_by_id(message_id, update_form)
+        if done:
+            from open_webui.tracker import hooks as tracker_hooks
+
+            await tracker_hooks.on_ai_reply_done(message_id)
         message = await Messages.get_message_by_id(message_id)
         if message:
             await sio.emit(

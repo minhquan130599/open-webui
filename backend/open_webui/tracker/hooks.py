@@ -20,6 +20,32 @@ async def on_channel_activity(channel_id: Optional[str]) -> None:
         log.exception('Tracker: failed to mark channel %s dirty', channel_id)
 
 
+async def on_ai_reply_started(channel_id: Optional[str], message_id: Optional[str], reply_id: Optional[str]) -> None:
+    """The AI assistant started answering a channel message: it holds the message's work while it answers
+    (tracker.claims)."""
+    if not ENABLE_PROJECT_TRACKER or not channel_id or not message_id or not reply_id:
+        return
+    try:
+        from open_webui.tracker import claims, config
+
+        if config.TRACKER_ENABLE_CHANNEL_EDITS:
+            await claims.start(channel_id, message_id, reply_id)
+    except Exception:
+        log.exception('Tracker: failed to record the reply to message %s', message_id)
+
+
+async def on_ai_reply_done(reply_id: Optional[str]) -> None:
+    """The AI assistant's reply in a channel finished: what it did not save goes back to the tracker."""
+    if not ENABLE_PROJECT_TRACKER or not reply_id:
+        return
+    try:
+        from open_webui.tracker import claims
+
+        await claims.reply_done(reply_id)
+    except Exception:
+        log.exception('Tracker: failed to close the reply %s', reply_id)
+
+
 async def on_message_deleted(message) -> None:
     """Called before a channel message is deleted, while its content is still available."""
     if not ENABLE_PROJECT_TRACKER or not getattr(message, 'channel_id', None):

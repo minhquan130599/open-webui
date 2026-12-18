@@ -59,6 +59,24 @@ async def _write(db, message: Message, entry: dict) -> None:
     await db.execute(update(Message).where(Message.id == message.id).values(meta=meta))
 
 
+async def _answered_chain(db, message: Message, hops: int = 3) -> list[str]:
+    """The earlier requests this message answers: it replies to the assistant's message, which answered a request,
+    which may itself reply to an earlier answer. Saved now, they are saved too (the request asked "which item?",
+    the answer named it)."""
+    found = []
+    current = message
+    for _ in range(hops):
+        reply_to = getattr(current, 'reply_to_id', None)
+        answer = await db.get(Message, reply_to) if reply_to else None
+        asked_id = (answer.meta or {}).get('asked_by') if answer is not None and (answer.meta or {}).get('model_id') else None
+        asked = await db.get(Message, asked_id) if asked_id else None
+        if asked is None or asked.channel_id != message.channel_id:
+            break
+        found.append(asked.id)
+        current = asked
+    return found
+
+
 async def note(channel_id: str, reply_id: Optional[str], user_id: str, key: str, status: str, text: str) -> Optional[str]:
     """Tag the message the assistant's reply `reply_id` answers with what the tool did; with 'da_luu', also the
     sender's earlier message waiting for this same change. Returns the id of the message tagged, None when it is not
@@ -83,7 +101,9 @@ async def note(channel_id: str, reply_id: Optional[str], user_id: str, key: str,
             if asked is None or asked.channel_id != channel_id:
                 return None
             await _write(db, asked, entry)
+            claimed = [asked.id]
             if status == SAVED:
+                claimed += await _answered_chain(db, asked)
                 earlier = (await db.execute(
                     select(Message)
                     .where(Message.channel_id == channel_id, Message.user_id == user_id,
@@ -96,9 +116,13 @@ async def note(channel_id: str, reply_id: Optional[str], user_id: str, key: str,
                                if isinstance(e, dict) and e.get('khoa') == key and e.get('trang_thai') == WAITING]
                     if waiting:
                         await _write(db, message, entry)
+                        claimed.append(message.id)
                         break
             await db.commit()
-            return asked.id
+        from open_webui.tracker import claims
+
+        await claims.mark(channel_id, claimed, claims.SAVED if status == SAVED else claims.WAITING, text)
+        return asked.id
     except Exception:
         log.exception('Tracker: could not tag the message asking the assistant for "%s"', key)
         return None
@@ -143,12 +167,18 @@ async def note_messages(message_ids: list[str], key: str, status: str, text: str
     if not message_ids:
         return
     entry = {'khoa': key, 'trang_thai': status, 'noi_dung': text[:300]}
+    channel_id = None
     try:
         async with get_async_db_context() as db:
             for message_id in message_ids:
                 message = await db.get(Message, message_id)
                 if message is not None:
                     await _write(db, message, entry)
+                    channel_id = message.channel_id
             await db.commit()
     except Exception:
         log.exception('Tracker: could not tag the messages of the file for "%s"', key)
+    if channel_id:
+        from open_webui.tracker import claims
+
+        await claims.mark(channel_id, message_ids, claims.SAVED if status == SAVED else claims.WAITING, text)

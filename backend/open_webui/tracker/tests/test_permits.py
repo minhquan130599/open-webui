@@ -209,7 +209,8 @@ def test_the_tracker_and_the_assistant_never_write_the_same_message():
 
     now = 100 * AI_REPLY_MAX_NS
     assert saved_by_ai(msg('s', now, {'tracker_ai': [{'trang_thai': 'da_luu'}]}))
-    assert saved_by_ai(msg('w', now, {'tracker_ai': [{'trang_thai': 'cho_xac_nhan'}]}))
+    # A tag that only waited for the sender does not keep the message: claims decide how long (claims.skips).
+    assert not saved_by_ai(msg('w', now, {'tracker_ai': [{'trang_thai': 'cho_xac_nhan'}]}))
     assert not saved_by_ai(msg('p', now, {'asked_by': None})) and not saved_by_ai(msg('q', now))
 
     plain, asking, answering, answered = msg('a', now - 5), msg('b', now - 4), msg('c', now - 3), msg('d', now - 2)
@@ -268,40 +269,146 @@ def test_members_text_tells_all_members_only_where_the_tool_is():
     assert 'all_members' in assign.members_text(team) and 'all_members' not in assign.members_text(team, False)
 
 
-def test_items_added_by_the_assistant_get_the_list_looked_over_again(monkeypatch):
-    """The assistant's add is checked only by exact name: an item it added after the last look over the whole list
-    (ra_trung_den) gets the list looked over on the next run, even with no new message (báo-cáo-1-2: "Đi ngủ…" twice,
-    the day's look over had already run)."""
+def _fake_judge(monkeypatch, close: set, first: dict, second: dict):
+    """relevance gives `close` pairs (new id, other id) a high score; the model answers `first` then `second`
+    ({(kept, new): True/False}) for the pairs asked."""
+    from open_webui.tracker import dedupe, relevance, schema
+
+    asked = []
+
+    class Scores:
+        def __init__(self, rows, cols):
+            self.rows, self.cols = rows, cols
+
+        def __getitem__(self, key):
+            a, b = key
+            return 0.95 if (self.rows[a], self.cols[b]) in close else 0.1
+
+    async def matrix(item_texts, pool_texts):
+        return Scores([t.split('|')[0] for t in item_texts], [t.split('|')[0] for t in pool_texts])
+
+    async def ask(channel, pairs, per_call=4):
+        asked.append([(x.id, y.id) for x, y in pairs])
+        book = first if len(asked) == 1 else second
+        return [{'cung_viec': book.get((x.id, y.id), False)} for x, y in pairs]
+
+    monkeypatch.setattr(relevance, '_matrix', matrix)
+    monkeypatch.setattr(dedupe, '_ask', ask)
+    monkeypatch.setattr(schema, 'item_text', lambda i: f'{i.id}|{i.ten}')
+    return asked
+
+
+def test_the_gate_merges_new_work_the_list_has_and_sends_unsure_work_to_a_manager(monkeypatch):
+    """Every new item is set against the list before it stays: merged when the model says twice it is the same work,
+    sent to the waiting list (with the item it may repeat) when its two answers disagree, kept when it is other work.
+    An item a person or the assistant added stays when unsure; one the user said is new is not checked."""
+    import asyncio
+
+    from open_webui.tracker import gate
+
+    items = [_item(id='a1', ten='Đi ngủ vào lúc 22h hàng ngày'), _item(id='a2', ten='Gửi báo giá CAT Lạng Sơn'),
+             _item(id='n1', ten='Ngủ trước 22h'), _item(id='n2', ten='Báo giá Lạng Sơn'),
+             _item(id='k1', ten='Báo giá Lạng Sơn cho Lan'), _item(id='c1', ten='Ngủ trước 22h (mới)')]
+    close = {('n1', 'a1'), ('n2', 'a2'), ('k1', 'a2'), ('c1', 'a1')}
+    asked = _fake_judge(monkeypatch, close, first={('a1', 'n1'): True, ('a2', 'n2'): True, ('a2', 'k1'): True},
+                        second={('n1', 'a1'): True, ('n2', 'a2'): False, ('k1', 'a2'): False})
+    state = ProjectState(hang_muc=items)
+    merged, waiting = asyncio.run(gate.check_new('c', state, {'n1', 'n2', 'k1', 'c1'}, {}, [], None,
+                                                 written_by_hand={'k1', 'c1'}, confirmed_new={'c1'}))
+    assert merged == {'n1': 'a1'}
+    assert [w['id'] for w in waiting] == ['n2'] and 'Có thể trùng với việc «Gửi báo giá CAT Lạng Sơn»' in waiting[0]['ly_do']
+    assert [i.id for i in state.hang_muc] == ['a1', 'a2', 'k1', 'c1']  # k1 added by hand stays; c1 not asked
+    assert all('c1' not in pair for call in asked for pair in call)
+
+
+def test_items_added_outside_the_messages_go_through_the_gate(monkeypatch):
+    """What the assistant or a person adds (and what a manager approves) after the last gate goes through it on the
+    next run, even with no new message (báo-cáo-1-2: "Đi ngủ…" twice); items the user said are new are not merged."""
     import asyncio
     from types import SimpleNamespace
 
-    from open_webui.tracker import dedupe, service
     from open_webui.tracker import edits as edits_log
+    from open_webui.tracker import gate, service
 
-    log = [{'action': 'sua', 'via': 'chat', 'created_at': 50}, {'action': 'them', 'via': 'ui', 'created_at': 60},
-           {'action': 'them', 'via': 'chat', 'created_at': 70}]
+    log = [{'action': 'sua', 'item_id': 'i1', 'created_at': 50},
+           {'action': 'them', 'via': 'ui', 'item_id': 'u1', 'created_at': 60},
+           {'action': 'them', 'via': 'chat', 'item_id': 'i2', 'created_at': 70},
+           {'action': 'them', 'via': 'chat', 'item_id': 'f1', 'moi_xac_nhan': True, 'created_at': 80},
+           {'action': 'duyet_cho', 'item_id': 'd1', 'created_at': 90}]
 
     async def history(channel_id, item_id=None, since=0, limit=500):
         return [e for e in log if e['created_at'] > since]
 
     monkeypatch.setattr(edits_log, 'history', history)
-    assert asyncio.run(service._ai_added_since('c', 0))
-    assert not asyncio.run(service._ai_added_since('c', 70)), 'looked over after it: nothing to do'
+    assert asyncio.run(service._added_outside('c', 0)) == ({'u1', 'i2', 'f1', 'd1'}, {'f1', 'd1'})
+    assert asyncio.run(service._added_outside('c', 90)) == (set(), set())
 
-    asked = []
-
-    async def review_all(channel, state, counts, answers, today=None):
-        asked.append([i.ten for i in state.hang_muc])
+    async def check_new(channel, state, new_ids, counts, answers, today=None, written_by_hand=None, confirmed_new=None):
+        assert new_ids == {'i2'} and written_by_hand == {'i2'}
         state.hang_muc = state.hang_muc[:1]
-        return {'i2'}
+        return {'i2': 'i1'}, []
 
-    monkeypatch.setattr(dedupe, 'review_all', review_all)
-    monkeypatch.setattr(dedupe, 'review', review_all)
-    items = [_item(id='i1', ten='Đi ngủ vào lúc 22h hàng ngày'), _item(id='i2', ten='Đi ngủ vào lúc 22h hàng ngày')]
+    logged = []
+
+    async def log_merges(channel_id, merged, items):
+        logged.append((merged, sorted(items)))
+
+    monkeypatch.setattr(gate, 'check_new', check_new)
+    monkeypatch.setattr(edits_log, 'log_merges', log_merges)
+    items = [_item(id='i1', ten='Đi ngủ vào lúc 22h hàng ngày'), _item(id='i2', ten='Đi ngủ lúc 22h')]
     row = SimpleNamespace(state=ProjectState(hang_muc=items).model_dump())
-    stored, merged, record = asyncio.run(service._dedupe_only(SimpleNamespace(name='báo-cáo-1-2'), row, 123))
-    assert asked and merged == {'i2'} and [i['id'] for i in stored['hang_muc']] == ['i1']
+    stored, merged, record, waiting = asyncio.run(
+        service._gate_only(SimpleNamespace(id='c', name='báo-cáo-1-2'), row, 123, ({'i2'}, set())))
+    assert merged == {'i2'} and [i['id'] for i in stored['hang_muc']] == ['i1'] and not waiting
     assert stored['ra_trung_den'] == 123 and 'gộp 1 việc' in record['summary']
+    assert logged == [({'i2': 'i1'}, ['i1', 'i2'])]
+
+
+def test_a_merge_is_logged_and_made_again_by_a_rebuild(monkeypatch):
+    """A merge is kept in the log: a rebuild, which reads both items again, merges them again, and a later edit of the
+    item merged away lands on the item kept."""
+    import asyncio
+
+    from open_webui.tracker import edits
+
+    log = [
+        {'id': 'e1', 'action': 'them', 'via': 'chat', 'item_id': 'k1', 'created_at': 10,
+         'fields': {'ten': 'Ngủ trước 22h'}},
+        {'id': 'e2', 'action': 'gop', 'via': 'tracker', 'item_id': 'k1', 'created_at': 20,
+         'item_ref': {'ten': 'Ngủ trước 22h', 'nguon': ['edit:e1']},
+         'fields': {'vao': 't1', 'vao_ten': 'Đi ngủ lúc 22h', 'vao_ref': {'ten': 'Đi ngủ lúc 22h', 'nguon': ['msg:m1']}}},
+        {'id': 'e3', 'action': 'sua', 'via': 'chat', 'item_id': 'k1', 'created_at': 30, 'fields': {'han': '2026-12-21'},
+         'item_ref': {'ten': 'Ngủ trước 22h'}},
+    ]
+
+    async def history(channel_id, item_id=None, since=0, limit=500):
+        return [e for e in log if e['created_at'] > since]
+
+    monkeypatch.setattr(edits, 'history', history)
+    rebuilt = ProjectState(hang_muc=[_item(id='t1', ten='Đi ngủ lúc 22h', nguon=['msg:m1'])]).model_dump()
+    state = asyncio.run(edits.replay('c', rebuilt, None))
+    assert [(i['id'], i['han']) for i in state['hang_muc']] == [('t1', '2026-12-21')]
+    assert 'gộp «Ngủ trước 22h» vào «Đi ngủ lúc 22h»' in edits.describe(log[1])
+
+
+def test_a_claim_decides_who_reads_a_message():
+    """A message the assistant saved is never read by the tracker; one it asked its sender about waits until the wait
+    ends, then is read; one it gave back is read. With no claim (before claims were kept) only a saved tag keeps it."""
+    from types import SimpleNamespace as M
+
+    from open_webui.tracker import claims
+    from open_webui.tracker.service import left_to_ai
+
+    now = 1000
+    msg = M(id='m', meta=None)
+    assert left_to_ai(msg, M(status=claims.SAVED, expires_at=None), now)
+    assert left_to_ai(msg, M(status=claims.WAITING, expires_at=now + 1), now)
+    assert not left_to_ai(msg, M(status=claims.WAITING, expires_at=now), now)  # nobody answered: the tracker reads it
+    assert not left_to_ai(msg, M(status=claims.RETURNED, expires_at=None), now)
+    assert not left_to_ai(msg, M(status=claims.WORKING, expires_at=now + 1), now)  # awaiting_ai waits for it instead
+    saved = M(id='s', meta={'tracker_ai': [{'trang_thai': 'da_luu'}]})
+    waiting = M(id='w', meta={'tracker_ai': [{'trang_thai': 'cho_xac_nhan'}]})
+    assert left_to_ai(saved, None, now) and not left_to_ai(waiting, None, now)
 
 
 def test_a_rebuild_that_reads_nothing_keeps_what_the_assistant_added(monkeypatch):

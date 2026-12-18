@@ -58,6 +58,12 @@ async def tracker_worker_loop() -> None:
                 if forgotten:
                     log.warning('Tracker: %d channels had unread messages but were not queued; queued again: %s',
                                 len(forgotten), ', '.join(forgotten[:10]))
+                # Messages the AI assistant held whose wait ran out: their channel runs once more (when quiet) and
+                # the tracker reads them, so nothing is left unread (tracker.claims).
+                from open_webui.tracker import claims
+
+                for channel_id in await claims.channels_lapsed(time.time_ns()):
+                    await Trackers.mark_changed(channel_id)
             # Re-read every poll: these can be changed from the monitor page while running.
             settings = await tracker_runtime()
             claimed = await Trackers.claim_due(

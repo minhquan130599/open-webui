@@ -118,6 +118,26 @@ class TrackerItem(Base):
     __table_args__ = (Index('ix_tracker_item_channel_period', 'channel_id', 'period_end'),)
 
 
+class TrackerClaim(Base):
+    """A channel message the AI assistant took: who writes its work and how it ended (tracker.claims)."""
+
+    __tablename__ = 'tracker_claim'
+
+    message_id = Column(Text, primary_key=True)
+    channel_id = Column(Text, nullable=False)
+    status = Column(Text, nullable=False)
+    reply_id = Column(Text, nullable=True)
+    note = Column(Text, nullable=True)
+    expires_at = Column(BigInteger, nullable=True)
+    created_at = Column(BigInteger, nullable=False)
+    updated_at = Column(BigInteger, nullable=False)
+
+    __table_args__ = (
+        Index('ix_tracker_claim_channel', 'channel_id', 'status'),
+        Index('ix_tracker_claim_reply', 'reply_id'),
+    )
+
+
 class TrackerStateModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -540,7 +560,7 @@ class TrackerTable:
                     if row.state:
                         # Same work the tracker and the assistant both wrote was merged by the look over the list;
                         # a merge is not an edit, so the rebuild brought both back: the next run looks again.
-                        row.state = {**row.state, 'ra_trung_den': 0}
+                        row.state = {**row.state, 'ra_trung_den': 0, 'ra_trung_luc': None}
                         look_again = True
             elif state is not None:
                 # Closes/reopens by the channel owner may have happened while the LLM was running.

@@ -227,7 +227,8 @@ async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evi
                 continue
             near = [] if row.get('force_new') else await similar_items(fields['ten'], items)
             out.append({**entry, 'ket_qua': 'tao_moi', 'ten': fields['ten'], '_channel': channel, '_kind': kind,
-                        '_fields': fields, **({'viec_gan_giong': [_brief(i) for i in near[:CANDIDATES]]} if near else {})})
+                        '_fields': fields, '_new_confirmed': bool(row.get('force_new')),
+                        **({'viec_gan_giong': [_brief(i) for i in near[:CANDIDATES]]} if near else {})})
             continue
 
         ref = _text(row.get('item')) or _text(row.get('title'))
@@ -288,7 +289,7 @@ async def apply(planned: list[dict], user, chat_id: Optional[str]) -> list[dict]
             try:
                 if kind == 'them':
                     edit = await edits.add_item(channel_id, entry['_fields'], user=user, via='chat', chat_id=chat_id,
-                                                notify=False)
+                                                notify=False, confirmed_new=entry.get('_new_confirmed', False))
                     logged.append(edit)
                     results.append({'dong': entry['dong'], 'kenh': entry['kenh'], 'da_lam': edits.describe(edit)})
                 elif kind == 'sua':

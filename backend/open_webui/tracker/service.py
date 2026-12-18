@@ -72,8 +72,8 @@ FILE_RETRY_NS = 20 * 1_000_000_000
 #   failed), has no reply AI_REPLY_START_NS after the message (the assistant was not started), or runs past
 #   AI_REPLY_MAX_NS is read anyway.
 # Every other message is read, those the assistant answered without saving anything too (a question, a failed reply,
-# the files posted with it), so nothing is lost. The same work written from two different messages is merged by the
-# look over the whole list that runs after the assistant adds an item (_ai_added_since).
+# the files posted with it), so nothing is lost (tracker.claims). The same work written from two different
+# messages goes through the gate for new items (tracker.gate).
 AI_REPLY_START_NS = 60 * 1_000_000_000
 AI_REPLY_STALE_NS = 5 * 60 * 1_000_000_000
 AI_REPLY_MAX_NS = 30 * 60 * 1_000_000_000
@@ -172,8 +172,18 @@ def _select_batch(messages: list[Message]) -> tuple[list[Message], int]:
 
 
 def saved_by_ai(message: Message) -> bool:
-    """The assistant's edit tool acted on this message (saved it, or asked the sender to agree)."""
-    return bool((message.meta or {}).get(chat_edits.META_KEY))
+    """The assistant's edit tool saved this message's work (its tag, chat_edits). Used for messages with no claim
+    (tagged before claims were kept); a tag that only waited for the sender does not keep the message from the
+    tracker, so nothing is lost when nobody answered."""
+    return any(isinstance(e, dict) and e.get('trang_thai') == chat_edits.SAVED
+               for e in (message.meta or {}).get(chat_edits.META_KEY) or [])
+
+
+def left_to_ai(message: Message, claim, now: int) -> bool:
+    """The tracker does not read this message: the assistant holds it (claims.skips), or, with no claim, saved it."""
+    from open_webui.tracker import claims
+
+    return claims.skips(claim, now) if claim is not None else saved_by_ai(message)
 
 
 def awaiting_ai(
@@ -1539,44 +1549,87 @@ async def _marks_from_chat(channel_id: str, names: list[str], now: int) -> tuple
     return marks, unmatched
 
 
-async def _ai_added_since(channel_id: str, since: int) -> bool:
-    """Whether an item was added outside the messages after `since` (ns): by the AI assistant, by hand, or a waiting
-    entry approved. The tracker may have written the same work from a message, so the whole list is looked over for
-    it (dedupe.py) on the next run."""
+async def _added_outside(channel_id: str, since: int) -> tuple[set[str], set[str]]:
+    """Items added outside the messages after `since` (ns): by the AI assistant, by hand, or a waiting entry approved.
+    Returns (their ids, those the user or a manager said are new: not set against the list again). The tracker may
+    have written the same work from a message, so they go through the gate (tracker.gate)."""
+    from open_webui.tracker import edits as edits_log
+    from open_webui.tracker.config import TRACKER_NEW_ITEM_GATE
+
+    if not TRACKER_NEW_ITEM_GATE:
+        return set(), set()
+    ids, confirmed = set(), set()
+    for edit in await edits_log.history(channel_id, since=since, limit=2000):
+        if edit.get('action') in ('them', 'duyet_cho') and edit.get('item_id'):
+            ids.add(edit['item_id'])
+            if edit.get('action') == 'duyet_cho' or edit.get('moi_xac_nhan'):
+                confirmed.add(edit['item_id'])
+    return ids, confirmed
+
+
+async def _gate(channel, state, new_ids: set[str], outside: tuple[set[str], set[str]], counts: dict, answers: list,
+                today: str) -> tuple[dict[str, str], list[dict], dict]:
+    """The new items of this run (written from the messages) and those added outside them, set against the list.
+    Returns ({merged away: kept}, waiting entries, the items as they were before, for the merge log)."""
+    from open_webui.tracker import gate
+    from open_webui.tracker.config import TRACKER_NEW_ITEM_GATE
+
+    added, confirmed = outside
+    present = {i.id for i in state.hang_muc}
+    checked = (new_ids | added) & present
+    if not TRACKER_NEW_ITEM_GATE or not checked:
+        return {}, [], {}
+    before = {i.id: i.model_copy(deep=True) for i in state.hang_muc}
+    gating = time.monotonic()
+    merged, waiting = await gate.check_new(channel.name, state, checked, counts, answers, today,
+                                           written_by_hand=added & present, confirmed_new=confirmed)
+    llm.note_time('cong_tao_viec', time.monotonic() - gating)
+    return merged, waiting, before
+
+
+def _merged_into(answers: list, merged: set[str], seen: set[str]) -> dict[str, str]:
+    """{merged away: kept} of the last look over the whole list (dedupe records its merges in answers['gop'])."""
+    for answer in reversed(answers):
+        if isinstance(answer, dict) and isinstance(answer.get('gop'), dict) and set(answer['gop']) & merged:
+            return {k: v for k, v in answer['gop'].items() if k in merged and k in seen}
+    return {}
+
+
+async def _gate_only(channel, row, loaded_at: int, outside: tuple[set[str], set[str]]) -> tuple[dict, set[str], dict, list]:
+    """A run with no new message after items were added outside the messages: only the gate for those items.
+    Returns (state to store, ids merged away, batch record, waiting entries)."""
     from open_webui.tracker import edits as edits_log
 
-    if not TRACKER_DEDUPE_DAILY:
-        return False
-    return any(e.get('action') in ('them', 'duyet_cho') for e in await edits_log.history(channel_id, since=since))
-
-
-async def _dedupe_only(channel, row, loaded_at: int) -> tuple[dict, set[str], dict]:
-    """A run with no new message after the assistant added items: only the look over the whole list for the same work
-    written twice. Returns (state to store, ids merged away, batch record)."""
     state = load_state(row.state)
     ensure_item_ids(state)
     today = format_time(time.time_ns(), TZ)[:10]
     counts: dict = {}
     answers: list = []
-    if TRACKER_RECONCILE:
-        merged = await dedupe.review_all(channel.name, state, counts, answers, today)
-    else:
-        merged = await dedupe.review(channel.name, state, counts, answers, today)
-    state.ra_trung_luc, state.ra_trung_den = today, loaded_at
+    merged, waiting, before = await _gate(channel, state, set(), outside, counts, answers, today)
+    state.ra_trung_den = loaded_at
+    if TRACKER_DEDUPE_DAILY and len(state.hang_muc) > 1 and (state.ra_trung_luc or '') < today:
+        # The day's look over the whole list, due and not done (no message today, or a rebuild just swapped in).
+        before.update({i.id: i.model_copy(deep=True) for i in state.hang_muc if i.id not in before})
+        seen = {i.id for i in state.hang_muc}
+        review = dedupe.review_all if TRACKER_RECONCILE else dedupe.review
+        daily = await review(channel.name, state, counts, answers, today)
+        merged = {**merged, **_merged_into(answers, daily, seen)}
+        state.ra_trung_luc = today
+    await edits_log.log_merges(channel.id, merged, before)
     now = time.time_ns()
     record = {
         'source_type': 'message_batch',
         'source_ids': [],
         'period_start': now,
         'period_end': now,
-        'summary': f'Rà trùng sau khi trợ lý AI thêm việc: gộp {len(merged)} việc.' if merged else '',
+        'summary': f'Rà trùng (việc thêm ngoài tin nhắn, rà hằng ngày): gộp {len(merged)} việc.' if merged else '',
         'data': {
-            'ra_trung_sau_tro_ly': True,
+            'cong_tao_viec': True,
             **({'giao_viec': counts} if counts else {}),
             **({'tra_loi_model': _clip_answers(answers)} if answers else {}),
         },
     }
-    return {**state.model_dump(), 'schema_version': SCHEMA_VERSION}, merged, record
+    return {**state.model_dump(), 'schema_version': SCHEMA_VERSION}, set(merged), record, waiting
 
 
 async def process_channel(channel_id: str, lease_id: str) -> None:
@@ -1623,8 +1676,13 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         if held:
             batch = batch[: batch.index(held)]
             watermark = _watermark_before(new_messages, held, row.watermark)
-        # What the assistant saved is not written again (the watermark still moves past it).
-        batch = [m for m in batch if not saved_by_ai(m)]
+        # What the assistant saved, or is still asking its sender about, is not read (the watermark still moves past
+        # it); a wait that ran out comes back below (claims.lapsed).
+        from open_webui.tracker import claims as claims_log
+
+        now_ns = time.time_ns()
+        held_by = await claims_log.of(channel_id, [m.id for m in batch])
+        batch = [m for m in batch if not left_to_ai(m, held_by.get(m.id), now_ns)]
 
         extractions: dict[str, list[dict]] = {}
         # Files marked as reference material are not read (nor their items extracted).
@@ -1660,7 +1718,26 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             ready.append(message)
         edited = ready
         edit_watermark = max([row.edit_watermark] + [m.updated_at for m in edited])
-        edited = [m for m in edited if not saved_by_ai(m)]
+        held_by = await claims_log.of(channel_id, [m.id for m in edited])
+        edited = [m for m in edited if not left_to_ai(m, held_by.get(m.id), now_ns)]
+        # Messages the assistant held whose wait ran out (the sender never answered, or the reply never finished):
+        # read now, after the watermark has passed them, so their work is not lost.
+        late: list[Message] = []
+        if not rebuilding:
+            lapsed_ids = await claims_log.lapsed(channel_id, now_ns)
+            known = {m.id for m in batch + edited}
+            for message in await Trackers.get_messages_by_ids(channel_id, set(lapsed_ids) - known) if lapsed_ids else []:
+                if message.created_at > watermark or not is_tracked_message(message):
+                    continue  # still ahead of this run: read in order with the batch
+                if _file_names(message):
+                    result = await media.summarize_attachments(channel_id, message, frozenset(skip_marks))
+                    if result.pending:
+                        retry_after_ns = FILE_RETRY_NS
+                        continue
+                    attachments[message.id] = result.lines
+                    if result.extractions:
+                        extractions[message.id] = result.extractions
+                late.append(message)
 
         # Files unmarked since they were last read are read again; a message already read in this run is not.
         reread = dict(marks.get('reread') or {})
@@ -1669,9 +1746,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         reread_messages: list[Message] = []
         if reread:
             rereads = {m.id: m for m in await Trackers.get_messages_by_ids(channel_id, set(reread.values()))}
+            reread_claims = await claims_log.of(channel_id, list(rereads))
             for file_id, message_id in reread.items():
                 message = rereads.get(message_id)
-                if message is not None and saved_by_ai(message):
+                if message is not None and left_to_ai(message, reread_claims.get(message.id), now_ns):
                     message = None  # the assistant wrote this file's work: not read again
                 files = [f for f in ((message.data or {}).get('files') or []) if isinstance(f, dict)] if message else []
                 if not any(media._file_id(f) == file_id for f in files) or message.id in extractions:
@@ -1704,21 +1782,27 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             f'msg:{i}'
             for i in await Trackers.missing_message_ids(channel_id, referenced - {d.get('id') for d in deletions})
         }
-        candidates = edited + reread_messages + batch
+        candidates = edited + reread_messages + late + batch
         if not candidates and not deletions and not vanished and not extractions:
-            stored, merged, record = None, set(), None
-            if not rebuilding and row.state and await _ai_added_since(channel_id, load_state(row.state).ra_trung_den):
-                stored, merged, record = await _dedupe_only(channel, row, loaded_at)
+            stored, merged, record, waiting = None, set(), None, []
+            current = load_state(row.state) if row.state else None
+            outside = await _added_outside(channel_id, current.ra_trung_den) if current else (set(), set())
+            today_now = format_time(time.time_ns(), TZ)[:10]
+            daily_due = bool(current and TRACKER_DEDUPE_DAILY and len(current.hang_muc) > 1
+                             and (current.ra_trung_luc or '') < today_now)
+            if not rebuilding and (outside[0] or daily_due):
+                stored, merged, record, waiting = await _gate_only(channel, row, loaded_at, outside)
             await Trackers.complete(
                 channel_id,
                 lease_id,
                 state=stored,
                 watermark=watermark,
                 edit_watermark=edit_watermark,
-                item=record if merged else None,
+                item=record if merged or waiting else None,
                 retry_after_ns=retry_after_ns,
                 reread_done=reread_done,
                 merged_away=merged,
+                pending=waiting or None,
                 loaded_at=loaded_at if stored else None,
             )
             return
@@ -2017,20 +2101,38 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             if delta.tom_tat_lo:
                 summaries.append(delta.tom_tat_lo)
 
-        # Once a day, the whole list is looked over for the same work written twice (dedupe.py).
-        # Reconcile mode: one call over the whole list, also right after a run that added several items (a plan
-        # read in parts, a file and a message telling the same work), not only once a day.
-        added = len({i.id for i in state.hang_muc} - {i.id for i in old_state.hang_muc})
+        # The gate (tracker.gate): every item new to the list, written now from the messages or added outside them
+        # (the assistant, by hand, a waiting entry approved) since the last gate, is set against the items there.
+        new_ids = {i.id for i in state.hang_muc} - {i.id for i in old_state.hang_muc}
+        # A rebuild reads the whole channel in many runs: the gate is left out there (the merges it made are in the log
+        # and made again; the whole list is looked over once the rebuild is swapped in, Trackers.complete).
+        if rebuilding:
+            gate_merged, gate_waiting, gate_before = {}, [], {}
+        else:
+            outside = await _added_outside(channel_id, state.ra_trung_den)
+            gate_merged, gate_waiting, gate_before = await _gate(channel, state, new_ids, outside, counts, answers, today)
+        merged_away |= set(gate_merged)
+        pending += gate_waiting
+        merges_to_log = dict(gate_merged)
+        items_before = dict(gate_before)
+        if not rebuilding:
+            state.ra_trung_den = loaded_at
+        # Once a day the whole list is looked over too (dedupe.py), the safety net for what the gate let through;
+        # reconcile mode also right after a run that added several items (a plan read in parts).
+        added = len(new_ids)
         if TRACKER_DEDUPE_DAILY and len(state.hang_muc) > 1 and (
             (state.ra_trung_luc or '') < today or (TRACKER_RECONCILE and added >= dedupe.REVIEW_AFTER_NEW)
-            or (not rebuilding and await _ai_added_since(channel_id, state.ra_trung_den))
         ):
             deduping = time.monotonic()
+            items_before.update({i.id: i.model_copy(deep=True) for i in state.hang_muc if i.id not in items_before})
+            seen = {i.id for i in state.hang_muc}
             if TRACKER_RECONCILE:
-                merged_away |= await dedupe.review_all(channel.name, state, counts, answers, today)
+                daily = await dedupe.review_all(channel.name, state, counts, answers, today)
             else:
-                merged_away |= await dedupe.review(channel.name, state, counts, answers, today)
-            state.ra_trung_luc, state.ra_trung_den = today, loaded_at
+                daily = await dedupe.review(channel.name, state, counts, answers, today)
+            merged_away |= daily
+            merges_to_log.update(_merged_into(answers, daily, seen))
+            state.ra_trung_luc = today
             llm.note_time('ra_trung', time.monotonic() - deduping)
         # A member who goes by a model's name (an account called "Knight") is a person, not the assistant: their
         # items were dropped or lost their owner ("123", 18/12/2026).
@@ -2111,7 +2213,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 edits_found = await edits_log.match_unmatched(channel.name, channel_id, stored, row.archive)
             except llm.TrackerLLMError as error:
                 log.warning('Tracker: edits of %s not matched by the model: %s', channel_id, error)
-        await Trackers.complete(
+        stored_ok = await Trackers.complete(
             channel_id,
             lease_id,
             state=stored,
@@ -2128,6 +2230,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             loaded_at=loaded_at,
             edits_found=edits_found,
         )
+        if stored_ok:
+            await claims_log.read_by_tracker([m.id for m in candidates])
+        if stored_ok and merges_to_log:
+            from open_webui.tracker import edits as edits_log
+
+            await edits_log.log_merges(channel_id, merges_to_log, items_before)
         log.info(
             'Tracker updated channel %s with %s messages, %s deletions in %.1fs',
             channel_id,

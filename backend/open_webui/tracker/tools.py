@@ -14,7 +14,7 @@ from open_webui.models.channels import Channels
 from open_webui.tracker.models import Trackers
 from open_webui.tracker.prompts import format_time
 from open_webui.tracker.schema import WorkItem, load_state, normalize_key
-from open_webui.tracker.service import TZ, build_channel_context, saved_by_ai
+from open_webui.tracker.service import TZ, build_channel_context, left_to_ai
 from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX
 from open_webui.utils.json_codec import JSONCodec
 from open_webui.utils.search_words import matches_all, nothing_found, query_words
@@ -1097,7 +1097,8 @@ async def update_project_work(
                                      'mốc, khác người) thì gọi lại add với force_new=true; không rõ thì hỏi người dùng.',
                                candidates=[batch_edits._brief(i) for i in near[:batch_edits.CANDIDATES]])
             key = f'them:{normalize_key(fields["ten"])}'
-            edit = await edits.add_item(match.id, fields, user=user, via='chat', chat_id=__chat_id__)
+            edit = await edits.add_item(match.id, fields, user=user, via='chat', chat_id=__chat_id__,
+                                        confirmed_new=bool(force_new))
             await tag(key, 'da_luu', edits.describe(edit))
             return _answer(ok=True, project=match.name, done='tạo mới: ' + edits.describe(edit), item_id=edit['item_id'],
                            note='Đã tạo việc mới và thông báo trong kênh.')
@@ -1241,7 +1242,12 @@ async def update_project_work_batch(
                                      'tệp của kênh; danh sách không lấy từ tệp của kênh thì để trống file.')
             track = await Trackers.get_state(channel.id)
             watermark = track.watermark if track else 0
-            unread = [m for m in file_msgs if not saved_by_ai(m) and (m.created_at or 0) > watermark]
+            from open_webui.tracker import claims
+
+            held = await claims.of(channel.id, [m.id for m in file_msgs])
+            now_ns = time.time_ns()
+            unread = [m for m in file_msgs
+                      if not left_to_ai(m, held.get(m.id), now_ns) and (m.created_at or 0) > watermark]
             if unread and track and track.lease_until and track.lease_until > time.time_ns():
                 return _answer(error='Chưa lưu gì: hệ thống đang đọc kênh, có cả tệp này. Thử lại sau 1-2 phút để '
                                      'không ghi trùng những việc hệ thống vừa đọc từ tệp.')

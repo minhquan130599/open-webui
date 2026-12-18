@@ -20,6 +20,12 @@ TRACKER_ENABLE_CHAT_EDITS = _bool_env('TRACKER_ENABLE_CHAT_EDITS', True)
 # The assistant changing work items when asked inside the channel (tracker.tools.update_project_work): the asking
 # message is tagged with what was saved, so the tracker reading it does not write the same change again.
 TRACKER_ENABLE_CHANNEL_EDITS = _bool_env('TRACKER_ENABLE_CHANNEL_EDITS', True)
+# How long a message the AI assistant asked its sender about waits for the answer before the tracker reads it
+# (tracker.claims): nothing is left unread when nobody answers.
+TRACKER_AI_WAIT_HOURS = int(os.environ.get('TRACKER_AI_WAIT_HOURS', '24'))
+# Every new work item is set against the list before it stays (tracker.gate): merged when it is the same work,
+# sent to the waiting list when the model is not sure.
+TRACKER_NEW_ITEM_GATE = _bool_env('TRACKER_NEW_ITEM_GATE', True)
 # Who may change a channel's progress when the channel did not choose (tracker.edits.can_edit): 'admin' admins only,
 # 'quan_ly' admins + the channel's owner and managers, 'thanh_vien' also every member for the work given to them,
 # 'moi_nguoi' every member, everything a manager may. Below 'moi_nguoi' the same level applies to what messages

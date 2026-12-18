@@ -1819,6 +1819,8 @@ async def model_response_handler(request, channel, message, user, db=None, colle
                     user,
                     db,
                 )
+                # The assistant holds this message's work while it answers (tracker.claims).
+                await tracker_hooks.on_ai_reply_started(channel.id, message.id, response_message.id)
 
                 thread_history = []
                 images = []

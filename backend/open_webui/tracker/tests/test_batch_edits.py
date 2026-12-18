@@ -424,6 +424,12 @@ def in_channel(single, monkeypatch):
         return SimpleNamespace(state=ProjectState(hang_muc=items).model_dump(), watermark=world['watermark'],
                                lease_until=world['lease_until'], archive=[])
 
+    from open_webui.tracker import claims
+
+    async def no_claims(channel_id, ids):
+        return {}
+
+    monkeypatch.setattr(claims, 'of', no_claims)
     monkeypatch.setattr(chat_edits, 'file_messages', file_messages)
     monkeypatch.setattr(chat_edits, 'note', note)
     monkeypatch.setattr(chat_edits, 'note_messages', note_messages)

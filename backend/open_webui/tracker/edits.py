@@ -50,7 +50,7 @@ SOURCE_TYPE = 'edit'
 # Fields a person can change by hand; phu_trach comes with the accounts it was given to.
 FIELDS = ('ten', 'han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'phu_trach')
 LINKED = {'trang_thai': ('trang_thai', 'tien_do'), 'tien_do': ('trang_thai', 'tien_do'), 'han_gio': ('han',)}
-ACTIONS = ('sua', 'sua_cho', 'them', 'dong', 'huy', 'xoa', 'mo_lai', 'duyet_cho', 'bo_cho', 'huy_cho')
+ACTIONS = ('sua', 'sua_cho', 'them', 'dong', 'huy', 'xoa', 'mo_lai', 'duyet_cho', 'bo_cho', 'huy_cho', 'gop')
 LABELS = {'ten': 'tên', 'han': 'hạn', 'han_gio': 'giờ', 'trang_thai': 'trạng thái', 'tien_do': 'tiến độ',
           'vuong_mac': 'vướng mắc', 'phu_trach': 'người phụ trách'}
 STATUS_WORDS = {'chua_bat_dau': 'chưa bắt đầu', 'dang_lam': 'đang làm', 'bi_chan': 'bị chặn', 'tam_dung': 'tạm dừng',
@@ -95,6 +95,8 @@ def describe(edit: dict) -> str:
         changes = [f'{LABELS.get(f, f)} {_shown(f, before.get(f))} → {_shown(f, v)}'
                    for f, v in after.items() if f in LABELS and f not in ('phu_trach_ids', 'phu_trach_links')]
         return f'sửa «{name}»: ' + '; '.join(changes)
+    if action == 'gop':
+        return f'gộp «{name}» vào «{(edit.get("fields") or {}).get("vao_ten") or ""}» (cùng một việc)'
     return f'{ACTION_WORDS.get(action, action)} «{name}»'
 
 
@@ -118,7 +120,7 @@ def origin_words(origin: Optional[dict]) -> str:
 async def record(
     channel_id: str, action: str, *, user_id: str, user_name: str = '', item_id: Optional[str] = None,
     fields: Optional[dict] = None, before: Optional[dict] = None, ref: Optional[dict] = None, via: str = 'ui',
-    chat_id: Optional[str] = None, edit_id: Optional[str] = None,
+    chat_id: Optional[str] = None, edit_id: Optional[str] = None, extra: Optional[dict] = None,
 ) -> dict:
     """Keep one edit in the log; returns it (with its id and time). edit_id: the id the values were already marked
     with (WorkItem.bang_chung), when they were written before the edit was logged."""
@@ -130,6 +132,8 @@ async def record(
     }
     if via == 'chat' and ORIGIN.get():
         edit['yeu_cau'] = dict(ORIGIN.get())
+    if extra:
+        edit.update(extra)
     async with get_async_db_context() as db:
         db.add(TrackerItem(
             id=edit['id'], channel_id=channel_id, source_type=SOURCE_TYPE, source_ids=[item_id] if item_id else [],
@@ -184,6 +188,17 @@ def locate(state: ProjectState, edit: dict) -> Optional[WorkItem]:
         if len(group) > 1:
             return None
     return None
+
+
+def _locate_strict(state: ProjectState, item_id: Optional[str], ref: dict) -> Optional[WorkItem]:
+    """The item by its id, else the one item with the same name that shares a message or file row with it."""
+    for item in state.hang_muc:
+        if item_id and item.id == item_id:
+            return item
+    sources = set(s for s in ref.get('nguon') or [] if str(s).startswith(('msg:', 'file:', 'table:')))
+    name = normalize_key(ref.get('ten') or '')
+    both = [i for i in state.hang_muc if name and normalize_key(i.ten) == name and sources & _sources(i)]
+    return both[0] if len(both) == 1 else None
 
 
 def _later_message(item: WorkItem, field: str, edit: dict, msg_times: dict[str, int]) -> bool:
@@ -264,6 +279,18 @@ def apply(state: ProjectState, edit: dict, msg_times: dict[str, int], archived_i
         state.cho_xac_nhan = [p for p in state.cho_xac_nhan
                               if not (sources & set(p.tin_lien_quan) or (name and normalize_key(p.ten) == name))]
         return len(state.cho_xac_nhan) != before
+    if action == 'gop':
+        # Two items found to be one work (service: the gate for new items, the look over the whole list): merged
+        # again, so a rebuild does not bring both back. Found only by id, or by name and a shared source.
+        drop = _locate_strict(state, edit.get('item_id'), edit.get('item_ref') or {})
+        keep = _locate_strict(state, fields.get('vao'), fields.get('vao_ref') or {})
+        if drop is None or keep is None or drop is keep:
+            return False
+        from open_webui.tracker.dedupe import merge
+
+        merge(keep, drop)
+        state.hang_muc = [i for i in state.hang_muc if i is not drop]
+        return True
     if action != 'sua':
         return False  # closing, cancelling, deleting and reopening live in the archive, which every run keeps
     if edit.get('item_id') in archived_ids:
@@ -386,7 +413,12 @@ async def replay(channel_id: str, state: dict, archive: Optional[list], since: i
             rows = (await db.execute(select(Message.id, Message.created_at).where(Message.id.in_(list(ids))))).all()
         msg_times = {r.id: r.created_at for r in rows}
     unmatched = []
+    moved: dict[str, str] = {}  # merged away -> the item kept: a later edit of the one merged away lands on it
     for edit in edits:
+        if edit.get('item_id') in moved and edit.get('action') != 'gop':
+            edit = {**edit, 'item_id': moved[edit['item_id']]}
+        if edit.get('action') == 'gop' and edit.get('item_id') and (edit.get('fields') or {}).get('vao'):
+            moved[edit['item_id']] = moved.get(edit['fields']['vao'], edit['fields']['vao'])
         try:
             if apply(loaded, edit, msg_times, archived_ids) is None:
                 unmatched.append(_unmatched_entry(edit))
@@ -646,7 +678,7 @@ async def edit_item(channel_id: str, item_id: str, fields: dict, *, user, via: s
 
 
 async def add_item(channel_id: str, fields: dict, *, user, via: str = 'ui', chat_id: Optional[str] = None,
-                   notify: bool = True) -> dict:
+                   notify: bool = True, confirmed_new: bool = False) -> dict:
     """A work item added by hand (no message says it): kept, and made again by every rebuild."""
     from open_webui.tracker.models import Trackers
 
@@ -662,10 +694,13 @@ async def add_item(channel_id: str, fields: dict, *, user, via: str = 'ui', chat
     if not await Trackers.edit_state(channel_id, change, create=True):
         raise LookupError('tracker')
     kept = {k: v for k, v in fields.items() if k in FIELDS or k in ('phu_trach_ids', 'phu_trach_links', 'chi_tiet')}
+    # confirmed_new: the user said it is new after seeing the close items (force_new): the gate for new items
+    # (tracker.gate) does not merge it into them.
     edit = await record(channel_id, 'them', user_id=user.id, user_name=user.name or '', item_id=item.id, fields=kept,
-                        ref=item_ref(item), via=via, chat_id=chat_id, edit_id=source)
+                        ref=item_ref(item), via=via, chat_id=chat_id, edit_id=source,
+                        extra={'moi_xac_nhan': True} if confirmed_new else None)
     # The tracker may have written the same work from a message: it looks the whole list over on its next run
-    # (service._ai_added_since). That run comes when the channel has been quiet for a while, like after a message,
+    # (service._added_outside, tracker.gate). That run comes when the channel has been quiet for a while, like after a message,
     # not at once: a run started while the assistant was still answering read its message too early.
     await Trackers.mark_changed(channel_id)
     if notify:
@@ -778,3 +813,19 @@ async def _resolve_proposal(channel_id: str, entry: PendingItem, confirm: bool, 
     if notify and shown:
         await announce(channel_id, shown, user)
     return proposal['id'] if confirm else ''
+
+
+async def log_merges(channel_id: str, merged: dict[str, str], items: dict) -> None:
+    """Keep each merge (item merged away -> item kept) in the log, by the system: a rebuild makes it again (apply)
+    instead of bringing both items back, and the item's history says where it went. items: id -> WorkItem, as they
+    were before the merge."""
+    for drop_id, keep_id in merged.items():
+        drop, keep = items.get(drop_id), items.get(keep_id)
+        if drop is None or keep is None:
+            continue
+        try:
+            await record(channel_id, 'gop', user_id='tracker', user_name='Hệ thống', item_id=drop_id,
+                         fields={'vao': keep_id, 'vao_ten': keep.ten, 'vao_ref': item_ref(keep)}, ref=item_ref(drop),
+                         via='tracker')
+        except Exception:
+            log.exception('Tracker: could not log the merge of %s into %s', drop_id, keep_id)
