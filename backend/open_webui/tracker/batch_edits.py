@@ -215,8 +215,9 @@ async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evi
             if not await edits.can_edit(channel, user, 'them', None, fields):
                 skip('Không có quyền tạo việc trong kênh này.')
                 continue
+            near = [] if row.get('force_new') else await similar_items(fields['ten'], items)
             out.append({**entry, 'ket_qua': 'tao_moi', 'ten': fields['ten'], '_channel': channel, '_kind': kind,
-                        '_fields': fields})
+                        '_fields': fields, **({'viec_gan_giong': [_brief(i) for i in near[:CANDIDATES]]} if near else {})})
             continue
 
         ref = _text(row.get('item')) or _text(row.get('title'))

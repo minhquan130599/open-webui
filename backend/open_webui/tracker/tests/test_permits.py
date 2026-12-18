@@ -193,26 +193,31 @@ def test_origin_is_kept_with_the_edit_only_through_the_assistant():
     assert edits.ORIGIN.get() is None
 
 
-def test_what_is_said_to_the_assistant_is_left_to_it():
-    """Where the assistant can change items, a message calling it and a message it answered are not read by the
-    tracker (it wrote the item again, or one the user was still asked about: báo-cáo-1-2, 17/12/2026). A plain reply
-    in its thread is: the assistant answers only messages that call it or reply to it, so nobody else would record
-    it. Messages from before it had the tool are read as before."""
+def test_the_tracker_and_the_assistant_never_write_the_same_message():
+    """A message the assistant's tool acted on (tagged: saved, or waiting for the sender's yes) is not read; a message
+    it is still answering is read only once the answer is done, so the tag is there (báo-cáo-1-2, 17/12/2026: the
+    tracker read it first and the item was written twice). Everything else is read, those the assistant answered
+    without saving too, so nothing is lost."""
     from types import SimpleNamespace as M
 
-    from open_webui.tracker.service import left_to_ai
+    from open_webui.tracker.service import AI_REPLY_WAIT_NS, awaiting_ai, saved_by_ai
 
-    def msg(i, t, content='', parent=None):
-        return M(id=i, created_at=t, content=content, parent_id=parent)
+    def msg(i, t, meta=None):
+        return M(id=i, created_at=t, content='', meta=meta)
 
-    since = 1000
-    plain = msg('a', 1001, 'Lan xong báo cáo')
-    ask = msg('b', 1002, '<@M:Knight|Knight> thêm việc đi ngủ lúc 22h')
-    follow = msg('c', 1004, 'Nam xong phần lắp đặt rồi', parent='b')  # in its thread, not calling or answered
-    answered = msg('d', 1005, 'giao cho Lan nhé', parent='b')  # a reply to Knight's message: Knight answered it
-    old_ask = msg('o', 999, '<@M:Knight|Knight> ghi việc khảo sát')
-    messages = [old_ask, plain, ask, follow, answered]
-    assert left_to_ai(messages, {'d', 'o'}, since) == {'b', 'd'}
+    now = 10 * AI_REPLY_WAIT_NS
+    assert saved_by_ai(msg('s', now, {'tracker_ai': [{'trang_thai': 'da_luu'}]}))
+    assert saved_by_ai(msg('w', now, {'tracker_ai': [{'trang_thai': 'cho_xac_nhan'}]}))
+    assert not saved_by_ai(msg('p', now, {'asked_by': None})) and not saved_by_ai(msg('q', now))
+
+    plain, asking, answering, answered, old = (msg('a', now - 5), msg('b', now - 4), msg('c', now - 3),
+                                                msg('d', now - 2), msg('o', now - AI_REPLY_WAIT_NS))
+    replies = {'c': [False], 'd': [True]}
+    # 'b' calls the assistant and has no reply yet, 'c' has a reply not done: the run stops at the first of them.
+    assert awaiting_ai([plain, asking, answering, answered], replies, {'b'}, now) is asking
+    assert awaiting_ai([plain, answering, answered], replies, set(), now) is answering
+    assert awaiting_ai([plain, answered], replies, set(), now) is None  # answered: read (its tag decides)
+    assert awaiting_ai([old], {'o': [False]}, {'o'}, now) is None  # stuck too long: read anyway
 
 
 def _team(*people, owner=None, managers=(), admins=()):

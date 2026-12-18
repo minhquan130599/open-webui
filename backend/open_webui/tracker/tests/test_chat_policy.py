@@ -28,12 +28,12 @@ def test_disabled_tracker_does_not_inject_channel_processing_instructions():
     assert project_work_chat_policy('channel:project', tracker_enabled=False, chat_edits_enabled=False) == ''
 
 
-def test_channel_with_edits_tells_the_assistant_to_record_what_is_said_to_it():
-    # The tracker leaves messages said to the assistant to it, so "it records itself" would lose the work.
+def test_channel_with_edits_tells_the_assistant_what_the_tracker_skips():
+    # A message the assistant saved from is skipped whole, the others are the tracker's.
     policy = project_work_chat_policy('channel:project', tracker_enabled=True, chat_edits_enabled=False,
                                       channel_edits_enabled=True)
-    assert 'KHÔNG đọc tin trợ lý đang trả lời' in policy and 'tự ghi bằng update_project_work' in policy
-    assert 'không cần gọi' not in policy
+    assert 'tracker bỏ qua cả tin' in policy and 'lưu đủ mọi việc trong tin' in policy
+    assert 'Không lưu việc từ các tin khác' in policy
 
 
 def test_channel_answer_facts_follow_the_channel_edit_switch(monkeypatch):

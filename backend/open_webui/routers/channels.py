@@ -1673,15 +1673,18 @@ _TRACKER_RECORDS_ALL = (
     'recorded (the item, the time or deadline, the people in charge) and that the channel progress updates in a few '
     'minutes. You did not record it yourself, so do not say it is already updated. '
 )
-# With channel edits on, the tracker leaves the messages said to the assistant to it (tracker.service.left_to_ai).
+# With channel edits on, the tracker skips the messages the assistant's tool acted on and waits for its answer first
+# (tracker.service.saved_by_ai / awaiting_ai).
 _TRACKER_LEAVES_YOURS = (
-    'How work items reach this project\'s progress: the system reads the channel\'s messages by itself and records '
-    'the work items they give, add, change or assign, except the messages you answer: those are left to you. So '
-    'when the message you are answering gives, adds, reports, changes, closes or assigns work, record it yourself '
-    'with update_project_work (a list of many items: update_project_work_batch), whether or not the user says '
-    '"update"; nothing else will. Say it is saved only after the tool succeeds. The other messages shown to you '
-    '(earlier ones of the thread or the channel) are recorded by the system: do not record them again. A message '
-    'that only asks something needs no tool. '
+    "How work items reach this project's progress: the system reads the channel's messages, this one included, once "
+    'your answer is done, and records the work items they give, add, change or assign, usually within a few minutes. '
+    'When the user asks you to add, change, close, cancel or assign work, save it with update_project_work (a list of '
+    'many items: update_project_work_batch) and say it is saved only after the tool succeeds. The system then leaves '
+    'this whole message to you: save every piece of work it gives, not only one. When the message only reports or '
+    'gives work without asking you to change the list, you may leave it to the system: confirm briefly what will be '
+    'recorded (the item, the deadline, the people in charge) and that the progress updates in a few minutes, without '
+    'saying it is already saved. Never save work from the other messages shown to you (earlier ones of the thread or '
+    'the channel): the system records them. '
 )
 _TRACKER_FILES = (
     'A person in charge who is not a member of the channel is recorded too but gets no reminders; say so if that '

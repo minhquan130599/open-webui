@@ -4,7 +4,8 @@ In a channel the tracker reads every message, the requests to the assistant too 
 assistant also saves the change with its edit tool (tracker.tools.update_project_work), the asking message would be
 written twice: a work item added twice, or the tracker reading the request differently from what was saved. So the
 tool tags the asking message (Message.meta['tracker_ai'], meta only: the message does not count as edited) with what
-it did, and the tracker shows the tag to the update model next to the message (prompts.PromptMessage.ai_edits):
+it did, and the tracker does not read a tagged message (service.saved_by_ai; it waits for the assistant's answer to be
+done first, service.awaiting_ai):
 
     {'khoa': action + item, 'trang_thai': 'cho_xac_nhan' | 'da_luu', 'noi_dung': 'hủy «X»'}
 
@@ -13,8 +14,8 @@ it did, and the tracker shows the tag to the update model next to the message (p
 - 'da_luu': saved in the progress as the sender's change by hand (logged, announced in the channel).
 
 When the sender agrees in a later message, that message is tagged 'da_luu' and so is the request it agreed to (the
-tag with the same key on the sender's recent messages in the channel). What the tags mean for the work is left to
-the update model; code only records what the tool did.
+tag with the same key on the sender's recent messages in the channel). A message the assistant answered without its
+tool (a question, a report it left to the tracker, a failed answer) has no tag and is read as usual.
 """
 
 import logging

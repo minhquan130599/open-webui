@@ -63,11 +63,17 @@ TZ = get_tz(TRACKER_TIMEZONE)
 MAX_EDITED_PER_BATCH = 20
 # How often a channel is retried while a posted file is still being extracted.
 FILE_RETRY_NS = 20 * 1_000_000_000
-# Where the AI assistant can change work items itself (TRACKER_ENABLE_CHANNEL_EDITS), what is said to it is left to
-# it: a message that calls it, a message in a thread it was called in, a message it answered. The tracker does not read
-# them: it wrote the same item a second time, or an item the assistant was still asking the user about (báo-cáo-1-2,
-# 17/12/2026); what the assistant saves comes in as edits (tracker.edits). Messages from before the assistant had the
-# tool (TRACKER_AI_LEFT_SINCE) are read as before, so a rebuild keeps the items they gave.
+# The AI assistant and the tracker never both write the same message (báo-cáo-1-2, 17/12/2026: one item twice):
+# - a message the assistant's edit tool acted on carries its tag (Message.meta['tracker_ai'], tracker.chat_edits:
+#   saved, or shown to the sender and waiting for their yes) and is not read: what was saved comes in as edits;
+# - a message the assistant is still answering (it calls the assistant or replies to its message, and the reply is not
+#   done) is read only when the reply is done, so its tag is there by then. Not done within AI_REPLY_WAIT_NS (the
+#   model failed or is stuck): read anyway.
+# Every other message is read, those the assistant answered without saving anything too (a question, a failed reply,
+# the files posted with it), so nothing is lost. The same work written from two different messages is merged by the
+# look over the whole list that runs after the assistant adds an item (_ai_added_since).
+AI_REPLY_WAIT_NS = 5 * 60 * 1_000_000_000
+AI_REPLY_RETRY_NS = 15 * 1_000_000_000
 
 
 def is_tracked_message(message: Message) -> bool:
@@ -161,28 +167,38 @@ def _select_batch(messages: list[Message]) -> tuple[list[Message], int]:
     return selected, watermark
 
 
-def left_to_ai(messages: list[Message], answered: set[str], since_ns: int) -> set[str]:
-    """Ids of the messages left to the assistant: posted from since_ns on and calling it or answered by it (answered:
-    ids a model reply names in meta.asked_by). Other messages, also those in a thread it took part in, are read by the
-    tracker: the assistant answers only messages that call it or reply to it, so nobody else would record them."""
-    return {
-        m.id
-        for m in messages
-        if (m.created_at or 0) >= since_ns and (m.id in answered or ai_mentions(m.content or ''))
-    }
+def saved_by_ai(message: Message) -> bool:
+    """The assistant's edit tool acted on this message (saved it, or asked the sender to agree)."""
+    return bool((message.meta or {}).get(chat_edits.META_KEY))
 
 
-async def _left_to_ai(channel_id: str, messages: list[Message]) -> set[str]:
+def awaiting_ai(messages: list[Message], replies: dict[str, list[bool]], asks: set[str], now: int) -> Optional[Message]:
+    """The first of messages the assistant is still answering: a reply to it is not done, or it asks the assistant
+    (asks: calls it or replies to its message) and no reply exists yet. Older than AI_REPLY_WAIT_NS: never."""
+    for message in messages:
+        if now - (message.created_at or 0) >= AI_REPLY_WAIT_NS:
+            continue
+        done = replies.get(message.id)
+        if (done is None and message.id in asks) or (done is not None and not all(done)):
+            return message
+    return None
+
+
+async def _awaiting_ai(channel_id: str, messages: list[Message]) -> Optional[Message]:
     from open_webui.tracker import config
 
-    if not config.TRACKER_ENABLE_CHANNEL_EDITS or not messages:
-        return set()
-    since = config.TRACKER_AI_LEFT_SINCE_NS
-    recent = [m for m in messages if (m.created_at or 0) >= since]
-    if not recent:
-        return set()
-    answered = await Trackers.get_answered_by_ai(channel_id, {m.id for m in recent})
-    return left_to_ai(recent, answered, since)
+    now = time.time_ns()
+    recent = [m for m in messages if now - (m.created_at or 0) < AI_REPLY_WAIT_NS]
+    if not config.TRACKER_ENABLE_CHANNEL_EDITS or not recent:
+        return None
+    replies = await Trackers.get_ai_replies(channel_id, {m.id for m in recent})
+    targets = {m.reply_to_id for m in recent if getattr(m, 'reply_to_id', None)}
+    to_model = {
+        t.id for t in (await Trackers.get_messages_by_ids(channel_id, targets) if targets else [])
+        if (t.meta or {}).get('model_id')
+    }
+    asks = {m.id for m in recent if ai_mentions(m.content or '') or getattr(m, 'reply_to_id', None) in to_model}
+    return awaiting_ai(messages, replies, asks, now)
 
 
 async def _summarize_batch_attachments(
@@ -1590,10 +1606,13 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         new_messages = await Trackers.get_new_messages(channel_id, row.watermark, TRACKER_BATCH_MAX_MESSAGES)
         batch, watermark = _select_batch(new_messages)
         watermark = watermark if watermark is not None else row.watermark
-        # What was said to the AI assistant is left to it (the watermark still moves past it).
-        left = await _left_to_ai(channel_id, batch)
-        if left:
-            batch = [m for m in batch if m.id not in left]
+        # Stop before a message the AI assistant is still answering: it and what follows are read on a later run.
+        held = await _awaiting_ai(channel_id, batch)
+        if held:
+            batch = batch[: batch.index(held)]
+            watermark = _watermark_before(new_messages, held, row.watermark)
+        # What the assistant saved is not written again (the watermark still moves past it).
+        batch = [m for m in batch if not saved_by_ai(m)]
 
         extractions: dict[str, list[dict]] = {}
         # Files marked as reference material are not read (nor their items extracted).
@@ -1605,7 +1624,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         )
         if stop:
             watermark = _watermark_before(new_messages, stop, row.watermark)
-        retry_after_ns = FILE_RETRY_NS if waiting else 0
+        retry_after_ns = FILE_RETRY_NS if waiting else AI_REPLY_RETRY_NS if held else 0
 
         edited = [
             m
@@ -1629,8 +1648,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             ready.append(message)
         edited = ready
         edit_watermark = max([row.edit_watermark] + [m.updated_at for m in edited])
-        left_edited = await _left_to_ai(channel_id, edited)
-        edited = [m for m in edited if m.id not in left_edited]
+        edited = [m for m in edited if not saved_by_ai(m)]
 
         # Files unmarked since they were last read are read again; a message already read in this run is not.
         reread = dict(marks.get('reread') or {})

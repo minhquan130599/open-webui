@@ -1,5 +1,4 @@
 import os
-from datetime import datetime
 
 
 def _bool_env(name: str, default: bool) -> bool:
@@ -21,13 +20,6 @@ TRACKER_ENABLE_CHAT_EDITS = _bool_env('TRACKER_ENABLE_CHAT_EDITS', True)
 # The assistant changing work items when asked inside the channel (tracker.tools.update_project_work): the asking
 # message is tagged with what was saved, so the tracker reading it does not write the same change again.
 TRACKER_ENABLE_CHANNEL_EDITS = _bool_env('TRACKER_ENABLE_CHANNEL_EDITS', True)
-# From when the messages the AI assistant answers (calling it or replying to it) are left to it (tracker.service.left_to_ai): when it got the edit tool in
-# the channels (S1: 15/12/2026 13:45). Older messages are read as before.
-TRACKER_AI_LEFT_SINCE = os.environ.get('TRACKER_AI_LEFT_SINCE', '2026-12-15T13:45:00+07:00')
-try:
-    TRACKER_AI_LEFT_SINCE_NS = int(datetime.fromisoformat(TRACKER_AI_LEFT_SINCE).timestamp() * 1_000_000_000)
-except ValueError:
-    TRACKER_AI_LEFT_SINCE_NS = 0
 # Who may change a channel's progress when the channel did not choose (tracker.edits.can_edit): 'admin' admins only,
 # 'quan_ly' admins + the channel's owner and managers, 'thanh_vien' also every member for the work given to them,
 # 'moi_nguoi' every member, everything a manager may. Below 'moi_nguoi' the same level applies to what messages

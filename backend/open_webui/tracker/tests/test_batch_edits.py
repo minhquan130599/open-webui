@@ -43,7 +43,8 @@ def fake(monkeypatch):
         return not (channel.id == 'ch-b' and action == 'xoa')
 
     async def scores(items, texts):
-        return [0.9 if 'lắp' in t.lower() else 0.1 for t in items]
+        asked = ' '.join(texts).lower()
+        return [0.9 if 'lắp' in t.lower() and 'lắp' in asked else 0.1 for t in items]
 
     async def edit_item(channel_id, item_id, fields, **kw):
         calls.append(('sua', channel_id, item_id, fields))
@@ -229,6 +230,23 @@ def test_add_is_new_unless_the_name_exists(single):
     same = _call(project='Dự án Hà Tĩnh', action='add', title='chốt biên bản nghiệm thu')
     assert same['needs_choice'] and same['candidates'][0]['id'] == 'a3' and not single
     assert _call(project='Dự án Hà Tĩnh', action='add', title='chốt biên bản nghiệm thu', force_new=True)['ok']
+
+
+def test_add_close_to_an_item_is_not_saved_until_judged(single):
+    """The tracker may already have written the work from a message under other words: the assistant is shown the
+    close items and updates the one that is the same work, or adds with force_new when it is other work."""
+    near = _call(project='Dự án Hà Tĩnh', action='add', title='Lắp đặt điểm đợt 1')
+    assert near['needs_choice'] and near['candidates'][0]['id'] == 'a1' and not single
+    assert _call(project='Dự án Hà Tĩnh', action='add', title='Lắp đặt điểm đợt 1', force_new=True)['ok']
+    assert ('them', 'ch-a', 'Lắp đặt điểm đợt 1') in single
+
+
+def test_a_new_row_close_to_an_item_shows_it(fake):
+    planned = asyncio.run(batch_edits.plan([{'project': 'Dự án Hà Tĩnh', 'title': 'Lắp đặt điểm đợt 1', 'new': True},
+                                            {'project': 'Dự án Hà Tĩnh', 'title': 'Bàn giao HCC', 'new': True}],
+                                           None, 'u', None))
+    assert [e['ket_qua'] for e in planned] == ['tao_moi', 'tao_moi']
+    assert planned[0]['viec_gan_giong'][0]['id'] == 'a1' and 'viec_gan_giong' not in planned[1]
 
 
 def test_channel_not_named_saves_nothing(single):

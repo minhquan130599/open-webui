@@ -950,8 +950,8 @@ async def update_project_work(
     status, progress, blocker, owners or title, add a work item, or close / cancel / delete / reopen one. The change is
     saved in the project's progress under the user's name, kept when the tracker reads the channel again, and
     announced in the channel; nothing has to be posted in the channel. Only call it when the user asks for a change,
-    never to answer a question. In a channel, a message said to you that gives, reports or assigns work is such a
-    request: the tracker does not read the messages the assistant answers, so it is recorded only if you call this. The user's own permission applies.
+    never to answer a question. In a channel, the tracker skips a message this saved from: save every piece of work
+    that message gives, not only one; never save work from other messages of the channel (the tracker records them). The user's own permission applies.
 
     The project must be the one the user named in this chat (code checks the user wrote the channel's name; a call
     with a channel the user did not write saves nothing). When the user did not say which project (a customer or product name
@@ -964,7 +964,8 @@ async def update_project_work(
     only when it is named exactly; otherwise nothing is saved and the answer lists candidates (the closest items of
     that project): ask the user which one (ask_user with them as options) and call again with its id. add creates the
     item and says it is new; when the project already has an item of that name, ask whether to update it or to add
-    anyway (force_new=true). Closed, cancelled or deleted by mistake: reopen.
+    anyway (force_new=true). When it has close items (candidates), compare by meaning: the same work (the system may
+    already have written it from a message) is updated, clearly other work is added with force_new=true. Closed, cancelled or deleted by mistake: reopen.
     To close, cancel or delete several items at once ("hủy 10 việc quá hạn"), pass them all in items (exact names or
     ids from get_project_status) in one call: one preview, one confirmation, one change; call again with the same
     items and confirm=true. When a value
@@ -986,7 +987,8 @@ async def update_project_work(
         "mọi người"): the owners are worked out the way the tracker does (the members but the user who asks, the
         channel owner, managers and system admins; every member when that leaves nobody). Do not list names for it.
     :param confirm: true only after the user agreed to the preview of several items (items)
-    :param force_new: add even though the project has an item of that name (the user said it is new)
+    :param force_new: add even though the project has an item of that name or a close one (the user said it is new,
+        or the close items are clearly other work)
     :return: What was changed, or what is still needed
     """
     from open_webui.tracker.config import TRACKER_ENABLE_CHANNEL_EDITS, TRACKER_ENABLE_CHAT_EDITS
@@ -1076,6 +1078,16 @@ async def update_project_work(
                                error=f'Chưa lưu gì: kênh {match.name} đã có việc cùng tên. Hỏi người dùng: cập nhật việc '
                                      'đó (gọi lại action update với item = id) hay vẫn tạo việc mới (force_new=true).',
                                candidates=[batch_edits._brief(i) for i in same[:batch_edits.CANDIDATES]])
+            near = [] if force_new else await batch_edits.similar_items(fields['ten'], state.hang_muc)
+            if near:
+                # The same work may already be there under other words (written by the tracker from a message, or
+                # added before): the assistant judges by meaning, code only shows the closest items.
+                return _answer(needs_choice=True, project=match.name,
+                               error=f'Chưa lưu gì: kênh {match.name} có việc gần giống trong candidates. Cùng một việc '
+                                     '(kể cả việc hệ thống đã ghi từ tin nhắn) thì cập nhật việc đó (action update, '
+                                     'item = id) với những gì người dùng vừa nêu; rõ là việc khác (khác nội dung, khác '
+                                     'mốc, khác người) thì gọi lại add với force_new=true; không rõ thì hỏi người dùng.',
+                               candidates=[batch_edits._brief(i) for i in near[:batch_edits.CANDIDATES]])
             key = f'them:{normalize_key(fields["ten"])}'
             edit = await edits.add_item(match.id, fields, user=user, via='chat', chat_id=__chat_id__)
             await tag(key, 'da_luu', edits.describe(edit))
@@ -1165,7 +1177,9 @@ async def update_project_work_batch(
       force_new  true when the user said a "new" row that has the same name as an existing item is new anyway
 
     Two steps. 1) confirm=false: nothing is saved; the answer is the plan, one entry per row: "cap_nhat" (the item was
-    found exactly: it will be changed, nothing to ask), "tao_moi" (a new item: it will be created; say so),
+    found exactly: it will be changed, nothing to ask), "tao_moi" (a new item: it will be created; say so; with viec_gan_giong, the project has close items:
+    when one is the same work, the system may already have written it from a message, show it and make that row an
+    update of it, item = id),
     "can_chon" (not found exactly, or a new item whose name already exists: similar items of that project are listed
     in ung_vien; ask the user which one, or whether it is new; or several channels share the name given: they are in
     kenh_ung_vien, ask which one and set project to its id), "bo_qua" (not saved, with the reason: no project,
