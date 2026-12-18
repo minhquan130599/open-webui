@@ -2091,8 +2091,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     kept = {n: i for n, i in item.phu_trach_links.items() if n in item.phu_trach}
                     item.phu_trach_links = {**kept, **changed_groups[item.id].links}
             if before_rights is not None:
-                people = await permits.senders(channel, level, [raw[m.id] for m in group if m.id in raw])
-                refused = permits.gate(state, before_rights, people, day)
+                # Its own name: `people` (the channel's members) is used after the loop (link_owners), and a Senders
+                # there failed every run of a channel whose level let a sender's change wait (cahn_ttanm, 18/12/2026).
+                senders = await permits.senders(channel, level, [raw[m.id] for m in group if m.id in raw])
+                refused = permits.gate(state, before_rights, senders, day)
                 pending += refused
                 if refused:
                     counts['cho_quyen'] = counts.get('cho_quyen', 0) + len(refused)
