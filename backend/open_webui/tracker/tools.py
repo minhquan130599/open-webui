@@ -1011,12 +1011,19 @@ async def update_project_work(
         return _answer(error='User context not available')
 
     async def tag(key: str, status: str, text: str) -> None:
-        # In a channel the tracker also reads the asking message: it is told what was saved or is still waiting
-        # (tracker.chat_edits), so it does not write the change a second time.
+        # In a channel the asking message is tagged with what was saved or is still waiting (tracker.chat_edits);
+        # the tracker skips a tagged message, so the change is never written twice.
         if in_channel:
             from open_webui.tracker import chat_edits
 
             await chat_edits.note(match.id, __message_id__, __user__.get('id'), key, status, text)
+
+    async def ask_back(what: str, **answer) -> str:
+        # Nothing saved because the user is asked first (which item, who, new or not): the asking message is tagged
+        # as waiting, so the tracker does not write it meanwhile (it did, and changed the item the user was still
+        # choosing about: "123", 18/12/2026). The answer, when the user gives it, is saved by this tool.
+        await tag(f'hoi:{kind}:{normalize_key(item or title or "")}', 'cho_xac_nhan', what)
+        return _answer(**answer)
 
     kind = WRITE_ACTIONS.get(str(action or '').strip().lower())
     if kind is None:
@@ -1045,7 +1052,7 @@ async def update_project_work(
 
             everyone = assign.everyone(await assign.build_context(match), {__user__.get('id')})
             if not everyone:
-                return _answer(error='Chưa lưu gì: kênh ' + match.name + ' không có danh sách thành viên để giao cho tất '
+                return await ask_back('hỏi người phụ trách', error='Chưa lưu gì: kênh ' + match.name + ' không có danh sách thành viên để giao cho tất '
                                      'cả. Hỏi người dùng tên người phụ trách.')
             fields.update(await edits.owner_fields(match.id, list(everyone.values())))
         elif owners is not None:
@@ -1058,7 +1065,7 @@ async def update_project_work(
                 else:
                     unknown.append(name)
             if unknown:
-                return _answer(error='Chưa lưu gì. Không tìm thấy trong thành viên kênh ' + match.name
+                return await ask_back('hỏi người phụ trách: ' + ', '.join(unknown), error='Chưa lưu gì. Không tìm thấy trong thành viên kênh ' + match.name
                                + ' (hoặc nhiều người trùng tên): ' + ', '.join(unknown)
                                + '. Hỏi lại người dùng: đúng dự án chưa, và người phụ trách là ai trong các thành viên.',
                                members=[p.name for p in people][:40])
@@ -1074,7 +1081,7 @@ async def update_project_work(
             same = batch_edits.exact_items(fields['ten'], state.hang_muc)
             if same and not force_new:
                 # Same rule as a list: a "new" item that already exists is asked about, never added twice.
-                return _answer(needs_choice=True, project=match.name,
+                return await ask_back(f'hỏi thêm mới hay cập nhật «{fields["ten"]}»', needs_choice=True, project=match.name,
                                error=f'Chưa lưu gì: kênh {match.name} đã có việc cùng tên. Hỏi người dùng: cập nhật việc '
                                      'đó (gọi lại action update với item = id) hay vẫn tạo việc mới (force_new=true).',
                                candidates=[batch_edits._brief(i) for i in same[:batch_edits.CANDIDATES]])
@@ -1082,7 +1089,7 @@ async def update_project_work(
             if near:
                 # The same work may already be there under other words (written by the tracker from a message, or
                 # added before): the assistant judges by meaning, code only shows the closest items.
-                return _answer(needs_choice=True, project=match.name,
+                return await ask_back(f'so với việc gần giống «{fields["ten"]}»', needs_choice=True, project=match.name,
                                error=f'Chưa lưu gì: kênh {match.name} có việc gần giống trong candidates. Cùng một việc '
                                      '(kể cả việc hệ thống đã ghi từ tin nhắn) thì cập nhật việc đó (action update, '
                                      'item = id) với những gì người dùng vừa nêu; rõ là việc khác (khác nội dung, khác '
@@ -1108,7 +1115,7 @@ async def update_project_work(
         if len(exact) != 1:
             near = exact or await batch_edits.similar_items(item or '', pool)
             where = 'các việc đã đóng' if kind == 'mo_lai' else 'tiến độ'
-            return _answer(needs_choice=True, project=match.name,
+            return await ask_back(f'hỏi chọn việc «{item or ""}»', needs_choice=True, project=match.name,
                            error=(f'Chưa lưu gì: {"nhiều việc cùng tên" if exact else "không có việc tên đúng như vậy"} '
                                   f'trong {where} của dự án {match.name}. Hỏi người dùng chọn việc nào trong candidates '
                                   '(bằng ask_user hoặc trong câu trả lời) rồi gọi lại với item = id đã chọn'

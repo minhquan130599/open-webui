@@ -355,3 +355,28 @@ def test_everyone_with_no_member_list_saves_nothing(single, monkeypatch):
     assert out.get('error') and not single
     plan = asyncio.run(batch_edits.plan([{'project': 'Dự án Hà Tĩnh', 'item': 'a1', 'all_members': True}], None, 'u', None))
     assert plan[0]['ket_qua'] == 'bo_qua'
+
+
+def test_in_a_channel_asking_back_tags_the_message_as_waiting(single, monkeypatch):
+    """Nothing saved because the user is asked first: the message is tagged waiting so the tracker does not write it
+    meanwhile (it changed the item the user was still choosing about: "123", 18/12/2026)."""
+    from open_webui.tracker import chat_edits, config
+
+    monkeypatch.setattr(config, 'TRACKER_ENABLE_CHANNEL_EDITS', True)
+    notes = []
+
+    async def note(channel_id, reply_id, user_id, key, status, text):
+        notes.append((channel_id, key, status))
+
+    monkeypatch.setattr(chat_edits, 'note', note)
+
+    def call(**kw):
+        return json.loads(asyncio.run(tools.update_project_work(
+            project='Dự án Hà Tĩnh', __user__={'id': 'u'}, __chat_id__='channel:ch-a', __message_id__='r1', **kw)))
+
+    assert call(action='add', title='chốt biên bản nghiệm thu')['needs_choice']
+    assert call(action='update', item='Lắp đặt điểm đợt 1', due='2026-12-20')['needs_choice']
+    assert [n[2] for n in notes] == ['cho_xac_nhan', 'cho_xac_nhan'] and not single
+    notes.clear()
+    assert call(action='add', title='Bàn giao HCC')['ok']
+    assert [n[2] for n in notes] == ['da_luu']
