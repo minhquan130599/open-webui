@@ -61,10 +61,13 @@ async def _pairs(new: list, others: list) -> list[tuple]:
 
 async def check_new(channel: str, state, new_ids: set[str], counts: dict, answers: list, today: Optional[str] = None,
                     written_by_hand: Optional[set[str]] = None, confirmed_new: Optional[set[str]] = None,
-                    ) -> tuple[dict[str, str], list[dict]]:
+                    guard=None) -> tuple[dict[str, str], list[dict]]:
     """Set the new items (new_ids) against the list. Returns ({merged away: kept}, waiting-list entries for the items
     the model is not sure about); the state is changed in place (merged and set-aside items leave hang_muc).
-    written_by_hand: new items a person or the assistant added (they stay when unsure); confirmed_new: not checked."""
+    written_by_hand: new items a person or the assistant added (they stay when unsure); confirmed_new: not checked.
+    guard(kept, item): at a channel level that checks who may change what (tracker.permits.merge_guard), None when
+    the item's senders may bring its values to the kept item, else the waiting entry for them (then only the sources
+    and details are merged)."""
     from open_webui.tracker.schema import to_review
 
     written_by_hand = written_by_hand or set()
@@ -80,6 +83,7 @@ async def check_new(channel: str, state, new_ids: set[str], counts: dict, answer
     said = [k for k, answer in enumerate(replies) if dedupe._same(answer)]
     again = await dedupe._ask(channel, [(pairs[k][1], pairs[k][0]) for k in said], per_call=1) if said else []
     merged: dict[str, str] = {}
+    proposals: list[dict] = []
     unsure: list[tuple] = []
     record = []
     for k, answer in zip(said, again):
@@ -88,7 +92,10 @@ async def check_new(channel: str, state, new_ids: set[str], counts: dict, answer
         if kept.id in merged or item.id in merged:
             continue
         if dedupe._same(answer):
-            dedupe.merge(kept, item)
+            proposal = guard(kept, item) if guard else None
+            dedupe.merge(kept, item, values=proposal is None)
+            if proposal is not None:
+                proposals.append(proposal)
             merged[item.id] = kept.id
             log.info('Tracker gate: %s: new "%s" is "%s" (#%s), merged', channel, item.ten[:80], kept.ten[:80], kept.id)
         elif item.id not in written_by_hand:
@@ -106,4 +113,4 @@ async def check_new(channel: str, state, new_ids: set[str], counts: dict, answer
     if waiting:
         counts['cong_cho_duyet'] = counts.get('cong_cho_duyet', 0) + len(waiting)
     answers.append({'cong_tao_viec': record, 'gop': merged, 'cho_duyet': sorted(aside)})
-    return merged, waiting
+    return merged, waiting + proposals

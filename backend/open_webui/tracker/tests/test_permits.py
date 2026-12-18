@@ -90,6 +90,48 @@ def test_new_item_from_a_member_waits_whole():
     assert permits.gate(state, {}, _people('thanh_vien', u='member'), DAY) == [] and len(state.hang_muc) == 1
 
 
+
+def test_a_member_gives_work_through_a_message_only_to_themselves():
+    """At the 'thanh_vien' level a member adds work only for themselves, through the panel, the assistant and now a
+    message too: work they give to someone else, or to a team, waits for a manager."""
+    own = WorkItem(id='n1', ten='Gửi báo giá', nguon=['msg:m_u'], phu_trach=['U'])  # own name, not linked yet
+    linked = WorkItem(id='n2', ten='Khảo sát', nguon=['msg:m_u'], phu_trach=['U'], phu_trach_links={'U': 'u'})
+    nobody = WorkItem(id='n3', ten='Chốt lịch', nguon=['msg:m_u'])
+    other = WorkItem(id='n4', ten='Lắp đặt', nguon=['msg:m_u'], phu_trach=['Lan'], phu_trach_links={'Lan': 'lan'})
+    unlinked = WorkItem(id='n5', ten='Nghiệm thu', nguon=['msg:m_u'], phu_trach=['Nam'])
+    team = WorkItem(id='n6', ten='Báo giá', nguon=['msg:m_u'], nhom='AM')
+    state = ProjectState(hang_muc=[own, linked, nobody, other, unlinked, team])
+    waiting = permits.gate(state, {}, _people('thanh_vien', u='member'), DAY)
+    assert [i.id for i in state.hang_muc] == ['n1', 'n2', 'n3']
+    assert sorted(w['ten'] for w in waiting) == ['Báo giá', 'Lắp đặt', 'Nghiệm thu']
+    # a manager gives work to anyone
+    state = ProjectState(hang_muc=[other.model_copy(update={'nguon': ['msg:m_m']})])
+    assert permits.gate(state, {}, _people('thanh_vien', m='manager'), DAY) == [] and len(state.hang_muc) == 1
+
+
+def test_a_merge_does_not_change_work_its_sender_may_not_change():
+    """The gate for new items merges a new item into the one already there: at a level that checks who may change
+    what, the new item's values (deadline, owners) reach that item only when its sender may make that change; else
+    only its sources are merged and the values wait as a proposed change."""
+    kept = _item()  # Lan's work, deadline 02/12
+    new = WorkItem(id='n1', ten='Lắp 42 điểm', han='2026-12-20', nguon=['msg:m_u'], moc={'han': '2026-12-18'},
+                   tao_luc='2026-12-18')
+    guard = permits.merge_guard(_people('thanh_vien', u='member'), {}, DAY)
+    proposal = guard(kept, new)
+    assert proposal is not None and permits.proposal_of(proposal)['fields']['han'] == '2026-12-20'
+    # Lan herself, or a manager, may: merged with its values
+    assert permits.merge_guard(_people('thanh_vien', lan='member'), {}, DAY)(kept, new.model_copy(update={'nguon': ['msg:m_lan']})) is None
+    assert permits.merge_guard(_people('quan_ly', m='manager'), {}, DAY)(kept, new.model_copy(update={'nguon': ['msg:m_m']})) is None
+    # added outside the messages: the person who added it counts
+    people = _people('quan_ly', u='member')
+    assert permits.merge_guard(people, {'k1': 'u'}, DAY)(kept, new.model_copy(update={'id': 'k1', 'nguon': ['edit:x']})) is not None
+    # values only: the sources join, the deadline stays
+    from open_webui.tracker import dedupe
+
+    target = kept.model_copy(deep=True)
+    dedupe.merge(target, new, values=False)
+    assert target.han == '2026-12-02' and 'msg:m_u' in target.nguon
+
 def test_change_nobody_of_this_call_said_is_kept():
     # a role declared in the channel replaced the owners: no message of this call is its source
     new = _item(phu_trach=['Lan', 'Minh'], nguon=['msg:old'])
@@ -331,7 +373,7 @@ def test_items_added_outside_the_messages_go_through_the_gate(monkeypatch):
     from open_webui.tracker import gate, service
 
     log = [{'action': 'sua', 'item_id': 'i1', 'created_at': 50},
-           {'action': 'them', 'via': 'ui', 'item_id': 'u1', 'created_at': 60},
+           {'action': 'them', 'via': 'ui', 'item_id': 'u1', 'user_id': 'lan', 'created_at': 60},
            {'action': 'them', 'via': 'chat', 'item_id': 'i2', 'created_at': 70},
            {'action': 'them', 'via': 'chat', 'item_id': 'f1', 'moi_xac_nhan': True, 'created_at': 80},
            {'action': 'duyet_cho', 'item_id': 'd1', 'created_at': 90}]
@@ -340,10 +382,16 @@ def test_items_added_outside_the_messages_go_through_the_gate(monkeypatch):
         return [e for e in log if e['created_at'] > since]
 
     monkeypatch.setattr(edits_log, 'history', history)
-    assert asyncio.run(service._added_outside('c', 0)) == ({'u1', 'i2', 'f1', 'd1'}, {'f1', 'd1'})
-    assert asyncio.run(service._added_outside('c', 90)) == (set(), set())
+    assert asyncio.run(service._added_outside('c', 0)) == ({'u1', 'i2', 'f1', 'd1'}, {'f1', 'd1'}, {'u1': 'lan'})
+    assert asyncio.run(service._added_outside('c', 90)) == (set(), set(), {})
 
-    async def check_new(channel, state, new_ids, counts, answers, today=None, written_by_hand=None, confirmed_new=None):
+    async def level(channel_id):
+        return 'moi_nguoi'
+
+    monkeypatch.setattr(edits_log, 'edit_level', level)
+
+    async def check_new(channel, state, new_ids, counts, answers, today=None, written_by_hand=None, confirmed_new=None,
+                        guard=None):
         assert new_ids == {'i2'} and written_by_hand == {'i2'}
         state.hang_muc = state.hang_muc[:1]
         return {'i2': 'i1'}, []
@@ -358,7 +406,7 @@ def test_items_added_outside_the_messages_go_through_the_gate(monkeypatch):
     items = [_item(id='i1', ten='Đi ngủ vào lúc 22h hàng ngày'), _item(id='i2', ten='Đi ngủ lúc 22h')]
     row = SimpleNamespace(state=ProjectState(hang_muc=items).model_dump())
     stored, merged, record, waiting = asyncio.run(
-        service._gate_only(SimpleNamespace(id='c', name='báo-cáo-1-2'), row, 123, ({'i2'}, set())))
+        service._gate_only(SimpleNamespace(id='c', name='báo-cáo-1-2'), row, 123, ({'i2'}, set(), {})))
     assert merged == {'i2'} and [i['id'] for i in stored['hang_muc']] == ['i1'] and not waiting
     assert stored['ra_trung_den'] == 123 and 'gộp 1 việc' in record['summary']
     assert logged == [({'i2': 'i1'}, ['i1', 'i2'])]

@@ -103,6 +103,67 @@ async def senders(channel, level: str, messages: list) -> Senders:
     return result
 
 
+async def add_users(channel, people: Senders, user_ids) -> None:
+    """Rights and names of these users too (people who added items outside the messages)."""
+    from open_webui.models.users import Users
+    from open_webui.tracker import team
+
+    ids = sorted(set(u for u in user_ids if u and u not in people.rights))
+    users = {u.id: u for u in await Users.get_users_by_user_ids(ids)} if ids else {}
+    for user_id in ids:
+        user = users.get(user_id)
+        role = getattr(user, 'role', None) or 'user'
+        people.names[user_id] = getattr(user, 'name', None) or ''
+        people.rights[user_id] = (role == 'admin', await team.can_manage(channel, SimpleNamespace(id=user_id, role=role)))
+
+
+def merge_guard(people: Senders, added_by: dict[str, str], day: str):
+    """For the gate for new items (tracker.gate): a new item merged into an item already there brings its values
+    (deadline, owners, status) to that item. Its senders (the messages and files it came from, or who added it
+    outside them: added_by) must be allowed to make that change by hand; otherwise only its sources and details are
+    merged and the values wait for a manager as a proposed change. Returns guard(kept, item) -> None (merge it all)
+    or the waiting entry."""
+    from open_webui.tracker.dedupe import merge
+
+    def guard(kept: WorkItem, item: WorkItem) -> Optional[dict]:
+        users = [people.by_source[s] for s in item.nguon if s in people.by_source]
+        if item.id in added_by:
+            users.append(added_by[item.id])
+        users = list(dict.fromkeys(users))
+        if not users:
+            return None
+        after = kept.model_copy(deep=True)
+        merge(after, item.model_copy(deep=True))
+        groups = [g for g, attrs in VISIBLE.items() if any(getattr(after, a) != getattr(kept, a) for a in attrs)]
+        refused = [g for g in groups
+                   if not any(people.may(u, 'sua', kept, {EDIT_FIELDS[g][0]: getattr(after, EDIT_FIELDS[g][0])})
+                              for u in users)]
+        if not refused:
+            return None
+        return _proposal(kept, after, groups, users, people, day)
+
+    return guard
+
+
+def owners_of(item: WorkItem, people: Senders, sender: str) -> list[str]:
+    """Who a new item is given to, as ids for the rule of adding work (edits.allows: at the 'thanh_vien' level a member
+    adds work only for themselves): the accounts it is linked to; an owner not linked yet counts as the sender only
+    when it is the sender's own name, a team as someone else. A member who gives work to others through a message
+    waits for a manager, as through the panel or the assistant."""
+    from open_webui.tracker.schema import normalize_key
+
+    ids = list(dict.fromkeys([*(item.phu_trach_ids or []), *(item.phu_trach_links or {}).values()]))
+    linked = set((item.phu_trach_links or {}).keys())
+    own = normalize_key(people.names.get(sender) or '')
+    for name in item.phu_trach or []:
+        if name in linked:
+            continue
+        ids.append(sender if own and normalize_key(name) == own else f'ten:{name}')
+    if item.nhom:
+        ids.append(f'nhom:{item.nhom}')
+    return list(dict.fromkeys(ids))
+
+
 def _sent_by(item: WorkItem, keys: tuple, people: Senders, old: Optional[WorkItem] = None) -> list[str]:
     """The senders of this call that the item's values for these evidence keys come from; else (no evidence kept for
     them) those of the sources this call added to the item."""
@@ -156,7 +217,8 @@ def gate(state, before: dict[str, WorkItem], people: Senders, day: str) -> list[
         old = before.get(item.id)
         if old is None:
             users = [people.by_source[s] for s in item.nguon if s in people.by_source]
-            if users and not any(people.may(u, 'them') for u in users):
+            if users and not any(people.may(u, 'them', fields={'phu_trach_ids': owners_of(item, people, u)})
+                                 for u in users):
                 reason = (f'Tin của {people.who(users)}: không có quyền thêm việc ở mức '
                           f'"{LEVEL_WORDS.get(people.level, people.level)}". Duyệt để đưa vào tiến độ.')
                 waiting.append(to_review(item, reason))

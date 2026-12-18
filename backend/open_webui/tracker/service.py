@@ -1549,40 +1549,50 @@ async def _marks_from_chat(channel_id: str, names: list[str], now: int) -> tuple
     return marks, unmatched
 
 
-async def _added_outside(channel_id: str, since: int) -> tuple[set[str], set[str]]:
+async def _added_outside(channel_id: str, since: int) -> tuple[set[str], set[str], dict[str, str]]:
     """Items added outside the messages after `since` (ns): by the AI assistant, by hand, or a waiting entry approved.
-    Returns (their ids, those the user or a manager said are new: not set against the list again). The tracker may
-    have written the same work from a message, so they go through the gate (tracker.gate)."""
+    Returns (their ids, those the user or a manager said are new: not set against the list again, who added each).
+    The tracker may have written the same work from a message, so they go through the gate (tracker.gate)."""
     from open_webui.tracker import edits as edits_log
     from open_webui.tracker.config import TRACKER_NEW_ITEM_GATE
 
     if not TRACKER_NEW_ITEM_GATE:
-        return set(), set()
-    ids, confirmed = set(), set()
+        return set(), set(), {}
+    ids, confirmed, by = set(), set(), {}
     for edit in await edits_log.history(channel_id, since=since, limit=2000):
         if edit.get('action') in ('them', 'duyet_cho') and edit.get('item_id'):
             ids.add(edit['item_id'])
+            if edit.get('user_id'):
+                by[edit['item_id']] = edit['user_id']
             if edit.get('action') == 'duyet_cho' or edit.get('moi_xac_nhan'):
                 confirmed.add(edit['item_id'])
-    return ids, confirmed
+    return ids, confirmed, by
 
 
-async def _gate(channel, state, new_ids: set[str], outside: tuple[set[str], set[str]], counts: dict, answers: list,
-                today: str) -> tuple[dict[str, str], list[dict], dict]:
+async def _gate(channel, state, new_ids: set[str], outside: tuple, counts: dict, answers: list, today: str,
+                messages: Optional[list] = None) -> tuple[dict[str, str], list[dict], dict]:
     """The new items of this run (written from the messages) and those added outside them, set against the list.
-    Returns ({merged away: kept}, waiting entries, the items as they were before, for the merge log)."""
-    from open_webui.tracker import gate
+    Returns ({merged away: kept}, waiting entries, the items as they were before, for the merge log). messages: this
+    run's messages, whose senders' rights a merge must respect at a level that checks them (permits.merge_guard)."""
+    from open_webui.tracker import edits as edits_rights
+    from open_webui.tracker import gate, permits
     from open_webui.tracker.config import TRACKER_NEW_ITEM_GATE
 
-    added, confirmed = outside
+    added, confirmed, added_by = outside
     present = {i.id for i in state.hang_muc}
     checked = (new_ids | added) & present
     if not TRACKER_NEW_ITEM_GATE or not checked:
         return {}, [], {}
+    guard = None
+    level = await edits_rights.edit_level(channel.id)
+    if permits.checked(level):
+        people = await permits.senders(channel, level, messages or [])
+        await permits.add_users(channel, people, added_by.values())
+        guard = permits.merge_guard(people, added_by, today)
     before = {i.id: i.model_copy(deep=True) for i in state.hang_muc}
     gating = time.monotonic()
     merged, waiting = await gate.check_new(channel.name, state, checked, counts, answers, today,
-                                           written_by_hand=added & present, confirmed_new=confirmed)
+                                           written_by_hand=added & present, confirmed_new=confirmed, guard=guard)
     llm.note_time('cong_tao_viec', time.monotonic() - gating)
     return merged, waiting, before
 
@@ -1595,7 +1605,7 @@ def _merged_into(answers: list, merged: set[str], seen: set[str]) -> dict[str, s
     return {}
 
 
-async def _gate_only(channel, row, loaded_at: int, outside: tuple[set[str], set[str]]) -> tuple[dict, set[str], dict, list]:
+async def _gate_only(channel, row, loaded_at: int, outside: tuple) -> tuple[dict, set[str], dict, list]:
     """A run with no new message after items were added outside the messages: only the gate for those items.
     Returns (state to store, ids merged away, batch record, waiting entries)."""
     from open_webui.tracker import edits as edits_log
@@ -1786,7 +1796,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         if not candidates and not deletions and not vanished and not extractions:
             stored, merged, record, waiting = None, set(), None, []
             current = load_state(row.state) if row.state else None
-            outside = await _added_outside(channel_id, current.ra_trung_den) if current else (set(), set())
+            outside = await _added_outside(channel_id, current.ra_trung_den) if current else (set(), set(), {})
             today_now = format_time(time.time_ns(), TZ)[:10]
             daily_due = bool(current and TRACKER_DEDUPE_DAILY and len(current.hang_muc) > 1
                              and (current.ra_trung_luc or '') < today_now)
@@ -2112,7 +2122,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             gate_merged, gate_waiting, gate_before = {}, [], {}
         else:
             outside = await _added_outside(channel_id, state.ra_trung_den)
-            gate_merged, gate_waiting, gate_before = await _gate(channel, state, new_ids, outside, counts, answers, today)
+            gate_merged, gate_waiting, gate_before = await _gate(channel, state, new_ids, outside, counts, answers, today,
+                                                                 candidates)
         merged_away |= set(gate_merged)
         pending += gate_waiting
         merges_to_log = dict(gate_merged)

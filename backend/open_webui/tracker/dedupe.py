@@ -117,9 +117,10 @@ def _same(answer: Optional[dict]) -> bool:
 ROW_PRINTS_KEPT = 40
 
 
-def merge(keep, drop) -> None:
+def merge(keep, drop, values: bool = True) -> None:
     """drop's work into keep: sources, details, and each value from the item that got it on the later day. The
-    owners are both items' owners (one work written once per person, kehoachduan: the merged item kept one of six)."""
+    owners are both items' owners (one work written once per person, kehoachduan: the merged item kept one of six).
+    values False: only the sources and details (drop's sender may not change keep's values, tracker.permits)."""
     owners = list(dict.fromkeys([*keep.phu_trach, *drop.phu_trach]))
     keep.nguon = _add_sources(keep.nguon, drop.nguon)
     keep.dong_tep = list(dict.fromkeys([*keep.dong_tep, *drop.dong_tep]))[-ROW_PRINTS_KEPT:]
@@ -127,6 +128,8 @@ def merge(keep, drop) -> None:
     for detail in drop.chi_tiet:
         if detail not in keep.chi_tiet:
             keep.chi_tiet = [*keep.chi_tiet, detail][-DETAILS_KEPT:]
+    if not values:
+        return
     for field in VALUE_FIELDS:
         if _has_value(drop, field) and (not _has_value(keep, field) or (drop.moc.get(field) or '') > (keep.moc.get(field) or '')):
             setattr(keep, field, getattr(drop, field))
