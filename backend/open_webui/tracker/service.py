@@ -68,7 +68,6 @@ FILE_RETRY_NS = 20 * 1_000_000_000
 # them: it wrote the same item a second time, or an item the assistant was still asking the user about (báo-cáo-1-2,
 # 17/12/2026); what the assistant saves comes in as edits (tracker.edits). Messages from before the assistant had the
 # tool (TRACKER_AI_LEFT_SINCE) are read as before, so a rebuild keeps the items they gave.
-AI_REPLY_SCAN = 500  # messages read after the first one to find the assistant's replies
 
 
 def is_tracked_message(message: Message) -> bool:
@@ -162,24 +161,15 @@ def _select_batch(messages: list[Message]) -> tuple[list[Message], int]:
     return selected, watermark
 
 
-def left_to_ai(messages: list[Message], around: list[Message], since_ns: int) -> set[str]:
-    """Ids of the messages left to the assistant: posted from since_ns on, calling it, answered by it (a reply's
-    meta.asked_by), or in a thread whose first message is one of those. around: the messages that may answer them or
-    start their thread."""
-    answered = {(m.meta or {}).get('asked_by') for m in around} - {None}
-    by_id = {m.id: m for m in [*around, *messages]}
-
-    def asks(message: Message) -> bool:
-        return bool(ai_mentions(message.content or '')) or message.id in answered
-
-    left = set()
-    for message in messages:
-        if (message.created_at or 0) < since_ns:
-            continue
-        parent = by_id.get(message.parent_id) if message.parent_id else None
-        if asks(message) or (parent is not None and asks(parent)):
-            left.add(message.id)
-    return left
+def left_to_ai(messages: list[Message], answered: set[str], since_ns: int) -> set[str]:
+    """Ids of the messages left to the assistant: posted from since_ns on and calling it or answered by it (answered:
+    ids a model reply names in meta.asked_by). Other messages, also those in a thread it took part in, are read by the
+    tracker: the assistant answers only messages that call it or reply to it, so nobody else would record them."""
+    return {
+        m.id
+        for m in messages
+        if (m.created_at or 0) >= since_ns and (m.id in answered or ai_mentions(m.content or ''))
+    }
 
 
 async def _left_to_ai(channel_id: str, messages: list[Message]) -> set[str]:
@@ -191,9 +181,8 @@ async def _left_to_ai(channel_id: str, messages: list[Message]) -> set[str]:
     recent = [m for m in messages if (m.created_at or 0) >= since]
     if not recent:
         return set()
-    later = await Trackers.get_messages_since(channel_id, min(m.created_at for m in recent), AI_REPLY_SCAN)
-    parents = await Trackers.get_messages_by_ids(channel_id, {m.parent_id for m in recent if m.parent_id})
-    return left_to_ai(recent, [*later, *parents], since)
+    answered = await Trackers.get_answered_by_ai(channel_id, {m.id for m in recent})
+    return left_to_ai(recent, answered, since)
 
 
 async def _summarize_batch_attachments(

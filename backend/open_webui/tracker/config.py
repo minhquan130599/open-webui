@@ -21,7 +21,7 @@ TRACKER_ENABLE_CHAT_EDITS = _bool_env('TRACKER_ENABLE_CHAT_EDITS', True)
 # The assistant changing work items when asked inside the channel (tracker.tools.update_project_work): the asking
 # message is tagged with what was saved, so the tracker reading it does not write the same change again.
 TRACKER_ENABLE_CHANNEL_EDITS = _bool_env('TRACKER_ENABLE_CHANNEL_EDITS', True)
-# From when messages said to the AI assistant are left to it (tracker.service.left_to_ai): when it got the edit tool in
+# From when the messages the AI assistant answers (calling it or replying to it) are left to it (tracker.service.left_to_ai): when it got the edit tool in
 # the channels (S1: 15/12/2026 13:45). Older messages are read as before.
 TRACKER_AI_LEFT_SINCE = os.environ.get('TRACKER_AI_LEFT_SINCE', '2026-12-15T13:45:00+07:00')
 try:

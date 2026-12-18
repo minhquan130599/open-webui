@@ -1675,13 +1675,13 @@ _TRACKER_RECORDS_ALL = (
 )
 # With channel edits on, the tracker leaves the messages said to the assistant to it (tracker.service.left_to_ai).
 _TRACKER_LEAVES_YOURS = (
-    'How work items reach this project\'s progress: the system reads the channel\'s other messages by itself and '
-    'records the work items they give, add, change or assign. The messages said to you are left to you and the '
-    'system does not read them: a message that mentions you, every message in a thread with you, and the messages '
-    'you answer. So when this message or its thread gives, adds, reports, changes, closes or assigns work, record '
-    'it yourself with update_project_work (a list of many items: update_project_work_batch), whether or not the user '
-    'says "update"; nothing else will. Say it is saved only after the tool succeeds. A message that only asks '
-    'something needs no tool. '
+    'How work items reach this project\'s progress: the system reads the channel\'s messages by itself and records '
+    'the work items they give, add, change or assign, except the messages you answer: those are left to you. So '
+    'when the message you are answering gives, adds, reports, changes, closes or assigns work, record it yourself '
+    'with update_project_work (a list of many items: update_project_work_batch), whether or not the user says '
+    '"update"; nothing else will. Say it is saved only after the tool succeeds. The other messages shown to you '
+    '(earlier ones of the thread or the channel) are recorded by the system: do not record them again. A message '
+    'that only asks something needs no tool. '
 )
 _TRACKER_FILES = (
     'A person in charge who is not a member of the channel is recorded too but gets no reminders; say so if that '

@@ -32,7 +32,7 @@ def test_channel_with_edits_tells_the_assistant_to_record_what_is_said_to_it():
     # The tracker leaves messages said to the assistant to it, so "it records itself" would lose the work.
     policy = project_work_chat_policy('channel:project', tracker_enabled=True, chat_edits_enabled=False,
                                       channel_edits_enabled=True)
-    assert 'KHÔNG đọc tin gửi cho trợ lý' in policy and 'tự ghi bằng update_project_work' in policy
+    assert 'KHÔNG đọc tin trợ lý đang trả lời' in policy and 'tự ghi bằng update_project_work' in policy
     assert 'không cần gọi' not in policy
 
 

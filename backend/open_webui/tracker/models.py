@@ -418,18 +418,18 @@ class TrackerTable:
             )
             return list(result.scalars().all())
 
-    async def get_messages_since(
-        self, channel_id: str, since: int, limit: int, db: Optional[AsyncSession] = None
-    ) -> list[Message]:
-        """Messages posted at or after `since`, oldest first (model replies included)."""
+    async def get_answered_by_ai(
+        self, channel_id: str, message_ids: set[str], db: Optional[AsyncSession] = None
+    ) -> set[str]:
+        """Which of message_ids an AI model answered (its reply's meta.asked_by)."""
+        if not message_ids:
+            return set()
         async with get_async_db_context(db) as db:
+            asked_by = Message.meta['asked_by'].as_string()
             result = await db.execute(
-                select(Message)
-                .where(Message.channel_id == channel_id, Message.created_at >= since)
-                .order_by(Message.created_at)
-                .limit(limit)
+                select(asked_by).where(Message.channel_id == channel_id, asked_by.in_(list(message_ids)))
             )
-            return list(result.scalars().all())
+            return {row[0] for row in result.all() if row[0]}
 
     async def get_tail_messages(
         self, channel_id: str, watermark: int, limit: int, db: Optional[AsyncSession] = None

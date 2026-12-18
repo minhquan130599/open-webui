@@ -951,7 +951,7 @@ async def update_project_work(
     saved in the project's progress under the user's name, kept when the tracker reads the channel again, and
     announced in the channel; nothing has to be posted in the channel. Only call it when the user asks for a change,
     never to answer a question. In a channel, a message said to you that gives, reports or assigns work is such a
-    request: the tracker does not read messages said to the assistant, so it is recorded only if you call this. The user's own permission applies.
+    request: the tracker does not read the messages the assistant answers, so it is recorded only if you call this. The user's own permission applies.
 
     The project must be the one the user named in this chat (code checks the user wrote the channel's name; a call
     with a channel the user did not write saves nothing). When the user did not say which project (a customer or product name

@@ -194,30 +194,25 @@ def test_origin_is_kept_with_the_edit_only_through_the_assistant():
 
 
 def test_what_is_said_to_the_assistant_is_left_to_it():
-    """Where the assistant can change items, a message calling it, a message in its thread and a message it answered
-    are not read by the tracker (it wrote the item again, or one the user was still asked about: báo-cáo-1-2,
-    17/12/2026). Messages from before it had the tool are read as before."""
+    """Where the assistant can change items, a message calling it and a message it answered are not read by the
+    tracker (it wrote the item again, or one the user was still asked about: báo-cáo-1-2, 17/12/2026). A plain reply
+    in its thread is: the assistant answers only messages that call it or reply to it, so nobody else would record
+    it. Messages from before it had the tool are read as before."""
     from types import SimpleNamespace as M
 
     from open_webui.tracker.service import left_to_ai
 
-    def msg(i, t, content='', parent=None, meta=None):
-        return M(id=i, created_at=t, content=content, parent_id=parent, meta=meta)
+    def msg(i, t, content='', parent=None):
+        return M(id=i, created_at=t, content=content, parent_id=parent)
 
     since = 1000
     plain = msg('a', 1001, 'Lan xong báo cáo')
     ask = msg('b', 1002, '<@M:Knight|Knight> thêm việc đi ngủ lúc 22h')
-    reply = msg('r', 1003, 'Đã thêm', parent='b', meta={'model_id': 'Knight', 'asked_by': 'b'})
-    follow = msg('c', 1004, 'nếu có rồi thì cập nhật thôi', parent='b')  # in the thread, Knight not named
-    answered = msg('d', 1005, 'giao cho Lan nhé')  # Knight answered it (asked_by), not a thread reply
-    by_knight = msg('s', 1006, 'Đã gán Lan', meta={'model_id': 'Knight', 'asked_by': 'd'})
-    other_thread = msg('e', 1007, 'Nam làm phần lắp đặt', parent='a')
+    follow = msg('c', 1004, 'Nam xong phần lắp đặt rồi', parent='b')  # in its thread, not calling or answered
+    answered = msg('d', 1005, 'giao cho Lan nhé', parent='b')  # a reply to Knight's message: Knight answered it
     old_ask = msg('o', 999, '<@M:Knight|Knight> ghi việc khảo sát')
-    messages = [old_ask, plain, ask, follow, answered, other_thread]
-    left = left_to_ai(messages, [reply, by_knight], since)
-    assert left == {'b', 'c', 'd'}
-    # The thread's first message only fetched as a parent (not in this run): its replies are still left.
-    assert left_to_ai([follow], [ask], since) == {'c'}
+    messages = [old_ask, plain, ask, follow, answered]
+    assert left_to_ai(messages, {'d', 'o'}, since) == {'b', 'd'}
 
 
 def _team(*people, owner=None, managers=(), admins=()):
