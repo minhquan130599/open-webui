@@ -538,7 +538,7 @@ async def get_timesheet(
 
 @router.get('/channels/{channel_id}/items/{item_id}/history')
 async def get_work_item_history(channel_id: str, item_id: str, user=Depends(get_verified_user)):
-    """One piece of work, open or closed: how it changed, and the time recorded on it since the start (its managers:
+    """One piece of work, open or closed: how it changed and from which messages and files, and the time recorded on it since the start (its managers:
     everyone's lines; a member: their own, with the total of all, as on the work's card)."""
     channel = await _get_readable_channel(channel_id, user)
     work = await worklog.all_work(channel_id)
@@ -559,7 +559,7 @@ async def get_work_item_history(channel_id: str, item_id: str, user=Depends(get_
         'can_manage': can_manage, 'sees_all': sees_all,
         'item': {k: getattr(item, k) for k in ('id', 'ten', 'trang_thai', 'tien_do', 'han', 'vuong_mac', 'phu_trach')},
         'code': code, 'can_log': bool(code) and code['tinh_trang'] in LOGGABLE,
-        'timeline': await worklog.timeline(channel_id, item, work), 'entries': entries,
+        **await worklog.story(channel_id, item, work), 'entries': entries,
         'names': await team._names(sorted({e['user_id'] for e in entries}), channel_id),
     }
 

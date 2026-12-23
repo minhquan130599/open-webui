@@ -509,15 +509,23 @@ export const getMyTimesheet = async (
 	end?: string
 ): Promise<Timesheet> => request(token, `/timesheet/mine${period(start, end)}`);
 
-// One line of a work item's history: made, changed by the messages, changed by hand, or a value whose change was not kept.
-export type WorkChange = {
+export type WorkField = 'ten' | 'trang_thai' | 'tien_do' | 'han' | 'vuong_mac' | 'phu_trach';
+// One step of a work item's story: a message of the channel ('tin'), a change by hand ('sua'), or a change whose
+// source is not known ('khac').
+export type WorkStep = {
+	id: string;
+	loai: 'tin' | 'sua' | 'khac';
 	ngay: string | null;
-	loai: 'tao' | 'doi' | 'sua' | 'ghi_nhan';
-	truoc: Partial<TrackerWorkItem>;
-	sau: Partial<TrackerWorkItem>;
+	gio: string;
 	nguoi?: string | null;
-	qua?: string | null;
-	noi_dung?: string | null;
+	qua?: string | null; // 'chat': asked of the assistant
+	tao: boolean; // the work was made here
+	thay_doi: { truong: WorkField; truoc: any; sau: any }[];
+	noi_dung: string;
+	con_nua?: boolean; // the message is longer
+	tin?: string; // message id
+	tra_loi?: string | null; // the message it replies to in a thread
+	tep: { id: string; ten: string; dong: { bang: string; muc: string }[] }[];
 };
 export type WorkHistory = {
 	channel_id: string;
@@ -532,7 +540,8 @@ export type WorkHistory = {
 	>;
 	code: WorkCode | null;
 	can_log: boolean;
-	timeline: WorkChange[];
+	buoc: WorkStep[]; // oldest first
+	gia_tri: Partial<Record<WorkField, { buoc: string | null; ngay?: string | null }>>;
 	entries: TimeEntry[];
 	names: Record<string, string>;
 };

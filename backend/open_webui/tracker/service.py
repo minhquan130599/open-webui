@@ -1860,6 +1860,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         seen_contents: dict = {}  # file contents matched in this run: a copy sent again is not asked about again
         file_tasks: list[dict] = []
         merged_away, summaries = set(), []
+        seen_sources: dict[str, list[str]] = {}  # every source each item had during the run (worklog.note)
         merged_into: dict[str, str] = {}  # item merged away -> item kept, for the work codes (tracker.codes)
         ctx = await assign.build_context(channel)
         people, config = ctx.people, ctx.config
@@ -1909,6 +1910,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     # What was done with the file, for the update model (the items themselves are in the list).
                     message.attachments = [*message.attachments, *lines]
                     file_tasks += records
+                    worklog.note(seen_sources, state)
             texts = ['\n'.join([m.content or '', *m.attachments]) for m in group]
             matching = time.monotonic()
             # Only a list that does not fit is cut down, and only then is it worth matching items by meaning.
@@ -2112,6 +2114,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 pending += refused
                 if refused:
                     counts['cho_quyen'] = counts.get('cho_quyen', 0) + len(refused)
+            worklog.note(seen_sources, state)
             merged_away |= merged
             merged_into.update({source: m.vao for m in delta.gop for source in m.tu if source in merged})
             file_drops += _quoted_drops(delta, [m.content or '' for m in group], counts)
@@ -2191,7 +2194,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         stored = {**state.model_dump(), 'schema_version': SCHEMA_VERSION}
         _drop_sources(stored, {f'msg:{d.get("id")}' for d in deletions} | vanished)
         sources = [m.id for m in candidates]
-        changed_items = worklog.changes(old_state, load_state(stored))
+        changed_items = worklog.changes(old_state, load_state(stored), seen_sources, {**merged_into, **merges_to_log})
         item = {
             'source_type': 'message_batch',
             'source_ids': sources,

@@ -400,11 +400,19 @@ async def test_a_works_window_shows_how_it_changed_and_its_time(owner, monkeypat
     await timesheet.add(channel.id, code['id'], hoa.id, '2026-01-05', 60, 'log SOC', by=hoa.id)
 
     def steps(window):
-        return [(line['loai'], line['sau'].get('tien_do'), line['sau'].get('trang_thai')) for line in window['timeline']]
+        out = []
+        for step in window['buoc']:
+            now = {c['truong']: c['sau'] for c in step['thay_doi']}
+            out.append((step['loai'], step['tao'], now.get('tien_do'), now.get('trang_thai')))
+        return out
 
     window = await router.get_work_item_history(channel.id, item['id'], user=owner)
-    assert steps(window) == [('tao', 20, 'dang_lam'), ('doi', 50, None), ('sua', None, 'bi_chan')]
-    assert window['timeline'][1]['truoc'] == {'tien_do': 20} and window['timeline'][2]['nguoi'] == 'Lan'
+    assert steps(window) == [('tin', True, 20, 'dang_lam'), ('tin', False, 50, None), ('sua', False, None, 'bi_chan')]
+    assert window['buoc'][1]['noi_dung'] == 'báo cáo được 50%' and window['buoc'][2]['nguoi'] == 'Lan'
+    assert window['buoc'][1]['thay_doi'] == [{'truong': 'tien_do', 'truoc': 20, 'sau': 50}]
+    # Each value of now leads to the step it comes from.
+    assert {f: v['buoc'] for f, v in window['gia_tri'].items()} == {
+        'trang_thai': window['buoc'][2]['id'], 'vuong_mac': window['buoc'][2]['id'], 'tien_do': window['buoc'][1]['id']}
     assert [(e['ngay'], e['phut']) for e in window['entries']][0] == ('2026-01-05', 60)
     assert (len(window['entries']), window['code']['phut']) == (2, 180)
 
@@ -412,12 +420,13 @@ async def test_a_works_window_shows_how_it_changed_and_its_time(owner, monkeypat
     await _rebuild(channel, new({'ten': 'Hoàn thiện báo cáo', 'tien_do': 20}), monkeypatch)
     again = (await _items(channel.id))['Hoàn thiện báo cáo']
     window = await router.get_work_item_history(channel.id, again['id'], user=owner)
-    assert [line['loai'] for line in window['timeline']].count('tao') == 1
-    assert ('sua', None, 'bi_chan') in steps(window) and window['code']['phut'] == 180
+    assert [step['tao'] for step in window['buoc']].count(True) == 1
+    assert ('sua', False, None, 'bi_chan') in steps(window) and window['code']['phut'] == 180
     # Closed work still has its window; an unknown one does not.
     await edits.archive(channel.id, [again['id']], 'dong', user=owner)
     window = await router.get_work_item_history(channel.id, again['id'], user=owner)
-    assert window['timeline'][-1]['noi_dung'] and window['can_log']
+    assert window['buoc'][-1]['noi_dung'], window['buoc']
+    assert window['can_log']
     with pytest.raises(HTTPException):
         await router.get_work_item_history(channel.id, 'khong-co', user=owner)
 
@@ -464,3 +473,57 @@ async def test_a_manager_records_for_people_the_channel_is_shared_with(owner, mo
     # An admin outside the channel is offered too, for their own time.
     boss = await _user('Sếp', 'admin')
     assert boss.id in {m['id'] for m in (await router.get_timesheet(channel.id, user=boss))['members']}
+
+
+async def test_every_message_that_spoke_of_the_work_is_told(owner, monkeypatch):
+    """Read in one run, or more of them than the item keeps: each message is a step, in order, and the value of now
+    sits on the message it came from."""
+    channel = await _channel(owner)
+    for text in ('Báo cáo bắt đầu, 20%', 'Báo cáo xong 50%', 'Báo cáo 70%, thiếu sơ đồ mạng'):
+        await _post(channel.id, owner.id, text)
+    await _run(channel.id, {'hang_muc_moi': [{'ten': 'Báo cáo', 'trang_thai': 'bi_chan', 'tien_do': 70,
+                                              'vuong_mac': 'thiếu sơ đồ mạng', 'nguon': ['m1', 'm2', 'm3']}]}, monkeypatch)
+    item = (await _items(channel.id))['Báo cáo']
+    window = await router.get_work_item_history(channel.id, item['id'], user=owner)
+    assert [(s['loai'], s['tao'], s['noi_dung'][:14]) for s in window['buoc']] == [
+        ('tin', True, 'Báo cáo bắt đầ'), ('tin', False, 'Báo cáo xong 5'), ('tin', False, 'Báo cáo 70%, t')]
+    assert not window['buoc'][0]['thay_doi'] and window['gia_tri']['tien_do']['buoc'] == window['buoc'][2]['id']
+
+    for n in range(6):
+        await _post(channel.id, owner.id, f'Báo cáo được {71 + n}%')
+        await _run(channel.id, {'cap_nhat': [{'id': item['id'], 'tien_do': 71 + n, 'nguon': ['m1']}]}, monkeypatch)
+    now = (await _items(channel.id))['Báo cáo']
+    assert len(now['nguon']) == 5  # the item itself forgot the first ones
+    window = await router.get_work_item_history(channel.id, item['id'], user=owner)
+    assert len(window['buoc']) == 9 and window['buoc'][0]['tao']
+
+
+async def test_merged_work_keeps_the_messages_of_both(owner, monkeypatch):
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát'}, {'ten': 'Đi khảo sát thực địa'})
+    items = await _items(channel.id)
+    kept, gone = items['Khảo sát'], items['Đi khảo sát thực địa']
+    await _post(channel.id, owner.id, 'đi thực địa hôm nay')
+    await _run(channel.id, {'cap_nhat': [{'id': gone['id'], 'tien_do': 10, 'nguon': ['m1']}]}, monkeypatch)
+    await _post(channel.id, owner.id, 'hai việc khảo sát là một')
+    await _run(channel.id, {'gop': [{'vao': kept['id'], 'tu': [gone['id']], 'nguon': ['m1']}]}, monkeypatch)
+    window = await router.get_work_item_history(channel.id, kept['id'], user=owner)
+    assert 'đi thực địa hôm nay' in [s['noi_dung'] for s in window['buoc']]
+
+
+async def test_a_file_and_its_row_are_told_with_their_message(owner):
+    from open_webui.models.files import FileForm, Files
+    from open_webui.models.messages import MessageForm, Messages
+    from open_webui.tracker import worklog
+
+    channel, file_id = await _channel(owner), str(uuid.uuid4())
+    await Files.insert_new_file(owner.id, FileForm(id=file_id, filename='KeHoach.xlsx', path='', data={}, meta={}))
+    message = await Messages.insert_new_message(MessageForm(
+        content='kế hoạch tuần', data={'files': [{'id': file_id, 'type': 'file', 'name': 'KeHoach.xlsx'}]}), channel.id, owner.id)
+    day = mywork.today()
+    sources = [f'msg:{message.id}', f'file:{file_id}', 'table:Tuần 1:12#1']
+    item = WorkItem(id='a1', ten='Lập báo cáo', han='2026-12-15', nguon=sources, tao_luc=day, moc={'han': day},
+                    bang_chung={'han': sources})
+    told = await worklog.story(channel.id, item, ProjectState(hang_muc=[item]))
+    step = next(s for s in told['buoc'] if s['loai'] == 'tin')
+    assert step['tao'] and step['tep'] == [{'id': file_id, 'ten': 'KeHoach.xlsx', 'dong': [{'bang': 'Tuần 1', 'muc': '12'}]}]
+    assert told['gia_tri']['han'] == {'buoc': f'msg:{message.id}', 'ngay': day}
