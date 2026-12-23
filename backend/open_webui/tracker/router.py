@@ -512,21 +512,22 @@ def _period(start: Optional[str], end: Optional[str]) -> tuple[str, str]:
 async def get_timesheet(
     channel_id: str, start: Optional[str] = None, end: Optional[str] = None, user=Depends(get_verified_user)
 ):
-    """The time entries of a period (its managers: everyone's; a member: their own), the channel's work codes with the
+    """The time entries of a period (its managers, and who reads all timesheets: everyone's; a member: their own), the channel's work codes with the
     minutes recorded in all, and its members."""
     channel = await _get_readable_channel(channel_id, user)
     can_manage = await _can_manage(channel, user)
+    sees_all = can_manage or await timesheet.sees_everyone(user)
     first, last = _period(start, end)
     await codes.ensure(channel_id)
     listed, roots = await codes.register(channel_id)
     entries = [{**e, 'code_id': roots.get(e['code_id'], e['code_id'])}
                for e in await timesheet.listed(first, last, channel_id=channel_id,
-                                               user_id=None if can_manage else user.id)]
+                                               user_id=None if sees_all else user.id)]
     members = [{'id': m['id'], 'name': m['name']} for m in (await team.team(channel))['members'] if not m['left']]
     gone = {e['user_id'] for e in entries} - {m['id'] for m in members}
     return {
         'channel_id': channel_id, 'start': first, 'end': last, 'today': mywork.today(), 'user_id': user.id,
-        'can_manage': can_manage, 'project_code': await codes.project_code(channel_id),
+        'can_manage': can_manage, 'sees_all': sees_all, 'project_code': await codes.project_code(channel_id),
         'codes': listed, 'entries': entries, 'members': members,
         'former': [{'id': i, 'name': n} for i, n in (await team._names(sorted(gone), channel_id)).items()],
     }

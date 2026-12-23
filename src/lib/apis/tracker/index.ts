@@ -484,6 +484,7 @@ export type Timesheet = {
 	// One project's timesheet
 	channel_id?: string;
 	can_manage?: boolean;
+	sees_all?: boolean; // reads everyone's time here (managers, and who reads all timesheets)
 	project_code?: string | null;
 	members?: { id: string; name: string }[];
 	former?: { id: string; name: string }[];

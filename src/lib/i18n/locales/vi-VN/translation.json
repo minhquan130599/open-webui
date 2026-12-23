@@ -5291,5 +5291,7 @@
 	"Search members": "Tìm thành viên",
 	"Read from the messages: {{names}} (not matched to an account)": "Đọc từ tin nhắn: {{names}} (chưa khớp tài khoản)",
 	"For channels that did not choose; a channel owner changes it for their channel in the progress panel (Changes by hand).": "Áp dụng cho kênh chưa tự chọn; chủ kênh đổi riêng cho kênh mình trong bảng tiến độ (Lịch sử sửa tay).",
-	"Server default ({{level}})": "Mặc định máy chủ ({{level}})"
+	"Server default ({{level}})": "Mặc định máy chủ ({{level}})",
+	"Timesheets of all projects": "Bảng giờ mọi dự án",
+	"Read everyone's recorded time in every project, even without being in the channel, for the monthly timekeeping. Shows work names, hours and notes, not messages.": "Xem giờ đã ghi của mọi người ở mọi dự án, kể cả khi không ở trong kênh, để tổng hợp chấm công cuối tháng. Chỉ thấy tên việc, số giờ và ghi chú, không thấy tin nhắn."
 }

@@ -149,6 +149,18 @@ async def listed(start: str, end: str, *, channel_id: Optional[str] = None, user
         return [_dump(r) for r in rows]
 
 
+async def sees_everyone(user) -> bool:
+    """Whether this person reads everyone's time in every project, in its channel or not: system admins, and the
+    groups given the "timesheets of all projects" permission (whoever does the monthly timekeeping). Reading only:
+    changing somebody's lines stays with the project's managers."""
+    if user.role == 'admin':
+        return True
+    from open_webui.models.config import Config
+    from open_webui.utils.access_control import has_permission
+
+    return await has_permission(user.id, 'features.timesheet_all', await Config.get('user.permissions'))
+
+
 async def minutes_by_code(channel_id: str) -> dict[str, int]:
     async with get_async_db_context() as db:
         rows = await db.execute(select(TimesheetEntry.code_id, func.sum(TimesheetEntry.phut)).where(

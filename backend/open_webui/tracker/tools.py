@@ -154,10 +154,13 @@ async def describe_channels(channels: list, item: str = '') -> list[dict]:
     return out
 
 
-async def _resolve_project(project: str, user_id: str, chat_id: Optional[str] = None, item: str = ''):
+async def _resolve_project(project: str, user_id: str, chat_id: Optional[str] = None, item: str = '',
+                           channels: Optional[list] = None):
     """Find an accessible channel by id or name. Returns (channel, None) or (None, error JSON). Several channels of
-    that exact name: none is chosen (the first one in the database was, silently); the user picks one by its id."""
-    channels = await _accessible_channels(user_id, chat_id)
+    that exact name: none is chosen (the first one in the database was, silently); the user picks one by its id.
+    channels: search these instead of the ones the person is in."""
+    if channels is None:
+        channels = await _accessible_channels(user_id, chat_id)
     if len(channels) == 1 and chat_id and chat_id.startswith(CHANNEL_CHAT_ID_PREFIX):
         return channels[0], None  # inside a channel, "the project" is always this channel
     key = normalize_key(project)
@@ -255,29 +258,36 @@ def _duration(minutes: int) -> str:
     return f'{hours}h{rest:02d}' if hours and rest else f'{hours}h' if hours else f'{rest}p'
 
 
-def _totals(lines: list[dict], key: str) -> list[dict]:
+def _totals(lines: list[dict], key: str, *shown: str) -> list[dict]:
+    """Minutes added up by `key` (a value that tells two people or two works of one name apart), most first."""
     sums: dict = {}
     for line in lines:
-        sums[line[key]] = sums.get(line[key], 0) + line['minutes']
-    return [{key: name, 'time': _duration(m), 'minutes': m} for name, m in sorted(sums.items(), key=lambda e: -e[1])]
+        entry = sums.setdefault(line[key], {**{k: line[k] for k in shown}, 'minutes': 0})
+        entry['minutes'] += line['minutes']
+    return [{**e, 'time': _duration(e['minutes'])} for e in sorted(sums.values(), key=lambda e: -e['minutes'])]
 
 
 async def get_project_timesheet(
     project: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
+    everyone: bool = False,
     __request__: Request = None,
     __user__: dict = None,
     __chat_id__: str = None,
 ) -> str:
     """
-    Get the working time (timesheet, "bảng giờ", "giờ công", "ai làm bao nhiêu tiếng") people recorded on the work items
-    of a project: totals by person, by work item and by day, and each line with its note. A manager of the project sees
-    every member; a member sees their own time. Time spent is only here: the other project tools do not have it.
+    Get the working time (timesheet, "bảng giờ", "giờ công", "chấm công", "ai làm bao nhiêu tiếng") people recorded on
+    the work items: totals by person (with each day's hours), by work item and by day, and the lines with their notes.
+    A manager of the project sees every member; a member sees their own time. System admins and the people allowed to
+    read all timesheets see everyone's in every project, in its channel or not. Time spent is only here: the other
+    project tools do not have it. For a month: date_from="12/2026", date_to="12/2026".
 
-    :param project: Channel ID or channel name of the project; empty for the asker's own time in all their projects
+    :param project: Channel ID or channel name of the project; empty for all projects
     :param date_from: First day: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY. Default: Monday of this week
     :param date_to: Last day: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY (end of that month). Default: the Sunday after date_from
+    :param everyone: Only when project is empty: true for the time of all people in all projects (monthly timekeeping,
+        "chấm công tháng 12"), false for the asker's own time
     :return: JSON with the period, whose time is shown, the totals and the lines
     """
     if not __user__:
@@ -293,13 +303,22 @@ async def get_project_timesheet(
         if not user:
             return JSONCodec.dumps({'error': 'User not found'})
         in_channel = isinstance(__chat_id__, str) and __chat_id__.startswith(CHANNEL_CHAT_ID_PREFIX)
+        sees_all = await timesheet.sees_everyone(user)
+        channels = ([c for c in await Channels.get_channels() if c.type != 'dm'] if sees_all and not in_channel
+                    else await _accessible_channels(user.id, __chat_id__))
+        match = None
         if (project or '').strip() or in_channel:
-            match, error = await _resolve_project(project or '', user.id, __chat_id__)
+            match, error = await _resolve_project(project or '', user.id, __chat_id__, channels=channels)
             if error:
                 return error
             channels = [match]
-        else:
-            match, channels = None, await _accessible_channels(user.id, __chat_id__)
+        elif everyone and not sees_all:
+            return JSONCodec.dumps({
+                'error': 'Not allowed',
+                'message': 'Người hỏi không có quyền xem giờ của mọi người ở mọi dự án. Quản trị viên cấp quyền "Bảng giờ '
+                           'mọi dự án" cho nhóm người dùng trong Quản trị > Người dùng > Nhóm. Quản lý kênh vẫn xem được '
+                           'từng dự án mình quản lý (truyền project).',
+            }, ensure_ascii=False)
 
         today = dt.date.fromisoformat(mywork.today())
         start, end = due_bound(date_from), due_bound(date_to, end=True)
@@ -313,53 +332,66 @@ async def get_project_timesheet(
             return JSONCodec.dumps({'error': 'date_to is before date_from'})
         first, last = first.isoformat(), last.isoformat()
 
-        manages = bool(match) and await team.can_manage(match, user)
+        whole_team = bool(match) and (sees_all or await team.can_manage(match, user))
         # An answer in a channel is read by all its members, who only see their own time on the timesheet page.
-        everyone = manages and not in_channel
-        lines, by_id = [], {c.id: c for c in channels}
-        entries = [e for e in await timesheet.listed(first, last, channel_id=match.id if match else None,
-                                                     user_id=None if everyone else user.id) if e['channel_id'] in by_id]
-        names = {user.id: user.name}
-        if everyone:
-            names.update(await team._names(sorted({e['user_id'] for e in entries}), match.id))
+        all_people = not in_channel and (whole_team if match else everyone)
+        by_id = {c.id: c for c in channels}
+        entries = await timesheet.listed(first, last, channel_id=match.id if match else None,
+                                         user_id=None if all_people else user.id)
+        if match or not all_people:
+            entries = [e for e in entries if e['channel_id'] in by_id]
+        names = await _people_names([user.id, *(e['user_id'] for e in entries)], match.id if match else None)
         works: dict = {}
         for channel_id in {e['channel_id'] for e in entries}:
             listed, roots = await codes.register(channel_id)
             known = {c['id']: c for c in listed}
             works.update({(channel_id, i): known[r] for i, r in roots.items() if r in known})
+        rows = []
         for e in entries:
             code = works.get((e['channel_id'], e['code_id'])) or {}
-            lines.append({
-                'date': e['ngay'], 'person': names.get(e['user_id']) or '?', 'project': by_id[e['channel_id']].name,
+            channel = by_id.get(e['channel_id'])  # none: deleted since, the time still counts
+            rows.append({
+                'user_id': e['user_id'], 'work_id': code.get('id') or e['code_id'], 'channel_id': e['channel_id'],
+                'date': e['ngay'], 'person': names.get(e['user_id']) or '?',
+                'project': channel.name if channel else '(kênh đã xóa)',
                 'work': f'{code.get("ma") or "?"} {code.get("ten") or ""}'.strip(), 'minutes': e['phut'],
                 'time': _duration(e['phut']), 'note': e['ghi_chu'],
             })
-        total = sum(e['minutes'] for e in lines)
+        people = []
+        for user_id in dict.fromkeys(r['user_id'] for r in rows):
+            own = [r for r in rows if r['user_id'] == user_id]
+            days = {d['date']: d['time'] for d in sorted(_totals(own, 'date', 'date'), key=lambda d: d['date'])}
+            people.append({**_totals(own, 'user_id', 'person')[0], 'days_recorded': len(days), 'days': days})
+        people.sort(key=lambda p: -p['minutes'])
+        total = sum(r['minutes'] for r in rows)
         out = {
-            'project': match.name if match else None, 'from': first, 'to': last, 'today': today.isoformat(),
-            'whose': 'all members' if everyone else f'only {user.name}',
-            'total': _duration(total), 'total_minutes': total,
-            'by_person': _totals(lines, 'person'), 'by_work': _totals(lines, 'work'), 'by_day': sorted(
-                _totals(lines, 'date'), key=lambda e: e['date']),
+            'project': match.name if match else 'all projects', 'from': first, 'to': last, 'today': today.isoformat(),
+            'whose': 'everyone' if all_people else f'only {user.name}',
+            'total': _duration(total), 'total_minutes': total, 'by_person': people,
         }
         if not match:
-            out['by_project'] = _totals(lines, 'project')
-        if everyone:
-            logged = {e['user_id'] for e in entries}
-            out['members_without_time'] = [m['name'] for m in (await team.team(match))['members']
-                                           if not m['left'] and m['id'] not in logged]
-        out['lines'] = lines[-200:]
+            out['by_project'] = _totals(rows, 'channel_id', 'project')
+        works_shown = _totals(rows, 'work_id', 'project', 'work')
+        out['by_work'] = works_shown[:100]
+        out['by_day'] = sorted(_totals(rows, 'date', 'date'), key=lambda d: d['date'])
+        if all_people:
+            recorded = {e['user_id'] for e in entries}
+            out['people_without_time'] = [n for i, n in (await _expected_people(channels)).items() if i not in recorded]
+        out['lines'] = [{k: r[k] for k in ('date', 'person', 'project', 'work', 'time', 'note')} for r in rows[-200:]]
         notes = ['Giờ do từng người tự ghi (nút Ghi giờ trên việc, hoặc tab "Bảng giờ" trong Tiến độ công việc); hệ thống '
-                 'không tự suy ra giờ. Dùng đúng các tổng đã tính sẵn.']
-        if len(lines) > 200:
-            notes.append(f'lines chỉ có 200 dòng cuối trong {len(lines)} dòng; các tổng tính đủ.')
-        if not lines:
-            notes.append('Chưa ai ghi giờ trong khoảng này.' if everyone else
+                 'không tự suy ra giờ. Dùng đúng các tổng đã tính sẵn, không tự cộng lại. Ngày không có trong days là ngày '
+                 'chưa ghi giờ, không có nghĩa là nghỉ.']
+        if len(rows) > 200:
+            notes.append(f'lines chỉ có 200 dòng cuối trong {len(rows)} dòng; các tổng tính đủ.')
+        if len(works_shown) > 100:
+            notes.append(f'by_work chỉ có 100 việc nhiều giờ nhất trong {len(works_shown)} việc; các tổng khác tính đủ.')
+        if not rows:
+            notes.append('Chưa ai ghi giờ trong khoảng này.' if all_people else
                          'Người hỏi chưa ghi giờ trong khoảng này; đừng kết luận gì về giờ của người khác.')
-        if match and in_channel and manages:
+        if in_channel and whole_team:
             notes.append('Mọi thành viên đọc được câu trả lời trong kênh nên ở đây chỉ có giờ của người hỏi. Giờ của cả '
                          'nhóm: hỏi trong chat riêng, hoặc xem tab "Bảng giờ".')
-        elif match and not manages:
+        elif match and not whole_team:
             notes.append('Người hỏi không phải quản lý kênh nên chỉ xem được giờ của mình.')
         out['notes'] = notes
         return JSONCodec.dumps(out, ensure_ascii=False)
@@ -368,6 +400,40 @@ async def get_project_timesheet(
     except Exception as e:
         log.exception(f'get_project_timesheet error: {e}')
         return JSONCodec.dumps({'error': str(e)})
+
+
+async def _people_names(user_ids: list[str], channel_id: Optional[str] = None) -> dict[str, str]:
+    """A name for each account that no other of them has: two people of one name are told apart by their email, since
+    their hours must not be read as one person's."""
+    from open_webui.models.users import Users
+    from open_webui.tracker import team
+
+    ids = list(dict.fromkeys(user_ids))
+    names = await team._names(ids, channel_id)
+    counts: dict = {}
+    for name in names.values():
+        counts[normalize_key(name)] = counts.get(normalize_key(name), 0) + 1
+    shared = [i for i, name in names.items() if counts[normalize_key(name)] > 1]
+    emails = {u.id: u.email for u in await Users.get_users_by_user_ids(shared)} if shared else {}
+    return {i: f'{name} ({emails[i]})' if emails.get(i) else name for i, name in names.items()}
+
+
+async def _expected_people(channels: list) -> dict[str, str]:
+    """{account: name} of the members now in these channels, without the accounts that left."""
+    from sqlalchemy import select
+
+    from open_webui.internal.db import get_async_db_context
+    from open_webui.models.channels import ChannelMember
+    from open_webui.models.users import Users
+    from open_webui.tracker.team import LEFT_ROLES
+
+    async with get_async_db_context() as db:
+        ids = set((await db.execute(select(ChannelMember.user_id).where(
+            ChannelMember.channel_id.in_([c.id for c in channels]), ChannelMember.is_active.is_(True),
+            ChannelMember.user_id.is_not(None)).distinct())).scalars().all())
+    ids |= {c.user_id for c in channels if c.user_id}
+    users = await Users.get_users_by_user_ids(list(ids)) if ids else []
+    return await _people_names([u.id for u in users if u.role not in LEFT_ROLES], channels[0].id if len(channels) == 1 else None)
 
 
 async def search_project_evidence(

@@ -75,7 +75,8 @@ export const DEFAULT_PERMISSIONS = {
 		automations: false,
 		telegram: true,
 		calendar: true,
-		webhooks: false
+		webhooks: false,
+		timesheet_all: false
 	},
 	settings: {
 		interface: true

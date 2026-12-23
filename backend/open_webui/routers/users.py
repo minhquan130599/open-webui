@@ -269,6 +269,7 @@ class FeaturesPermissions(BaseModel):
     telegram: bool = True
     calendar: bool = True
     webhooks: bool = False
+    timesheet_all: bool = False
 
 
 class SettingsPermissions(BaseModel):

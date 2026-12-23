@@ -335,10 +335,51 @@ async def test_the_assistant_reads_the_time_a_person_may_see(owner, monkeypatch)
     whole = await ask(owner)
     assert (whole['from'], whole['to'], whole['total']) == ('2026-12-21', '2026-12-27', '2h')
     assert {p['person'].split(' (')[0]: p['time'] for p in whole['by_person']} == {'Lan': '1h30', 'Hoa': '30p'}
-    assert whole['by_work'] == [{'work': 'KS-9 Khảo sát', 'time': '2h', 'minutes': 120}]
+    assert [(w['work'], w['minutes']) for w in whole['by_work']] == [('KS-9 Khảo sát', 120)]
     assert (await ask(owner, date_from='12/2026', date_to='12/2026'))['total_minutes'] == 165
     # A member sees their own; so does a manager asking where all members read the answer.
     assert [(e['person'], e['note']) for e in (await ask(hoa))['lines']] == [('Hoa', 'gọi khách')]
     assert [e['person'] for e in (await ask(owner, chat=f'channel:{channel.id}'))['lines']] == ['Lan']
     assert [p['project'] for p in (await ask(hoa, project=None))['by_project']] == [channel.name]
     assert 'error' in await ask(owner, date_from='hôm qua')
+
+
+async def test_time_of_all_projects_is_for_admins_and_the_groups_allowed(owner, monkeypatch):
+    import json
+
+    from open_webui.models.groups import GroupForm, Groups
+    from open_webui.tracker import tools
+
+    monkeypatch.setattr(mywork, 'today', lambda: '2027-01-31')
+    monkeypatch.setattr(edits, 'today', lambda: '2027-01-31')
+    first = await _made(owner, monkeypatch, {'ten': 'Khảo sát'})
+    second = await _made(owner, monkeypatch, {'ten': 'Khảo sát'})
+    boss, pm, a, b = await _user('Sếp', 'admin'), await _user('PM'), await _user('An'), await _user('An')
+    for channel, who, minutes, day in ((first, a, 480, '2027-01-04'), (second, a, 60, '2027-01-04'), (second, b, 90, '2027-01-05')):
+        code = (await _codes(channel))['CV-001']['id']
+        await timesheet.add(channel.id, code, who.id, day, minutes, None, by=who.id)
+
+    async def ask(user, **kw):
+        return json.loads(await tools.get_project_timesheet(
+            date_from='01/2027', date_to='01/2027', __user__={'id': user.id}, **kw))
+
+    # An admin outside both channels: one project, or everybody's month. Two people of one name stay two.
+    assert (await ask(boss, project=first.id))['total'] == '8h'
+    month = await ask(boss, everyone=True)
+    assert sorted((p['minutes'], p['days_recorded'], p['days']) for p in month['by_person']) == [
+        (90, 1, {'2027-01-05': '1h30'}), (540, 1, {'2027-01-04': '9h'})]
+    assert len({p['person'] for p in month['by_person']}) == 2
+    assert [w['minutes'] for w in month['by_work']] == [480, 150]  # the same code in two projects is two works
+
+    # Nobody else, until their group has the permission; then they read, and still may not change others' time.
+    assert (await ask(pm, everyone=True))['error'] == 'Not allowed'
+    assert (await ask(pm, project=first.id))['error'] == 'Project not found'
+    assert (await ask(a))['whose'] == 'only An'
+    group = await Groups.insert_new_group(owner.id, GroupForm(name=f'pm-{uuid.uuid4().hex[:6]}', description='',
+                                                               permissions={'features': {'timesheet_all': True}}))
+    await Groups.add_users_to_group(group.id, [pm.id])
+    assert (await ask(pm, everyone=True))['total_minutes'] == 630
+    assert (await ask(pm, project=second.id))['whose'] == 'everyone'
+    entry = (await timesheet.listed('2027-01-04', '2027-01-04', channel_id=first.id))[0]
+    with pytest.raises(HTTPException):
+        await router.delete_time_entry(first.id, entry['id'], user=pm)

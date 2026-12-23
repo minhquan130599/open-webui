@@ -1229,6 +1229,31 @@
 			{/if}
 		</div>
 
+		<div class="flex flex-col w-full">
+			<Tooltip
+				className="flex w-full justify-between my-1"
+				content={$i18n.t(
+					"Read everyone's recorded time in every project, even without being in the channel, for the monthly timekeeping. Shows work names, hours and notes, not messages."
+				)}
+				placement="top-start"
+			>
+				<div class=" self-center text-xs font-normal">
+					{$i18n.t('Timesheets of all projects')}
+				</div>
+				<Switch
+					bind:state={permissions.features.timesheet_all}
+					ariaLabel={$i18n.t('Timesheets of all projects')}
+				/>
+			</Tooltip>
+			{#if defaultPermissions?.features?.timesheet_all && !permissions.features.timesheet_all}
+				<div>
+					<div class="text-xs text-gray-500">
+						{$i18n.t('This is a default user permission and will remain enabled.')}
+					</div>
+				</div>
+			{/if}
+		</div>
+
 		{#if $config?.features?.enable_calendar}
 			<div class="flex flex-col w-full">
 				<div class="flex w-full justify-between my-1">

@@ -239,22 +239,26 @@
 								>{duration(entry.phut)}</span
 							>
 							<span class="min-w-0 flex-1 break-words text-gray-600 dark:text-gray-300">
-								{#if sheet?.can_manage}<span class="text-gray-500"
-										>{names[entry.user_id] ?? $i18n.t('Former member')}{entry.ghi_chu ? ': ' : ''}</span
+								{#if sheet?.sees_all}<span class="text-gray-500"
+										>{names[entry.user_id] ?? $i18n.t('Former member')}{entry.ghi_chu
+											? ': '
+											: ''}</span
 									>{/if}{entry.ghi_chu}
 							</span>
-							<button
-								type="button"
-								class="shrink-0 text-gray-500 hover:underline"
-								disabled={saving}
-								on:click={() => edit(entry)}>{$i18n.t('Edit')}</button
-							>
-							<button
-								type="button"
-								class="shrink-0 text-red-600 hover:underline dark:text-red-400"
-								disabled={saving}
-								on:click={() => remove(entry)}>{$i18n.t('Delete')}</button
-							>
+							{#if sheet?.can_manage || entry.user_id === sheet?.user_id}
+								<button
+									type="button"
+									class="shrink-0 text-gray-500 hover:underline"
+									disabled={saving}
+									on:click={() => edit(entry)}>{$i18n.t('Edit')}</button
+								>
+								<button
+									type="button"
+									class="shrink-0 text-red-600 hover:underline dark:text-red-400"
+									disabled={saving}
+									on:click={() => remove(entry)}>{$i18n.t('Delete')}</button
+								>
+							{/if}
 						</li>
 					{/each}
 				</ul>

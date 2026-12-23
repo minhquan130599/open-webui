@@ -1974,6 +1974,11 @@ USER_PERMISSIONS_FEATURES_AUTOMATIONS = os.getenv('USER_PERMISSIONS_FEATURES_AUT
 # Ask the AI from the Telegram bot (also needs Admin settings → Telegram → asking enabled).
 USER_PERMISSIONS_FEATURES_TELEGRAM = os.getenv('USER_PERMISSIONS_FEATURES_TELEGRAM', 'True').lower() == 'true'
 
+# Read everyone's recorded time in every project, without being in its channel (system admins always can).
+USER_PERMISSIONS_FEATURES_TIMESHEET_ALL = (
+    os.getenv('USER_PERMISSIONS_FEATURES_TIMESHEET_ALL', 'False').lower() == 'true'
+)
+
 USER_PERMISSIONS_FEATURES_CALENDAR = os.getenv('USER_PERMISSIONS_FEATURES_CALENDAR', 'True').lower() == 'true'
 
 USER_PERMISSIONS_FEATURES_USER_WEBHOOKS = (
@@ -2064,6 +2069,7 @@ DEFAULT_USER_PERMISSIONS = {
         'telegram': USER_PERMISSIONS_FEATURES_TELEGRAM,
         'calendar': USER_PERMISSIONS_FEATURES_CALENDAR,
         'webhooks': USER_PERMISSIONS_FEATURES_USER_WEBHOOKS,
+        'timesheet_all': USER_PERMISSIONS_FEATURES_TIMESHEET_ALL,
     },
     'settings': {
         'interface': USER_PERMISSIONS_SETTINGS_INTERFACE,

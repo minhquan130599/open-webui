@@ -153,7 +153,7 @@
 				on:click={() => (monday = '')}>{$i18n.t('This week')}</button
 			>
 		{/if}
-		{#if sheet.can_manage}
+		{#if sheet.sees_all}
 			<select class="{box} max-w-40 pr-7" bind:value={person} aria-label={$i18n.t('Person')}>
 				<option value="">{$i18n.t('Everyone')}</option>
 				{#each people as member (member.id)}
