@@ -170,6 +170,29 @@
 				</select>
 			</label>
 		{/if}
+		<!-- Whose time it is: a manager chooses, the others see that it is their own. -->
+		{#if sheet?.can_manage && !editing}
+			<label class="flex flex-col gap-1 text-xs text-gray-500">
+				{$i18n.t('Who did the work')}
+				<select class={input} bind:value={workerId}>
+					{#each sheet.members ?? [] as member (member.id)}
+						<option value={member.id}
+							>{member.name}{member.id === sheet.user_id ? ` (${$i18n.t('You')})` : ''}</option
+						>
+					{/each}
+				</select>
+			</label>
+		{:else if sheet}
+			{@const worker = editing?.user_id ?? sheet.user_id}
+			<div class="text-xs text-gray-500">
+				{$i18n.t('Who did the work')}:
+				<span class="text-gray-900 dark:text-gray-100"
+					>{names[worker] ?? $i18n.t('Former member')}{worker === sheet.user_id
+						? ` (${$i18n.t('You')})`
+						: ''}</span
+				>
+			</div>
+		{/if}
 		<div class="grid grid-cols-[1fr_4.5rem_4.5rem] gap-2">
 			<label class="flex flex-col gap-1 text-xs text-gray-500">
 				{$i18n.t('Date')}
@@ -194,16 +217,6 @@
 				<input type="number" min="0" max="59" class={input} placeholder="0" bind:value={minutes} />
 			</label>
 		</div>
-		{#if sheet?.can_manage && !editing && (sheet.members?.length ?? 0) > 1}
-			<label class="flex flex-col gap-1 text-xs text-gray-500">
-				{$i18n.t('Who did the work')}
-				<select class={input} bind:value={workerId}>
-					{#each sheet.members ?? [] as member (member.id)}
-						<option value={member.id}>{member.name}</option>
-					{/each}
-				</select>
-			</label>
-		{/if}
 		<label class="flex flex-col gap-1 text-xs text-gray-500">
 			{$i18n.t('Note')}
 			<textarea class={input} rows="2" maxlength="500" bind:value={note}></textarea>

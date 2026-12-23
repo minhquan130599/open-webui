@@ -523,7 +523,10 @@ async def get_timesheet(
     entries = [{**e, 'code_id': roots.get(e['code_id'], e['code_id'])}
                for e in await timesheet.listed(first, last, channel_id=channel_id,
                                                user_id=None if sees_all else user.id)]
-    members = [{'id': m['id'], 'name': m['name']} for m in (await team.team(channel))['members'] if not m['left']]
+    people = await team.workers(channel)
+    if can_manage and user.id not in people:  # an admin outside the channel records for its members, or for themselves
+        people.update(await team._names([user.id], channel_id))
+    members = [{'id': i, 'name': n} for i, n in sorted(people.items(), key=lambda p: p[1].lower())]
     gone = {e['user_id'] for e in entries} - {m['id'] for m in members}
     return {
         'channel_id': channel_id, 'start': first, 'end': last, 'today': mywork.today(), 'user_id': user.id,
@@ -609,7 +612,7 @@ async def add_time_entry(channel_id: str, form: TimeEntryForm, user=Depends(get_
     if worker != user.id:
         if not await _can_manage(channel, user):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
-        if worker not in {m['id'] for m in (await team.team(channel))['members']}:
+        if worker not in await team.workers(channel):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Người này không phải thành viên kênh')
     code_id = await _loggable_code(channel_id, form.code_id, form.item_id)
     try:

@@ -430,3 +430,37 @@ async def test_work_summed_up_before_changes_were_kept_shows_its_values(owner, m
     lines = await worklog.timeline(str(uuid.uuid4()), item, ProjectState(hang_muc=[item]))
     assert [(line['ngay'], line['loai'], line['sau']) for line in lines] == [
         ('2026-12-01', 'tao', {'trang_thai': 'dang_lam', 'han': '2026-12-20'}), ('2026-12-04', 'ghi_nhan', {'tien_do': 70})]
+
+
+async def test_a_manager_records_for_people_the_channel_is_shared_with(owner, monkeypatch):
+    """People let in by a group or by name have no line in the member list, yet their time is recorded like a member's."""
+    from open_webui.models.access_grants import AccessGrants
+    from open_webui.models.channels import Channels
+    from open_webui.models.groups import GroupForm, Groups
+    from open_webui.tracker.tools import _expected_people
+
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát'})
+    item = (await _items(channel.id))['Khảo sát']
+    in_group, by_name, other_minh = await _user('Hoa'), await _user('Minh'), await _user('Minh')
+    left, stranger = await _user('Nam', 'pending'), await _user('Tuấn')
+    group = await Groups.insert_new_group(owner.id, GroupForm(name=uuid.uuid4().hex, description=''))
+    await Groups.add_users_to_group(group.id, [in_group.id])
+    await AccessGrants.set_access_grants('channel', channel.id, [
+        {'principal_type': 'group', 'principal_id': group.id, 'permission': 'read'},
+        *({'principal_type': 'user', 'principal_id': u.id, 'permission': 'read'} for u in (by_name, other_minh, left))])
+
+    sheet = await router.get_timesheet(channel.id, user=owner)
+    names = {m['id']: m['name'] for m in sheet['members']}
+    assert set(names) == {owner.id, in_group.id, by_name.id, other_minh.id} and names[by_name.id] != names[other_minh.id]
+    assert set(await _expected_people([await Channels.get_channel_by_id(channel.id)])) == set(names)
+
+    entry = await _log(channel, item, owner, 30, user_id=in_group.id)
+    assert (entry['user_id'], entry['nguoi_nhap']) == (in_group.id, owner.id)
+    assert (await _log(channel, item, owner, 30))['user_id'] == owner.id  # nobody named: the viewer's own
+    for worker, user, code in ((stranger, owner, 404), (left, owner, 404), (by_name, in_group, 403)):
+        with pytest.raises(HTTPException) as error:
+            await _log(channel, item, user, 30, user_id=worker.id)
+        assert error.value.status_code == code
+    # An admin outside the channel is offered too, for their own time.
+    boss = await _user('Sếp', 'admin')
+    assert boss.id in {m['id'] for m in (await router.get_timesheet(channel.id, user=boss))['members']}

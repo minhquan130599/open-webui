@@ -148,6 +148,31 @@ async def _names(user_ids: list[str], channel_id: Optional[str] = None) -> dict[
     }
 
 
+async def distinct_names(user_ids: list[str], channel_id: Optional[str] = None) -> dict[str, str]:
+    """A name for each account that no other of them has: two people of one name are told apart by their email, since
+    their hours must not be read, or recorded, as one person's."""
+    names = await _names(user_ids, channel_id)
+    counts: dict[str, int] = {}
+    for name in names.values():
+        counts[normalize_key(name)] = counts.get(normalize_key(name), 0) + 1
+    shared = [i for i, name in names.items() if counts[normalize_key(name)] > 1]
+    emails = {u.id: u.email for u in await Users.get_users_by_user_ids(shared)} if shared else {}
+    return {i: f'{name} ({emails[i]})' if emails.get(i) else name for i, name in names.items()}
+
+
+async def workers(channel) -> dict[str, str]:
+    """{account: name} of the people whose time a project records: everyone in the channel, also those let in by its
+    sharing (a person, a group) who have no line in the member list; not those who left or were disabled."""
+    from open_webui.tracker.people import channel_people
+
+    async with get_async_db_context() as db:
+        gone = set((await db.execute(select(ChannelMember.user_id).where(
+            ChannelMember.channel_id == channel.id, ChannelMember.is_active.is_(False)))).scalars().all())
+    ids = [p.id for p in await channel_people(channel)
+           if p.role not in LEFT_ROLES and (p.id not in gone or p.id == channel.user_id)]
+    return await distinct_names(ids, channel.id)
+
+
 async def set_roles(channel_id: str, roles: list[dict]) -> dict:
     """Replace the role table by hand ([{'ten', 'ids'}]); open items given to a role follow its new people."""
     names = await _names([i for r in roles for i in r.get('ids') or []], channel_id)

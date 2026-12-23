@@ -340,7 +340,7 @@ async def get_project_timesheet(
                                          user_id=None if all_people else user.id)
         if match or not all_people:
             entries = [e for e in entries if e['channel_id'] in by_id]
-        names = await _people_names([user.id, *(e['user_id'] for e in entries)], match.id if match else None)
+        names = await team.distinct_names([user.id, *(e['user_id'] for e in entries)], match.id if match else None)
         works: dict = {}
         for channel_id in {e['channel_id'] for e in entries}:
             listed, roots = await codes.register(channel_id)
@@ -402,38 +402,12 @@ async def get_project_timesheet(
         return JSONCodec.dumps({'error': str(e)})
 
 
-async def _people_names(user_ids: list[str], channel_id: Optional[str] = None) -> dict[str, str]:
-    """A name for each account that no other of them has: two people of one name are told apart by their email, since
-    their hours must not be read as one person's."""
-    from open_webui.models.users import Users
+async def _expected_people(channels: list) -> dict[str, str]:
+    """{account: name} of the people now in these channels, without the accounts that left."""
     from open_webui.tracker import team
 
-    ids = list(dict.fromkeys(user_ids))
-    names = await team._names(ids, channel_id)
-    counts: dict = {}
-    for name in names.values():
-        counts[normalize_key(name)] = counts.get(normalize_key(name), 0) + 1
-    shared = [i for i, name in names.items() if counts[normalize_key(name)] > 1]
-    emails = {u.id: u.email for u in await Users.get_users_by_user_ids(shared)} if shared else {}
-    return {i: f'{name} ({emails[i]})' if emails.get(i) else name for i, name in names.items()}
-
-
-async def _expected_people(channels: list) -> dict[str, str]:
-    """{account: name} of the members now in these channels, without the accounts that left."""
-    from sqlalchemy import select
-
-    from open_webui.internal.db import get_async_db_context
-    from open_webui.models.channels import ChannelMember
-    from open_webui.models.users import Users
-    from open_webui.tracker.team import LEFT_ROLES
-
-    async with get_async_db_context() as db:
-        ids = set((await db.execute(select(ChannelMember.user_id).where(
-            ChannelMember.channel_id.in_([c.id for c in channels]), ChannelMember.is_active.is_(True),
-            ChannelMember.user_id.is_not(None)).distinct())).scalars().all())
-    ids |= {c.user_id for c in channels if c.user_id}
-    users = await Users.get_users_by_user_ids(list(ids)) if ids else []
-    return await _people_names([u.id for u in users if u.role not in LEFT_ROLES], channels[0].id if len(channels) == 1 else None)
+    ids = [i for channel in channels for i in await team.workers(channel)]
+    return await team.distinct_names(ids, channels[0].id if len(channels) == 1 else None)
 
 
 async def search_project_evidence(
