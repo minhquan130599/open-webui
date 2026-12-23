@@ -22,6 +22,7 @@ tắt, phải nói rõ không thể cập nhật và hướng dẫn vào kênh/t
 | Nội dung một file đính kèm | Chữ file có trong `<file_content>` thì đọc luôn; không thì `file_outline`, `view_file`, `query_chat_files`, `summarize_chat_file` |
 | Lọc / đếm / tìm dòng trong bảng tính (xlsx, csv) | `query_table` |
 | Tiến độ, việc của ai, quá hạn, đến hạn, báo cáo ngày / tuần / tháng, việc của một khách hàng / địa điểm | `get_project_status`, `build_project_report`, `list_my_projects`; báo cáo dạng file: `export_project_report` |
+| Giờ làm, timesheet, bảng giờ, giờ công: ai làm bao nhiêu tiếng, việc nào tốn bao nhiêu giờ | `get_project_timesheet` (không nêu dự án: giờ của chính người hỏi) |
 | Câu hỏi vừa nhắc file vừa hỏi về việc / hạn | Báo cáo dự án trước; báo cáo ghi file đó chưa được tổng hợp thì đọc file |
 | Tạo file mới, điền mẫu Word / Excel, xử lý dữ liệu bằng code | `open_in_terminal` rồi chạy lệnh; gửi file tạo ra bằng `attach_terminal_file` |
 | Người dùng nhắc tới cuộc trò chuyện trước | `search_chats` (câu trả lời cũ có thể sai: lấy lại số liệu từ tool dự án) |

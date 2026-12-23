@@ -249,6 +249,127 @@ async def get_project_timeline(
         return JSONCodec.dumps({'error': str(e)})
 
 
+def _duration(minutes: int) -> str:
+    """95 -> "1h35", 60 -> "1h", 45 -> "45p", as the timesheet page writes it."""
+    hours, rest = divmod(minutes, 60)
+    return f'{hours}h{rest:02d}' if hours and rest else f'{hours}h' if hours else f'{rest}p'
+
+
+def _totals(lines: list[dict], key: str) -> list[dict]:
+    sums: dict = {}
+    for line in lines:
+        sums[line[key]] = sums.get(line[key], 0) + line['minutes']
+    return [{key: name, 'time': _duration(m), 'minutes': m} for name, m in sorted(sums.items(), key=lambda e: -e[1])]
+
+
+async def get_project_timesheet(
+    project: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    __request__: Request = None,
+    __user__: dict = None,
+    __chat_id__: str = None,
+) -> str:
+    """
+    Get the working time (timesheet, "bảng giờ", "giờ công", "ai làm bao nhiêu tiếng") people recorded on the work items
+    of a project: totals by person, by work item and by day, and each line with its note. A manager of the project sees
+    every member; a member sees their own time. Time spent is only here: the other project tools do not have it.
+
+    :param project: Channel ID or channel name of the project; empty for the asker's own time in all their projects
+    :param date_from: First day: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY. Default: Monday of this week
+    :param date_to: Last day: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY (end of that month). Default: the Sunday after date_from
+    :return: JSON with the period, whose time is shown, the totals and the lines
+    """
+    if not __user__:
+        return JSONCodec.dumps({'error': 'User context not available'})
+    try:
+        import datetime as dt
+
+        from open_webui.models.users import Users
+        from open_webui.tracker import codes, mywork, team, timesheet
+        from open_webui.tracker.report import due_bound
+
+        user = await Users.get_user_by_id(__user__.get('id'))
+        if not user:
+            return JSONCodec.dumps({'error': 'User not found'})
+        in_channel = isinstance(__chat_id__, str) and __chat_id__.startswith(CHANNEL_CHAT_ID_PREFIX)
+        if (project or '').strip() or in_channel:
+            match, error = await _resolve_project(project or '', user.id, __chat_id__)
+            if error:
+                return error
+            channels = [match]
+        else:
+            match, channels = None, await _accessible_channels(user.id, __chat_id__)
+
+        today = dt.date.fromisoformat(mywork.today())
+        start, end = due_bound(date_from), due_bound(date_to, end=True)
+        first = dt.date.fromisoformat(start) if start else None
+        last = dt.date.fromisoformat(end) if end else None
+        if first is None:
+            anchor = last or today
+            first = anchor - dt.timedelta(days=anchor.weekday())
+        last = last or first + dt.timedelta(days=6)
+        if last < first:
+            return JSONCodec.dumps({'error': 'date_to is before date_from'})
+        first, last = first.isoformat(), last.isoformat()
+
+        manages = bool(match) and await team.can_manage(match, user)
+        # An answer in a channel is read by all its members, who only see their own time on the timesheet page.
+        everyone = manages and not in_channel
+        lines, by_id = [], {c.id: c for c in channels}
+        entries = [e for e in await timesheet.listed(first, last, channel_id=match.id if match else None,
+                                                     user_id=None if everyone else user.id) if e['channel_id'] in by_id]
+        names = {user.id: user.name}
+        if everyone:
+            names.update(await team._names(sorted({e['user_id'] for e in entries}), match.id))
+        works: dict = {}
+        for channel_id in {e['channel_id'] for e in entries}:
+            listed, roots = await codes.register(channel_id)
+            known = {c['id']: c for c in listed}
+            works.update({(channel_id, i): known[r] for i, r in roots.items() if r in known})
+        for e in entries:
+            code = works.get((e['channel_id'], e['code_id'])) or {}
+            lines.append({
+                'date': e['ngay'], 'person': names.get(e['user_id']) or '?', 'project': by_id[e['channel_id']].name,
+                'work': f'{code.get("ma") or "?"} {code.get("ten") or ""}'.strip(), 'minutes': e['phut'],
+                'time': _duration(e['phut']), 'note': e['ghi_chu'],
+            })
+        total = sum(e['minutes'] for e in lines)
+        out = {
+            'project': match.name if match else None, 'from': first, 'to': last, 'today': today.isoformat(),
+            'whose': 'all members' if everyone else f'only {user.name}',
+            'total': _duration(total), 'total_minutes': total,
+            'by_person': _totals(lines, 'person'), 'by_work': _totals(lines, 'work'), 'by_day': sorted(
+                _totals(lines, 'date'), key=lambda e: e['date']),
+        }
+        if not match:
+            out['by_project'] = _totals(lines, 'project')
+        if everyone:
+            logged = {e['user_id'] for e in entries}
+            out['members_without_time'] = [m['name'] for m in (await team.team(match))['members']
+                                           if not m['left'] and m['id'] not in logged]
+        out['lines'] = lines[-200:]
+        notes = ['Giờ do từng người tự ghi (nút Ghi giờ trên việc, hoặc tab "Bảng giờ" trong Tiến độ công việc); hệ thống '
+                 'không tự suy ra giờ. Dùng đúng các tổng đã tính sẵn.']
+        if len(lines) > 200:
+            notes.append(f'lines chỉ có 200 dòng cuối trong {len(lines)} dòng; các tổng tính đủ.')
+        if not lines:
+            notes.append('Chưa ai ghi giờ trong khoảng này.' if everyone else
+                         'Người hỏi chưa ghi giờ trong khoảng này; đừng kết luận gì về giờ của người khác.')
+        if match and in_channel and manages:
+            notes.append('Mọi thành viên đọc được câu trả lời trong kênh nên ở đây chỉ có giờ của người hỏi. Giờ của cả '
+                         'nhóm: hỏi trong chat riêng, hoặc xem tab "Bảng giờ".')
+        elif match and not manages:
+            notes.append('Người hỏi không phải quản lý kênh nên chỉ xem được giờ của mình.')
+        out['notes'] = notes
+        return JSONCodec.dumps(out, ensure_ascii=False)
+    except ValueError as e:
+        return JSONCodec.dumps({'error': str(e)}, ensure_ascii=False)
+    except Exception as e:
+        log.exception(f'get_project_timesheet error: {e}')
+        return JSONCodec.dumps({'error': str(e)})
+
+
 async def search_project_evidence(
     project: str,
     query: str,

@@ -95,6 +95,16 @@
 		localStorage.setItem(VIEW_KEY, JSON.stringify({ expanded, hideCompleted, groupBy, sortBy, tab }));
 	} catch {}
 
+	const GROUPS: ['task' | 'person', string][] = [
+		['task', 'By task'],
+		['person', 'By person']
+	];
+	// The view menu of the list shares menuFor with the items' menus, so one opens at a time.
+	const LIST_MENU = '__list__';
+	const menuTitle = 'px-2.5 pb-1 pt-1.5 text-[0.6875rem] text-gray-500 dark:text-gray-400';
+	const menuRow =
+		'flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:text-gray-200 dark:hover:bg-gray-800';
+
 	let filter: Filter = 'all';
 	let busy = false;
 	let menuFor: string | null = null;
@@ -385,6 +395,33 @@
 		if (current === 'mine') return isMine(item) && (!hide || !isDone(item));
 		return !hide || !isDone(item);
 	};
+	$: lists = [
+		// Work someone is on; what nobody owns is counted in its own list.
+		{ key: 'all' as Filter, label: 'Assigned', count: listCount('all', all, hideCompleted) },
+		{ key: 'mine' as Filter, label: 'Mine', count: listCount('mine', all, hideCompleted) },
+		...(unassignedCount || filter === 'unassigned'
+			? [
+					{
+						key: 'unassigned' as Filter,
+						label: 'Unassigned',
+						count: unassignedCount,
+						tone: 'text-amber-700 dark:text-amber-400'
+					}
+				]
+			: []),
+		...(waiting.length || filter === 'waiting'
+			? [
+					{
+						key: 'waiting' as Filter,
+						label: 'Waiting for review',
+						count: waiting.length,
+						tone: 'text-violet-700 dark:text-violet-300'
+					}
+				]
+			: [])
+	] as { key: Filter; label: string; count: number; tone?: string }[];
+	const listCount = (key: Filter, items: TrackerWorkItem[], hide: boolean) =>
+		items.filter((item) => matches(item, key, hide)).length;
 	// Search: every word typed must be in the item (name, owners, details, blocker, id), accents and case ignored
 	// ("hoan thanh" finds "Hoàn thành", "dat" finds "Đạt").
 	let query = '';
@@ -704,7 +741,17 @@
 					class="flex size-7 items-center justify-center rounded-lg text-xs hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
 					aria-label={$i18n.t('Changes by hand')}
 					type="button"
-					on:click={() => (showEditLog = true)}>🕘</button
+					on:click={() => (showEditLog = true)}
+					><svg
+							class="size-4"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="1.5"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5M12 7v5l3 2" /></svg
+						></button
 				>
 			</Tooltip>
 			<Tooltip content={$i18n.t('Update now')}>
@@ -794,7 +841,7 @@
 							<div class="text-lg font-semibold tabular-nums text-gray-900 dark:text-gray-100">
 								{average}%
 							</div>
-							<div class="mt-0.5 text-[0.625rem] text-gray-500">{$i18n.t('average')}</div>
+							<div class="mt-0.5 text-[0.5rem] text-gray-500">{$i18n.t('average')}</div>
 						</div>
 					</div>
 				</div>
@@ -892,139 +939,152 @@
 			{/if}
 
 			{#if all.length || waiting.length}
-				<!-- Search over the list (and the waiting entries) -->
-				<div class="relative">
-					<input
-						type="search"
-						bind:value={query}
-						placeholder={$i18n.t('Search work items')}
-						aria-label={$i18n.t('Search work items')}
-						class="w-full rounded-lg border border-gray-200 bg-transparent py-1.5 pl-8 pr-7 text-xs outline-none placeholder:text-gray-400 focus:border-gray-400 dark:border-gray-800 dark:focus:border-gray-600"
-					/>
-					<svg
-						class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-gray-400"
-						xmlns="http://www.w3.org/2000/svg"
-						fill="none"
-						viewBox="0 0 24 24"
-						stroke-width="2"
-						stroke="currentColor"
-						aria-hidden="true"
-						><path
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							d="m21 21-4.35-4.35M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15Z"
-						/></svg
-					>
-					{#if query}
+				<!-- Search over the list (and the waiting entries), and how the list is shown -->
+				<div class="flex items-center gap-1.5">
+					<div class="relative min-w-0 flex-1">
+						<input
+							type="search"
+							bind:value={query}
+							placeholder={$i18n.t('Search work items')}
+							aria-label={$i18n.t('Search work items')}
+							class="w-full rounded-lg border border-gray-200 bg-transparent py-1.5 pl-8 pr-7 text-xs outline-none placeholder:text-gray-400 focus:border-gray-400 dark:border-gray-800 dark:focus:border-gray-600"
+						/>
+						<svg
+							class="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-gray-400"
+							xmlns="http://www.w3.org/2000/svg"
+							fill="none"
+							viewBox="0 0 24 24"
+							stroke-width="2"
+							stroke="currentColor"
+							aria-hidden="true"
+							><path
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								d="m21 21-4.35-4.35M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15Z"
+							/></svg
+						>
+						{#if query}
+							<button
+								type="button"
+								class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
+								aria-label={$i18n.t('Clear search')}
+								on:click={() => (query = '')}>✕</button
+							>
+						{/if}
+					</div>
+					{#if filter !== 'waiting'}
+						<div class="relative shrink-0">
+							<button
+								type="button"
+								class="flex h-[1.875rem] items-center gap-1 rounded-lg border px-2 text-xs transition {menuFor ===
+									LIST_MENU ||
+								sortBy !== 'default' ||
+								groupBy === 'person' ||
+								hideCompleted
+									? 'border-gray-400 text-gray-900 dark:border-gray-600 dark:text-white'
+									: 'border-gray-200 text-gray-600 hover:text-gray-900 dark:border-gray-800 dark:text-gray-400 dark:hover:text-white'}"
+								aria-haspopup="menu"
+								aria-expanded={menuFor === LIST_MENU}
+								on:click|stopPropagation={() => (menuFor = menuFor === LIST_MENU ? null : LIST_MENU)}
+							>
+								<svg
+									class="size-3.5"
+									viewBox="0 0 24 24"
+									fill="none"
+									stroke="currentColor"
+									stroke-width="2"
+									stroke-linecap="round"
+									aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4" /></svg
+								>
+								{$i18n.t('View')}
+							</button>
+							{#if menuFor === LIST_MENU}
+								<div
+									class="absolute right-0 top-9 z-30 flex w-60 flex-col rounded-xl border border-gray-100 bg-white p-1 text-xs shadow-lg dark:border-gray-800 dark:bg-gray-900"
+									role="menu"
+									transition:slide={{ duration: 120 }}
+								>
+									<div class={menuTitle}>{$i18n.t('Group work items')}</div>
+									{#each GROUPS as [value, label] (value)}
+										<button
+											type="button"
+											role="menuitemradio"
+											aria-checked={groupBy === value}
+											class={menuRow}
+											on:click={() => (groupBy = value)}
+											><span>{$i18n.t(label)}</span>{#if groupBy === value}<span aria-hidden="true"
+													>✓</span
+												>{/if}</button
+										>
+									{/each}
+									<div class="{menuTitle} mt-1 border-t border-gray-100 dark:border-gray-800">
+										{$i18n.t('Sort work items')}
+									</div>
+									{#each SORTS as [value, label] (value)}
+										<button
+											type="button"
+											role="menuitemradio"
+											aria-checked={sortBy === value}
+											class={menuRow}
+											on:click={() => (sortBy = value)}
+											><span>{$i18n.t(label)}</span>{#if sortBy === value}<span aria-hidden="true"
+													>✓</span
+												>{/if}</button
+										>
+									{/each}
+									{#if completedCount}
+										<div class="my-1 border-t border-gray-100 dark:border-gray-800"></div>
+										<button
+											type="button"
+											role="menuitem"
+											class={menuRow}
+											on:click={() => (hideCompleted = !hideCompleted)}
+											>{hideCompleted
+												? $i18n.t('Show completed ({{count}})', { count: completedCount })
+												: $i18n.t('Hide completed ({{count}})', { count: completedCount })}</button
+										>
+										{#if manageEdits}
+											<button
+												type="button"
+												role="menuitem"
+												class={menuRow}
+												disabled={busy}
+												on:click={() => {
+													confirm = { kind: 'close-done' };
+													showConfirm = true;
+												}}>{$i18n.t('Close completed ({{count}})', { count: completedCount })}</button
+											>
+										{/if}
+									{/if}
+								</div>
+							{/if}
+						</div>
+					{/if}
+				</div>
+
+				<!-- Lists. Overdue, blocked, in progress and done are the counters above. -->
+				<div
+					class="-mt-1 flex flex-wrap items-center gap-1"
+					role="group"
+					aria-label={$i18n.t('Filter')}
+				>
+					{#each lists as entry (entry.key)}
 						<button
 							type="button"
-							class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200"
-							aria-label={$i18n.t('Clear search')}
-							on:click={() => (query = '')}>✕</button
+							class="shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs transition {filter ===
+							entry.key
+								? 'bg-gray-900 font-medium text-white dark:bg-gray-100 dark:text-gray-900'
+								: 'text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white'}"
+							aria-pressed={filter === entry.key}
+							on:click={() => (filter = entry.key)}
+							>{$i18n.t(entry.label)}
+							<span
+								class="ml-0.5 tabular-nums {filter === entry.key
+									? 'opacity-70'
+									: (entry.tone ?? 'text-gray-400 dark:text-gray-500')}">{entry.count}</span
+							></button
 						>
-					{/if}
-				</div>
-
-				<!-- Filters and grouping -->
-				<div class="flex flex-wrap items-center justify-between gap-1.5">
-					<div class="flex flex-wrap gap-1" role="group" aria-label={$i18n.t('Filter')}>
-						{#each [['all', 'All'], ['mine', 'Mine'], ['overdue', 'Overdue'], ['blocked', 'Blocked']] as [value, label]}
-							<button
-								type="button"
-								class="rounded-full border px-2.5 py-0.5 text-xs transition {filter === value
-									? 'border-gray-900 bg-gray-900 text-white dark:border-gray-100 dark:bg-gray-100 dark:text-gray-900'
-									: 'border-gray-200 text-gray-500 hover:text-gray-900 dark:border-gray-800 dark:text-gray-400 dark:hover:text-white'}"
-								aria-pressed={filter === value}
-								on:click={() => (filter = value as Filter)}>{$i18n.t(label)}</button
-							>
-						{/each}
-						{#if unassignedCount}
-							<button
-								type="button"
-								class="rounded-full border px-2.5 py-0.5 text-xs transition {filter === 'unassigned'
-									? 'border-amber-600 bg-amber-600 text-white'
-									: 'border-amber-200 text-amber-700 hover:border-amber-400 dark:border-amber-900 dark:text-amber-300'}"
-								aria-pressed={filter === 'unassigned'}
-								on:click={() => (filter = 'unassigned')}
-								>{$i18n.t('Unassigned')} ({unassignedCount})</button
-							>
-						{/if}
-						{#if waiting.length}
-							<button
-								type="button"
-								class="rounded-full border px-2.5 py-0.5 text-xs transition {filter === 'waiting'
-									? 'border-violet-600 bg-violet-600 text-white'
-									: 'border-violet-200 text-violet-700 hover:border-violet-400 dark:border-violet-900 dark:text-violet-300'}"
-								aria-pressed={filter === 'waiting'}
-								on:click={() => (filter = 'waiting')}
-								>{$i18n.t('Waiting for review')} ({waiting.length})</button
-							>
-						{/if}
-					</div>
-					<div
-						class="flex shrink-0 rounded-lg bg-gray-50 dark:bg-gray-850 p-0.5 text-[0.6875rem]"
-						role="group"
-						aria-label={$i18n.t('Group work items')}
-					>
-						{#each [['task', $i18n.t('By task')], ['person', $i18n.t('By person')]] as [value, label]}
-							<button
-								type="button"
-								class="px-1.5 py-0.5 rounded-md transition {groupBy === value
-									? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm'
-									: 'text-gray-500 hover:text-gray-700 dark:hover:text-gray-300'}"
-								aria-pressed={groupBy === value}
-								on:click={() => (groupBy = value)}>{label}</button
-							>
-						{/each}
-					</div>
-				</div>
-
-				<div
-					class="-mb-1 flex items-center justify-between gap-2 px-0.5 text-[0.6875rem] font-semibold uppercase tracking-wide text-gray-500 {filter ===
-					'waiting'
-						? 'hidden'
-						: ''}"
-				>
-					<span class="flex items-center gap-2">
-						<span>{$i18n.t('Work items')} ({visibleItems.length})</span>
-						<select
-							class="rounded-md bg-transparent py-0 pl-1 pr-5 text-[0.6875rem] font-medium normal-case tracking-normal text-gray-600 outline-none hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"
-							aria-label={$i18n.t('Sort work items')}
-							bind:value={sortBy}
-						>
-							{#each SORTS as [value, label]}
-								<option {value}>{$i18n.t(label)}</option>
-							{/each}
-						</select>
-					</span>
-					{#if completedCount}
-						<span class="flex items-center gap-2 normal-case tracking-normal font-medium">
-							{#if filter === 'all' || filter === 'mine'}
-								<button
-									type="button"
-									class="hover:text-gray-900 dark:hover:text-white"
-									on:click={() => (hideCompleted = !hideCompleted)}
-								>
-									{hideCompleted
-										? $i18n.t('Show completed ({{count}})', { count: completedCount })
-										: $i18n.t('Hide completed ({{count}})', { count: completedCount })}
-								</button>
-							{/if}
-							{#if manageEdits}
-								<button
-									type="button"
-									class="text-gray-800 hover:underline disabled:opacity-50 dark:text-gray-200"
-									disabled={busy}
-									on:click={() => {
-										confirm = { kind: 'close-done' };
-										showConfirm = true;
-									}}
-								>
-									{$i18n.t('Close completed ({{count}})', { count: completedCount })}
-								</button>
-							{/if}
-						</span>
-					{/if}
+					{/each}
 				</div>
 
 				{#if filter === 'waiting'}
@@ -1300,7 +1360,7 @@
 												style="width: {barsReady ? item.tien_do : 0}%"
 											></div>
 										</div>
-										<span class="w-8 text-right text-xs tabular-nums text-gray-500"
+										<span class="w-9 text-right text-xs tabular-nums text-gray-500"
 											>{item.tien_do}%</span
 										>
 									</div>
@@ -1342,12 +1402,21 @@
 									{#if tracker?.codes?.[item.id]}
 										<button
 											type="button"
-											class="ml-auto whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] tabular-nums hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-white"
+											class="ml-auto flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] tabular-nums hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-white"
 											title={$i18n.t('Log time')}
 											on:click={() => (logFor = item)}
-											>{tracker.codes[item.id].phut
-												? `⏱ ${duration(tracker.codes[item.id].phut)} +`
-												: `⏱ ${$i18n.t('Log time')}`}</button
+											><svg
+							class="size-3"
+							viewBox="0 0 24 24"
+							fill="none"
+							stroke="currentColor"
+							stroke-width="2"
+							stroke-linecap="round"
+							stroke-linejoin="round"
+							aria-hidden="true"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2M9 2h6" /></svg
+						>{tracker.codes[item.id].phut
+												? duration(tracker.codes[item.id].phut)
+												: $i18n.t('Log time')}</button
 										>
 									{/if}
 								</div>

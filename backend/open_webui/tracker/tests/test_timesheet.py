@@ -308,3 +308,37 @@ async def test_the_migration_makes_the_tables_of_the_models():
             t: {c['name'] for c in inspect(s.connection()).get_columns(t)} for t in ('tracker_work_code', 'tracker_timesheet')})
     for model in (codes.WorkCode, timesheet.TimesheetEntry):
         assert made[model.__tablename__] == {c.name for c in model.__table__.columns}
+
+
+async def test_the_assistant_reads_the_time_a_person_may_see(owner, monkeypatch):
+    import json
+
+    from open_webui.tracker import tools
+
+    monkeypatch.setattr(mywork, 'today', lambda: '2026-12-23')
+    monkeypatch.setattr(edits, 'today', lambda: '2026-12-23')
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát', 'ma': 'KS-9'}, {'ten': 'Báo giá'})
+    items, hoa = await _items(channel.id), await _user('Hoa')
+    await _log(channel, items['Khảo sát'], owner, 90, ngay='2026-12-21')
+    await _log(channel, items['Báo giá'], owner, 45, ngay='2026-12-14')
+    code = (await _codes(channel))['KS-9']['id']
+    await timesheet.add(channel.id, code, hoa.id, '2026-12-22', 30, 'gọi khách', by=hoa.id)
+
+    async def only_this(user_id, chat_id=None):
+        return [channel]
+
+    monkeypatch.setattr(tools, '_accessible_channels', only_this)
+
+    async def ask(user, chat=None, project=channel.id, **kw):
+        return json.loads(await tools.get_project_timesheet(project, __user__={'id': user.id}, __chat_id__=chat, **kw))
+
+    whole = await ask(owner)
+    assert (whole['from'], whole['to'], whole['total']) == ('2026-12-21', '2026-12-27', '2h')
+    assert {p['person'].split(' (')[0]: p['time'] for p in whole['by_person']} == {'Lan': '1h30', 'Hoa': '30p'}
+    assert whole['by_work'] == [{'work': 'KS-9 Khảo sát', 'time': '2h', 'minutes': 120}]
+    assert (await ask(owner, date_from='12/2026', date_to='12/2026'))['total_minutes'] == 165
+    # A member sees their own; so does a manager asking where all members read the answer.
+    assert [(e['person'], e['note']) for e in (await ask(hoa))['lines']] == [('Hoa', 'gọi khách')]
+    assert [e['person'] for e in (await ask(owner, chat=f'channel:{channel.id}'))['lines']] == ['Lan']
+    assert [p['project'] for p in (await ask(hoa, project=None))['by_project']] == [channel.name]
+    assert 'error' in await ask(owner, date_from='hôm qua')
