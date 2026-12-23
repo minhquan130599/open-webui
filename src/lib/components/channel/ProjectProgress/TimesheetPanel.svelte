@@ -14,12 +14,16 @@
 	} from '$lib/apis/tracker';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import LogTimeModal from './LogTimeModal.svelte';
+	import WorkDetailModal from './WorkDetailModal.svelte';
 	import { addDays, canLog, duration, mondayOf, shortDay, weekOf } from './timesheet';
 
 	const i18n = getContext<any>('i18n');
 
 	export let channelId: string | null = null;
 	export let onChanged: () => void = () => {};
+	export let onOpenWork: ((itemId: string) => void) | null = null;
+	// Another number: read again (something was changed elsewhere).
+	export let version = 0;
 
 	let sheet: Timesheet | null = null;
 	let failed = '';
@@ -48,7 +52,7 @@
 			if (mine === asked) failed = `${error?.detail ?? error}`;
 		}
 	};
-	$: load(channelId, monday);
+	$: (version, load(channelId, monday));
 	const reload = () => {
 		load(channelId, monday);
 		onChanged();
@@ -88,6 +92,13 @@
 		chua_gan: 'Not matched to a work item'
 	};
 	// t('Waiting for approval') t('Closed') t('Cancelled') t('Deleted') t('Not matched to a work item')
+
+	// The work's own window: the progress panel shows it (with its edit button) when the timesheet is one of its tabs.
+	let work: WorkCode | null = null;
+	const openWork = (code: WorkCode) => {
+		if (onOpenWork && code.item_id) onOpenWork(code.item_id);
+		else work = code;
+	};
 
 	const openCell = (code: WorkCode, day: string) => {
 		if (!sheet || day > sheet.today) return;
@@ -209,9 +220,18 @@
 											>· {$i18n.t(STATE[code.tinh_trang])}</span
 										>{/if}
 								</div>
-								<div class="line-clamp-2 text-gray-800 dark:text-gray-200" title={code.ten}>
-									{code.ten}
-								</div>
+								{#if code.item_id && code.tinh_trang !== 'chua_gan'}
+									<button
+										type="button"
+										class="line-clamp-2 text-left text-gray-800 hover:underline dark:text-gray-200"
+										title={code.ten}
+										on:click={() => openWork(code)}>{code.ten}</button
+									>
+								{:else}
+									<div class="line-clamp-2 text-gray-800 dark:text-gray-200" title={code.ten}>
+										{code.ten}
+									</div>
+								{/if}
 								{#if channelNames[code.channel_id]}
 									<div class="truncate text-[0.625rem] text-gray-500">
 										# {channelNames[code.channel_id]}
@@ -331,6 +351,15 @@
 			>
 		</form>
 	{/if}
+{/if}
+
+{#if work}
+	<WorkDetailModal
+		channelId={work.channel_id}
+		itemId={work.item_id ?? ''}
+		onChanged={reload}
+		onClose={() => (work = null)}
+	/>
 {/if}
 
 {#if logging && sheet}

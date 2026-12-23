@@ -383,3 +383,50 @@ async def test_time_of_all_projects_is_for_admins_and_the_groups_allowed(owner, 
     entry = (await timesheet.listed('2027-01-04', '2027-01-04', channel_id=first.id))[0]
     with pytest.raises(HTTPException):
         await router.delete_time_entry(first.id, entry['id'], user=pm)
+
+
+async def test_a_works_window_shows_how_it_changed_and_its_time(owner, monkeypatch):
+    channel = await _channel(owner)
+    await _post(channel.id, owner.id, 'Hoàn thiện báo cáo đang làm, 20%; Việc khác')
+    await _run(channel.id, new({'ten': 'Hoàn thiện báo cáo', 'trang_thai': 'dang_lam', 'tien_do': 20}, {'ten': 'Việc khác'}),
+               monkeypatch)
+    items, hoa = await _items(channel.id), await _user('Hoa')
+    item = items['Hoàn thiện báo cáo']
+    await _post(channel.id, owner.id, 'báo cáo được 50%')
+    await _run(channel.id, {'cap_nhat': [{'id': item['id'], 'tien_do': 50, 'nguon': ['m1']}]}, monkeypatch)
+    await edits.edit_item(channel.id, item['id'], {'trang_thai': 'bi_chan', 'vuong_mac': 'thiếu sơ đồ DMZ'}, user=owner)
+    await _log(channel, item, owner, 120)
+    code = next(c for c in (await codes.register(channel.id))[0] if c['item_id'] == item['id'])
+    await timesheet.add(channel.id, code['id'], hoa.id, '2026-01-05', 60, 'log SOC', by=hoa.id)
+
+    def steps(window):
+        return [(line['loai'], line['sau'].get('tien_do'), line['sau'].get('trang_thai')) for line in window['timeline']]
+
+    window = await router.get_work_item_history(channel.id, item['id'], user=owner)
+    assert steps(window) == [('tao', 20, 'dang_lam'), ('doi', 50, None), ('sua', None, 'bi_chan')]
+    assert window['timeline'][1]['truoc'] == {'tien_do': 20} and window['timeline'][2]['nguoi'] == 'Lan'
+    assert [(e['ngay'], e['phut']) for e in window['entries']][0] == ('2026-01-05', 60)
+    assert (len(window['entries']), window['code']['phut']) == (2, 180)
+
+    # Read again from the first message: the runs' changes are written again, the edit is found on the new item.
+    await _rebuild(channel, new({'ten': 'Hoàn thiện báo cáo', 'tien_do': 20}), monkeypatch)
+    again = (await _items(channel.id))['Hoàn thiện báo cáo']
+    window = await router.get_work_item_history(channel.id, again['id'], user=owner)
+    assert [line['loai'] for line in window['timeline']].count('tao') == 1
+    assert ('sua', None, 'bi_chan') in steps(window) and window['code']['phut'] == 180
+    # Closed work still has its window; an unknown one does not.
+    await edits.archive(channel.id, [again['id']], 'dong', user=owner)
+    window = await router.get_work_item_history(channel.id, again['id'], user=owner)
+    assert window['timeline'][-1]['noi_dung'] and window['can_log']
+    with pytest.raises(HTTPException):
+        await router.get_work_item_history(channel.id, 'khong-co', user=owner)
+
+
+async def test_work_summed_up_before_changes_were_kept_shows_its_values(owner, monkeypatch):
+    from open_webui.tracker import worklog
+
+    item = WorkItem(id='a1', ten='Khảo sát', tien_do=70, han='2026-12-20', tao_luc='2026-12-01',
+                    moc={'tien_do': '2026-12-04', 'han': '2026-12-01', 'trang_thai': '2026-12-01'})
+    lines = await worklog.timeline(str(uuid.uuid4()), item, ProjectState(hang_muc=[item]))
+    assert [(line['ngay'], line['loai'], line['sau']) for line in lines] == [
+        ('2026-12-01', 'tao', {'trang_thai': 'dang_lam', 'han': '2026-12-20'}), ('2026-12-04', 'ghi_nhan', {'tien_do': 70})]

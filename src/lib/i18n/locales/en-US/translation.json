@@ -5158,5 +5158,16 @@
 	"For channels that did not choose; a channel owner changes it for their channel in the progress panel (Changes by hand).": "",
 	"Server default ({{level}})": "",
 	"Timesheets of all projects": "",
-	"Read everyone's recorded time in every project, even without being in the channel, for the monthly timekeeping. Shows work names, hours and notes, not messages.": ""
+	"Read everyone's recorded time in every project, even without being in the channel, for the monthly timekeeping. Shows work names, hours and notes, not messages.": "",
+	"Progress and time of this work": "",
+	"Update status": "",
+	"Tracker: how it is going": "",
+	"Timesheet: time spent": "",
+	"The same work: its progress and the time spent, joined by its code. Recording time does not change the progress.": "",
+	"Work created": "",
+	"No time recorded yet.": "",
+	"You see your own entries; the total is everyone's.": "",
+	"Current value; the change itself was not recorded.": "",
+	"unblocked": "",
+	"No due date set": ""
 }

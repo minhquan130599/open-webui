@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.models.channels import Channels
 from open_webui.models.users import Users
-from open_webui.tracker import codes, edits, media, mywork, reminders, team, timesheet
+from open_webui.tracker import codes, edits, media, mywork, reminders, team, timesheet, worklog
 from open_webui.tracker.config import EDIT_LEVELS, ENABLE_PROJECT_TRACKER
 from open_webui.tracker.models import TrackerItemModel, Trackers
 from open_webui.tracker.schema import drop_marked_files, load_state, render_state_markdown
@@ -530,6 +530,34 @@ async def get_timesheet(
         'can_manage': can_manage, 'sees_all': sees_all, 'project_code': await codes.project_code(channel_id),
         'codes': listed, 'entries': entries, 'members': members,
         'former': [{'id': i, 'name': n} for i, n in (await team._names(sorted(gone), channel_id)).items()],
+    }
+
+
+@router.get('/channels/{channel_id}/items/{item_id}/history')
+async def get_work_item_history(channel_id: str, item_id: str, user=Depends(get_verified_user)):
+    """One piece of work, open or closed: how it changed, and the time recorded on it since the start (its managers:
+    everyone's lines; a member: their own, with the total of all, as on the work's card)."""
+    channel = await _get_readable_channel(channel_id, user)
+    work = await worklog.all_work(channel_id)
+    item = next((i for i in work.hang_muc if i.id == item_id), None)
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Không tìm thấy việc này')
+    can_manage = await _can_manage(channel, user)
+    sees_all = can_manage or await timesheet.sees_everyone(user)
+    await codes.ensure(channel_id)
+    listed, roots = await codes.register(channel_id)
+    code = next((c for c in listed if c['item_id'] == item_id), None)
+    entries = [{**e, 'code_id': code['id']}
+               for e in await timesheet.listed('0000-01-01', '9999-12-31', channel_id=channel_id,
+                                               user_id=None if sees_all else user.id)
+               if code and roots.get(e['code_id']) == code['id']]
+    return {
+        'channel_id': channel_id, 'channel_name': channel.name, 'today': mywork.today(), 'user_id': user.id,
+        'can_manage': can_manage, 'sees_all': sees_all,
+        'item': {k: getattr(item, k) for k in ('id', 'ten', 'trang_thai', 'tien_do', 'han', 'vuong_mac', 'phu_trach')},
+        'code': code, 'can_log': bool(code) and code['tinh_trang'] in LOGGABLE,
+        'timeline': await worklog.timeline(channel_id, item, work), 'entries': entries,
+        'names': await team._names(sorted({e['user_id'] for e in entries}), channel_id),
     }
 
 

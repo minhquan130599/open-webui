@@ -24,6 +24,8 @@
 	export let day: string;
 	// Who did the work, first shown (managers may choose a member); empty: the viewer.
 	export let workerId = '';
+	// The entry to change, when one was chosen; else a new one is written.
+	export let entryId = '';
 	export let onClose: () => void = () => {};
 	export let onSaved: () => void = () => {};
 
@@ -48,6 +50,8 @@
 			const data = await getTimesheet(localStorage.token, channel, date, date);
 			if (mine !== asked) return; // another work or day was chosen meanwhile
 			sheet = data;
+			const wanted = entryId && data.entries.find((e) => e.id === entryId);
+			if (wanted) edit(wanted);
 			if (!workerId || !data.members?.some((m) => m.id === workerId)) workerId = data.user_id;
 		} catch (error: any) {
 			if (mine === asked) failed = `${error?.detail ?? error}`;

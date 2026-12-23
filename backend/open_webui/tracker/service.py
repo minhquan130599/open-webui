@@ -37,7 +37,7 @@ from open_webui.tracker.prompts import (
     is_trivial,
     two_tier_items,
 )
-from open_webui.tracker import assign, channel_config, chat_edits, check, dedupe
+from open_webui.tracker import assign, channel_config, chat_edits, check, dedupe, worklog
 from open_webui.tracker.people import link_owners
 from open_webui.tracker.schema import (
     SCHEMA_VERSION,
@@ -2191,6 +2191,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         stored = {**state.model_dump(), 'schema_version': SCHEMA_VERSION}
         _drop_sources(stored, {f'msg:{d.get("id")}' for d in deletions} | vanished)
         sources = [m.id for m in candidates]
+        changed_items = worklog.changes(old_state, load_state(stored))
         item = {
             'source_type': 'message_batch',
             'source_ids': sources,
@@ -2216,6 +2217,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 **({'vai_tro_moi': learned} if learned else {}),
                 **({'tra_loi_model': _clip_answers(answers)} if answers else {}),
                 **({'cho_xac_nhan': [p['ten'] for p in pending]} if pending else {}),
+                # What the run changed on each item, for the item's own history (tracker.worklog).
+                **({worklog.RUN_KEY: changed_items} if changed_items else {}),
                 # Seconds per step (model calls by purpose, waiting for a free model slot, file reading, row
                 # choice, embeddings) and in all, to see where a run's time goes.
                 'thoi_gian': {**spent, 'tong': round(time.monotonic() - run_started, 1)},

@@ -31,6 +31,8 @@
 	import ItemEditModal from './ProjectProgress/ItemEditModal.svelte';
 	import EditLogModal from './ProjectProgress/EditLogModal.svelte';
 	import LogTimeModal from './ProjectProgress/LogTimeModal.svelte';
+	import WorkDetailModal from './ProjectProgress/WorkDetailModal.svelte';
+	import { STATUS } from './ProjectProgress/status';
 	import TimesheetPanel from './ProjectProgress/TimesheetPanel.svelte';
 	import { duration } from './ProjectProgress/timesheet';
 	import Spinner from '../common/Spinner.svelte';
@@ -80,6 +82,9 @@
 	// The work itself, or the time recorded on it.
 	let tab: 'progress' | 'timesheet' = readView().tab === 'timesheet' ? 'timesheet' : 'progress';
 	let logFor: TrackerWorkItem | null = null;
+	// The work whose window (its changes and its time) is open, by its id; read again after each change.
+	let detailFor: string | null = null;
+	let detailVersion = 0;
 	// Order of the list: as the tracker keeps it, or by deadline, last update, first seen, name or progress.
 	type SortBy = 'default' | 'due' | 'updated' | 'created' | 'name' | 'progress';
 	const SORTS: [SortBy, string][] = [
@@ -252,33 +257,6 @@
 		if (key === 'history' && expanded.history) load();
 	};
 
-	const STATUS: Record<string, { label: string; pill: string; color: string }> = {
-		chua_bat_dau: {
-			label: 'Not started',
-			pill: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300',
-			color: 'bg-gray-400 dark:bg-gray-500'
-		},
-		dang_lam: {
-			label: 'In progress',
-			pill: 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300',
-			color: 'bg-blue-500'
-		},
-		bi_chan: {
-			label: 'Blocked',
-			pill: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300',
-			color: 'bg-red-500'
-		},
-		tam_dung: {
-			label: 'Paused',
-			pill: 'bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300',
-			color: 'bg-amber-500'
-		},
-		hoan_thanh: {
-			label: 'Done',
-			pill: 'bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300',
-			color: 'bg-green-500'
-		}
-	};
 	const RISK: Record<string, { label: string; className: string }> = {
 		cao: { label: 'High', className: 'bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300' },
 		trung_binh: {
@@ -792,7 +770,12 @@
 
 	<div class="flex-1 overflow-y-auto px-3 pb-4 text-sm flex flex-col gap-3 [&>*]:shrink-0">
 		{#if tab === 'timesheet'}
-			<TimesheetPanel channelId={channel.id} onChanged={load} />
+			<TimesheetPanel
+				channelId={channel.id}
+				onChanged={load}
+				onOpenWork={(id) => (detailFor = id)}
+				version={detailVersion}
+			/>
 		{:else if loading && !tracker}
 			<!-- Skeleton while the first state loads -->
 			<div class="flex flex-col gap-3 animate-pulse" aria-busy="true">
@@ -1246,7 +1229,12 @@
 												{item.ma_viec}{group ? ` · ${group}` : ''}
 											</div>
 										{/if}
-										{item.ten}
+										<button
+											type="button"
+											class="text-left hover:underline"
+											title={$i18n.t('Progress and time of this work')}
+											on:click={() => (detailFor = item.id)}>{item.ten}</button
+										>
 									</div>
 									<div class="flex shrink-0 items-center gap-0.5">
 										<span class="rounded-full px-2 py-0.5 text-[0.6875rem] {status.pill}">
@@ -1878,6 +1866,22 @@
 	on:cancel={() => (confirm = null)}
 />
 
+{#if detailFor}
+	{@const open = all.find((i) => i.id === detailFor)}
+	<WorkDetailModal
+		channelId={channel.id}
+		itemId={detailFor}
+		version={detailVersion}
+		onEdit={open && canEditItem(open) ? () => (editFor = open) : null}
+		paused={!!editFor}
+		onChanged={async () => {
+			await load();
+			detailVersion += 1;
+		}}
+		onClose={() => (detailFor = null)}
+	/>
+{/if}
+
 {#if editFor}
 	<ItemEditModal
 		channelId={channel.id}
@@ -1887,7 +1891,10 @@
 			(m) => !m.left && (manageEdits || m.id === $user?.id)
 		)}
 		onClose={() => (editFor = null)}
-		onSaved={load}
+		onSaved={async () => {
+			await load();
+			detailVersion += 1;
+		}}
 	/>
 {/if}
 

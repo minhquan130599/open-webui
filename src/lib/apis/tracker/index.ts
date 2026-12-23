@@ -509,6 +509,41 @@ export const getMyTimesheet = async (
 	end?: string
 ): Promise<Timesheet> => request(token, `/timesheet/mine${period(start, end)}`);
 
+// One line of a work item's history: made, changed by the messages, changed by hand, or a value whose change was not kept.
+export type WorkChange = {
+	ngay: string | null;
+	loai: 'tao' | 'doi' | 'sua' | 'ghi_nhan';
+	truoc: Partial<TrackerWorkItem>;
+	sau: Partial<TrackerWorkItem>;
+	nguoi?: string | null;
+	qua?: string | null;
+	noi_dung?: string | null;
+};
+export type WorkHistory = {
+	channel_id: string;
+	channel_name: string;
+	today: string;
+	user_id: string;
+	can_manage: boolean;
+	sees_all: boolean;
+	item: Pick<
+		TrackerWorkItem,
+		'id' | 'ten' | 'trang_thai' | 'tien_do' | 'han' | 'vuong_mac' | 'phu_trach'
+	>;
+	code: WorkCode | null;
+	can_log: boolean;
+	timeline: WorkChange[];
+	entries: TimeEntry[];
+	names: Record<string, string>;
+};
+
+export const getWorkHistory = async (
+	token: string,
+	channelId: string,
+	itemId: string
+): Promise<WorkHistory> =>
+	request(token, `${channelPath(channelId)}/items/${encodeURIComponent(itemId)}/history`);
+
 export const addTimeEntry = async (
 	token: string,
 	channelId: string,
