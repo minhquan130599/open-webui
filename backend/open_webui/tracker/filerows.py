@@ -986,12 +986,12 @@ def _item_from_row(
         ben_ngoai=resolved.external, doi_nhom=resolved.teams, chua_giao=resolved.unassigned,
         trang_thai=status, tien_do=row.get('tien_do'), han=row.get('han'), vuong_mac=row.get('vuong_mac'),
         chi_tiet=list(row.get('chi_tiet') or [])[:6], nguon=_sources(row, message_id),
-        nhan=label if name != row['ten'] else '',
+        nhan=label if name != row['ten'] else '', ma=row.get('ma'),
         tao_luc=day, cap_nhat_luc=day, hoan_thanh_luc=day if status == 'hoan_thanh' else None,
     )
     from open_webui.tracker.schema import VALUE_FIELDS, _has_value, _mark
 
-    _mark(item, report_day or day, *(f for f in VALUE_FIELDS if _has_value(item, f)), sources=item.nguon)
+    _mark(item, report_day or day, *(f for f in (*VALUE_FIELDS, 'ma') if _has_value(item, f)), sources=item.nguon)
     _remember_row(item, row)
     return item
 
@@ -1011,7 +1011,7 @@ def _update_from_row(
     report_day: the day the file reports on (classify_file: its date, else the day it was sent). A value the item got
     on a later day (a message after that day, a newer report) is not overwritten: a report sent again, or read after
     the messages that moved the work on, never takes a task back to an older status, progress or deadline."""
-    from open_webui.tracker.schema import _add_sources, _mark, _set_status, newer_than
+    from open_webui.tracker.schema import _add_sources, _mark, _set_status, newer_than, set_code
 
     as_of = report_day or day
     sources = _sources(row, message_id)
@@ -1055,6 +1055,7 @@ def _update_from_row(
     if row.get('vuong_mac') and fresh('vuong_mac'):
         item.vuong_mac = row['vuong_mac']
         _mark(item, as_of, 'vuong_mac', sources=sources)
+    set_code(item, row.get('ma'), as_of, sources)
     if kept_newer and counts is not None:
         counts['giu_gia_tri_moi_hon'] = counts.get('giu_gia_tri_moi_hon', 0) + 1
     item.nguon = _add_sources(item.nguon, sources)

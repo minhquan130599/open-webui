@@ -510,6 +510,8 @@ class TrackerTable:
         promoted: Optional[set[str]] = None,
         loaded_at: Optional[int] = None,
         edits_found: Optional[dict[str, str]] = None,
+        merges: Optional[dict[str, str]] = None,
+        codes_found: Optional[dict[str, str]] = None,
         db: Optional[AsyncSession] = None,
     ) -> bool:
         """Store a processed batch if the lease is still ours, and requeue if messages remain.
@@ -520,8 +522,11 @@ class TrackerTable:
         retry_after_ns > 0 means the remaining messages are waiting on something (file extraction), so the
         channel is retried after that delay instead of immediately. reread_done: files read again in this run.
         pending: entries added to the waiting list (schema.PendingItem); promoted: waiting entries a message of this
-        run made open items (they leave the waiting list).
+        run made open items (they leave the waiting list). merges ({item merged away: item kept}) and codes_found
+        ({code row: item} the model found after a rebuild): for the work codes (tracker.codes).
         """
+        from open_webui.tracker import codes
+
         now = time.time_ns()
         async with get_async_db_context(db) as db:
             stmt = select(TrackerState).where(TrackerState.channel_id == channel_id)
@@ -562,6 +567,12 @@ class TrackerTable:
                         # a merge is not an edit, so the rebuild brought both back: the next run looks again.
                         row.state = {**row.state, 'ra_trung_den': 0, 'ra_trung_luc': None}
                         look_again = True
+                    row.state = await codes.sync(db, channel_id, row.state, row.archive, found=codes_found, rebuilt=True)
+                elif (row.rebuild or {}).get('state'):
+                    # The part read so far shows the codes of the work it already found, so a later message naming
+                    # one ("CV-012 xong") finds it.
+                    row.rebuild = {**row.rebuild, 'state': await codes.label(db, channel_id, row.rebuild['state'],
+                                                                             row.archive)}
             elif state is not None:
                 # Closes/reopens by the channel owner may have happened while the LLM was running.
                 merged = reconcile(state, row.state, row.archive, merged_away or set())
@@ -578,7 +589,7 @@ class TrackerTable:
                     from open_webui.tracker import edits
 
                     merged = await edits.replay(channel_id, merged, row.archive, since=loaded_at)
-                row.state = merged
+                row.state = await codes.sync(db, channel_id, merged, row.archive, merges=merges)
                 row.version = (row.version or 0) + 1
                 row.processed_at = now
             if row.rebuild is None:  # (a rebuild keeps its own watermark until it is swapped in)
@@ -666,6 +677,19 @@ class TrackerTable:
         row.version = (row.version or 0) + 1
         row.updated_at = now
 
+    async def _sync_codes(self, db: AsyncSession, row: TrackerState) -> None:
+        """Codes for the items just added to the state (tracker.codes), in the same transaction."""
+        from open_webui.tracker import codes
+
+        row.state = await codes.sync(db, row.channel_id, row.state, row.archive)
+
+    async def sync_codes(self, channel_id: str, db: Optional[AsyncSession] = None) -> None:
+        async with get_async_db_context(db) as db:
+            row = await self._locked_row(db, channel_id)
+            if row and row.state:
+                await self._sync_codes(db, row)
+                await db.commit()
+
     async def edit_state(
         self, channel_id: str, change, db: Optional[AsyncSession] = None, create: bool = False
     ) -> bool:
@@ -686,11 +710,13 @@ class TrackerTable:
             if not change(state):
                 return False
             self._save_state(row, state, now)
+            await self._sync_codes(db, row)
             await db.commit()
             return True
 
     async def delete_channel(self, channel_id: str, db: Optional[AsyncSession] = None) -> None:
-        """Forget a deleted channel: its state and update history. File readings are a cache shared by content
+        """Forget a deleted channel: its state and update history. The work codes and the minutes people recorded
+        (tracker.codes, tracker.timesheet) are kept: they are the record of time spent. File readings are a cache shared by content
         (another channel may hold the same file) and stay."""
         async with get_async_db_context(db) as db:
             await db.execute(
@@ -776,6 +802,7 @@ class TrackerTable:
             state.hang_muc.append(WorkItem.model_validate(restored))
             row.archive = [e for e in row.archive or [] if e.get('id') != item_id] or None
             self._save_state(row, state, now)
+            await self._sync_codes(db, row)
             await db.commit()
             return True
 
@@ -805,6 +832,7 @@ class TrackerTable:
             else:
                 log.info('Tracker: %s deleted waiting item "%s" in %s', user_id, entry.ten, channel_id)
             self._save_state(row, state, now)
+            await self._sync_codes(db, row)
             await db.commit()
             return result
 

@@ -150,6 +150,19 @@ def clean_time(value) -> Optional[str]:
     return f'{h:02d}:{m:02d}' if 0 <= h <= 23 and 0 <= m <= 59 else None
 
 
+MAX_CODE = 80
+
+
+def clean_code(value) -> Optional[str]:
+    """A work code as written, on one line."""
+    return ' '.join(str(value or '').split())[:MAX_CODE] or None
+
+
+def code_key(value) -> str:
+    """Codes are the same whatever their case and spaces ("hd2026-17", "HD2026-17"); punctuation counts."""
+    return ''.join(str(value or '').split())[:MAX_CODE].casefold()
+
+
 # What a report states, written into the item's details by apply_delta under these labels; a newer report replaces the
 # line with the same label (the label is written by code, so it is found again by its exact start).
 RESULT_LABEL, OUTPUT_LABEL, NEXT_LABEL, HELPERS_LABEL = 'Kết quả báo cáo', 'Đầu ra:', 'Tiếp theo:', 'Phối hợp:'
@@ -219,6 +232,23 @@ class WorkItem(_Entry):
     # to the name: kept when a newer version of the table renames the item, or the steps of four provinces' plans read
     # the same.
     nhan: str = ''
+    # The code people gave this work, as a message, a file or an edit wrote it. Several items may state the same one (a
+    # project's code on each of its steps): it is then the code of the group.
+    ma: Optional[str] = None
+    # The code the work goes by, and the codes it had before, from the register (tracker.codes writes both; nothing else
+    # does).
+    ma_viec: Optional[str] = None
+    ma_cu: list[str] = Field(default_factory=list)
+
+    @field_validator('ma', 'ma_viec', mode='before')
+    @classmethod
+    def _code(cls, value):
+        return clean_code(value)
+
+    @field_validator('ma_cu', mode='before')
+    @classmethod
+    def _old_codes(cls, value):
+        return _clean_list(value)
 
     @field_validator('moc', mode='before')
     @classmethod
@@ -542,6 +572,12 @@ class ItemChange(BaseModel):
     dau_ra: Optional[str] = None
     phoi_hop: list[str] = Field(default_factory=list)
     ly_do_huy: Optional[str] = None
+    ma: Optional[str] = None
+
+    @field_validator('ma', mode='before')
+    @classmethod
+    def _code(cls, value):
+        return clean_code(value)
 
     @field_validator('han_gio', mode='before')
     @classmethod
@@ -666,6 +702,7 @@ def from_answer(data):
             'tien_do': task.get('progress'), 'vuong_mac': task.get('blocker'), 'nguon': task.get('source'),
             'giao_cho': _owner(task.get('owner')), 'han_gio': task.get('due_time'), 'ket_qua': task.get('result'),
             'tiep_theo': task.get('next'), 'dau_ra': task.get('output'), 'phoi_hop': task.get('helpers'),
+            'ma': task.get('code'),
         })
         if task.get('blocker_cleared') in (True, 'true', 'True') and not entry.get('vuong_mac'):
             entry['go_vuong_mac'] = True
@@ -736,6 +773,7 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
   "key": "n1, n2… only on a new task that a later message of this batch changes (that later task uses this as its id)",
   "relation": "only with the id of a closed task: same|repeat|reopen",
   "title": "tên việc (new task; for a listed task only to rename it)",
+  "code": "mã riêng của chính việc này, chép đúng như trong tin, only when the message writes one",
   "due": "YYYY-MM-DD, only when the message states a deadline",
   "due_time": "HH:MM, only when the deadline has a time",
   "status": "todo|doing|blocked|paused|done|cancelled, only when the message says so",
@@ -991,6 +1029,13 @@ def _map_refs(refs: list[str], ref_map: dict[str, str]) -> list[str]:
     return [ref_map[ref] for ref in refs if ref in ref_map]
 
 
+def codes_text(item: WorkItem) -> str:
+    """'mã HD2026-17 (trước là CV-004)', '' before the work has a code."""
+    if not item.ma_viec:
+        return ''
+    return f'mã {item.ma_viec}' + (f' (trước là {", ".join(item.ma_cu[-3:])})' if item.ma_cu else '')
+
+
 def table_places(item: WorkItem) -> list[str]:
     """The table entries the item was read from, as its source keys say ("table:<sheet>:<row or code>#n"):
     'mục 3 của bảng "Masterplan"' — shown to the model so it can see two items are two entries of one table, or an
@@ -1034,6 +1079,15 @@ def _mark(item: WorkItem, day: Optional[str], *fields: str, sources: Optional[li
 def newer_than(item: WorkItem, field: str, day: Optional[str]) -> bool:
     """The item's value of this field was said on a later day than `day` (a file reporting on an earlier day)."""
     return bool(day) and (item.moc.get(field) or '') > day[:10]
+
+
+def set_code(item: WorkItem, code: Optional[str], day: str, sources: list[str]) -> None:
+    """The code a message or a row gives this work. Its own code named again (the one shown, or one it had before)
+    gives nothing new."""
+    known = {code_key(c) for c in (item.ma_viec, item.ma, *item.ma_cu) if c}
+    if code and code_key(code) not in known and not newer_than(item, 'ma', day):
+        item.ma = code
+        _mark(item, day, 'ma', sources=sources)
 
 
 def _set_status(item: WorkItem, status: Optional[str], today: str) -> None:
@@ -1139,6 +1193,7 @@ def apply_delta(
         elif change.go_vuong_mac:
             item.vuong_mac = None
             _mark(item, day, 'vuong_mac', sources=sources)
+        set_code(item, change.ma, day, sources)
         item.chi_tiet = report_details(item.chi_tiet, day, change.ket_qua, change.tiep_theo, change.phoi_hop, change.dau_ra)
         item.nguon = _add_sources(item.nguon, sources)
         item.cap_nhat_luc = day
@@ -1154,6 +1209,7 @@ def apply_delta(
                 continue
             target.nguon = _add_sources(source.nguon, target.nguon)
             target.phu_trach = list(dict.fromkeys(target.phu_trach + source.phu_trach))
+            target.ma = target.ma or source.ma
             merged_away.add(source_id)
             by_id.pop(source_id, None)
             by_key.pop(normalize_key(source.ten), None)
@@ -1183,6 +1239,7 @@ def apply_delta(
         if new.vuong_mac and fresh(existing, 'vuong_mac', day):
             existing.vuong_mac = new.vuong_mac
             _mark(existing, day, 'vuong_mac', sources=sources)
+        set_code(existing, new.ma, day, sources)
         existing.chi_tiet = report_details(existing.chi_tiet, day, new.ket_qua, new.tiep_theo, new.phoi_hop, new.dau_ra)
         existing.nguon = _add_sources(existing.nguon, sources)
         existing.cap_nhat_luc = day
@@ -1204,7 +1261,7 @@ def apply_delta(
                 **({'tien_do': 100} if new.trang_thai == 'hoan_thanh' else {}),
             }
         )
-        _mark(item, day, *(f for f in VALUE_FIELDS if _has_value(item, f)), sources=sources)
+        _mark(item, day, *(f for f in (*VALUE_FIELDS, 'ma') if _has_value(item, f)), sources=sources)
         state.hang_muc.append(item)
         by_id[item.id] = item
         by_key[normalize_key(item.ten)] = item
@@ -1451,6 +1508,8 @@ def state_for_prompt(
         places = table_places(item)
         if places:
             fields[-1] += '; ' + ', '.join(places[:3])
+        if item.ma_viec:  # "CV-012 xong": the message names the work by its code
+            fields[-1] += '; ' + codes_text(item)
         return '- ' + ' | '.join(fields) + (f' ← {marks[item.id]}' if item.id in marks else '')
 
     if state.hang_muc and detail and len(state.hang_muc) > detail:
@@ -1463,6 +1522,7 @@ def state_for_prompt(
             line = ' | '.join([
                 f'#{item.id}', item.ten[:90], ', '.join(item.phu_trach) or '-', item.trang_thai, item.han or '-',
                 (origins.get(item.id) or (places[0] if places else 'tin nhắn')),
+                *([codes_text(item)] if item.ma_viec else []),
             ]) + (f' ← {marks[item.id]}' if item.id in marks else '')
             if max_chars and used + len(line) > max_chars:
                 break
@@ -1523,7 +1583,8 @@ def state_for_prompt(
 
 
 def _format_work_item(item: WorkItem) -> str:
-    parts = [STATUS_LABELS.get(item.trang_thai, item.trang_thai)]
+    parts = [codes_text(item)] if item.ma_viec else []
+    parts.append(STATUS_LABELS.get(item.trang_thai, item.trang_thai))
     if item.tien_do is not None:
         parts.append(f'{item.tien_do}%')
     if item.phu_trach:

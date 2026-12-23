@@ -18,6 +18,7 @@
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import SidebarIcon from '$lib/components/icons/Sidebar.svelte';
 	import EllipsisHorizontal from '$lib/components/icons/EllipsisHorizontal.svelte';
+	import TimesheetPanel from '$lib/components/channel/ProjectProgress/TimesheetPanel.svelte';
 	import SearchIcon from '$lib/components/layout/Sidebar/icons/Search.svelte';
 
 	const i18n: any = getContext('i18n');
@@ -130,6 +131,9 @@
 	$: try {
 		localStorage.setItem(VIEW_KEY, JSON.stringify({ mode, open, openMember }));
 	} catch {}
+
+	// My time in every project, in place of the list of work.
+	let timesheet = false;
 
 	let board: Board | null = null;
 	let loading = true;
@@ -545,20 +549,24 @@
 					{$WEBUI_NAME} /
 					<span class="text-gray-900 dark:text-gray-100">{$i18n.t('My work')}</span>
 				</div>
-				{#if board?.can_view_team || mode === 'team'}
+				{#if $config?.features?.enable_project_tracker ?? false}
 					<div
 						class="flex shrink-0 gap-0.5 rounded-xl p-0.5 bg-gray-50 dark:bg-gray-850 border border-gray-100 dark:border-gray-800 text-xs"
 						role="group"
 						aria-label={$i18n.t('View')}
 					>
-						{#each [['mine', $i18n.t('Mine')], ['team', $i18n.t('Members')]] as [value, label]}
+						{#each [['mine', $i18n.t('Mine')], ...(board?.can_view_team || mode === 'team' ? [['team', $i18n.t('Members')]] : []), ['timesheet', $i18n.t('Timesheet')]] as [value, label]}
+							{@const active = value === 'timesheet' ? timesheet : !timesheet && mode === value}
 							<button
 								type="button"
-								class="px-2.5 py-1 rounded-lg transition {mode === value
+								class="px-2.5 py-1 rounded-lg transition {active
 									? 'bg-white dark:bg-gray-800 text-gray-900 dark:text-white shadow-sm font-medium'
 									: 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'}"
-								aria-pressed={mode === value}
-								on:click={() => setMode(value as Mode)}
+								aria-pressed={active}
+								on:click={() => {
+									timesheet = value === 'timesheet';
+									if (!timesheet) setMode(value as Mode);
+								}}
 							>
 								{label}
 							</button>
@@ -575,6 +583,11 @@
 				<div class="mt-10 text-center text-sm text-gray-500 dark:text-gray-400">
 					{$i18n.t('Work tracking is not enabled on this server.')}
 				</div>
+			{:else if timesheet}
+				<h1 class="mt-2 text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">
+					{$i18n.t('My timesheet')}
+				</h1>
+				<TimesheetPanel />
 			{:else}
 				<div class="mt-2 flex flex-wrap items-end justify-between gap-3">
 					<div class="min-w-0">

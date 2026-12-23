@@ -407,7 +407,7 @@ def test_items_added_outside_the_messages_go_through_the_gate(monkeypatch):
     row = SimpleNamespace(state=ProjectState(hang_muc=items).model_dump())
     stored, merged, record, waiting = asyncio.run(
         service._gate_only(SimpleNamespace(id='c', name='báo-cáo-1-2'), row, 123, ({'i2'}, set(), {})))
-    assert merged == {'i2'} and [i['id'] for i in stored['hang_muc']] == ['i1'] and not waiting
+    assert merged == {'i2': 'i1'} and [i['id'] for i in stored['hang_muc']] == ['i1'] and not waiting
     assert stored['ra_trung_den'] == 123 and 'gộp 1 việc' in record['summary']
     assert logged == [({'i2': 'i1'}, ['i1', 'i2'])]
 

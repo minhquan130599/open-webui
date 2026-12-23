@@ -1,3 +1,4 @@
+import datetime as dt
 import time
 from typing import Literal, Optional
 
@@ -7,7 +8,7 @@ from pydantic import BaseModel
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.models.channels import Channels
 from open_webui.models.users import Users
-from open_webui.tracker import edits, media, mywork, reminders, team
+from open_webui.tracker import codes, edits, media, mywork, reminders, team, timesheet
 from open_webui.tracker.config import EDIT_LEVELS, ENABLE_PROJECT_TRACKER
 from open_webui.tracker.models import TrackerItemModel, Trackers
 from open_webui.tracker.schema import drop_marked_files, load_state, render_state_markdown
@@ -38,6 +39,8 @@ class TrackerStateResponse(BaseModel):
     edit_level: str = 'moi_nguoi'
     can_edit: bool = False
     can_set_level: bool = False
+    # {item id: {'id': its work code's row, 'phut': minutes recorded, 'ma_nhom': the code of its group}} (tracker.codes)
+    codes: dict[str, dict] = {}
 
 
 class ArchiveForm(BaseModel):
@@ -72,6 +75,10 @@ async def get_channel_state(channel_id: str, user=Depends(get_verified_user)):
     if row.state and any(not item.get('id') for item in row.state.get('hang_muc') or []):
         await Trackers.ensure_item_ids(channel_id)  # state stored before items had ids
         row = await Trackers.get_state(channel_id)
+    if row.state and any(not item.get('ma_viec') for item in row.state.get('hang_muc') or []):
+        await Trackers.sync_codes(channel_id)  # summed up before work had codes
+        row = await Trackers.get_state(channel_id)
+    listed, _ = await codes.register(channel_id)
     return TrackerStateResponse(
         channel_id=channel_id,
         state=row.state,
@@ -85,6 +92,7 @@ async def get_channel_state(channel_id: str, user=Depends(get_verified_user)):
         last_error=row.last_error if user.role == 'admin' else None,
         archive=sorted(row.archive or [], key=lambda e: e.get('archived_at') or 0, reverse=True),
         can_manage=await _can_manage(channel, user),
+        codes={c['item_id']: {'id': c['id'], 'phut': c['phut'], 'ma_nhom': c['ma_nhom']} for c in listed if c['item_id']},
         **await _edit_rights(channel, user),
     )
 
@@ -227,6 +235,7 @@ class ItemEditForm(BaseModel):
     trang_thai: Optional[str] = None
     tien_do: Optional[int] = None
     vuong_mac: Optional[str] = None
+    ma: Optional[str] = None  # the work's own code, in place of the one given by K9
     phu_trach_ids: Optional[list[str]] = None  # owners as accounts
 
 
@@ -478,6 +487,185 @@ async def get_channel_items(
     start_ns = (start or 0) * 1_000_000_000
     end_ns = (end or int(time.time()) + 1) * 1_000_000_000
     return await Trackers.get_items(channel_id, start_ns, end_ns, min(max(limit, 1), 200))
+
+
+# ---- Work codes and time spent (tracker.codes, tracker.timesheet) ----
+
+MAX_DAYS = 100  # days one timesheet request may cover
+LOGGABLE = ('mo', 'cho_duyet', 'dong')  # work people can record time on: not cancelled, deleted or not found again
+
+
+def _period(start: Optional[str], end: Optional[str]) -> tuple[str, str]:
+    """The days asked for (YYYY-MM-DD), the current week (from Monday) by default."""
+    today = dt.date.fromisoformat(mywork.today())
+    try:
+        first = dt.date.fromisoformat(start) if start else today - dt.timedelta(days=today.weekday())
+        last = dt.date.fromisoformat(end) if end else first + dt.timedelta(days=6)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Ngày không hợp lệ (YYYY-MM-DD)')
+    if not 0 <= (last - first).days < MAX_DAYS:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'Khoảng ngày tối đa {MAX_DAYS} ngày')
+    return first.isoformat(), last.isoformat()
+
+
+@router.get('/channels/{channel_id}/timesheet')
+async def get_timesheet(
+    channel_id: str, start: Optional[str] = None, end: Optional[str] = None, user=Depends(get_verified_user)
+):
+    """The time entries of a period (its managers: everyone's; a member: their own), the channel's work codes with the
+    minutes recorded in all, and its members."""
+    channel = await _get_readable_channel(channel_id, user)
+    can_manage = await _can_manage(channel, user)
+    first, last = _period(start, end)
+    await codes.ensure(channel_id)
+    listed, roots = await codes.register(channel_id)
+    entries = [{**e, 'code_id': roots.get(e['code_id'], e['code_id'])}
+               for e in await timesheet.listed(first, last, channel_id=channel_id,
+                                               user_id=None if can_manage else user.id)]
+    members = [{'id': m['id'], 'name': m['name']} for m in (await team.team(channel))['members'] if not m['left']]
+    gone = {e['user_id'] for e in entries} - {m['id'] for m in members}
+    return {
+        'channel_id': channel_id, 'start': first, 'end': last, 'today': mywork.today(), 'user_id': user.id,
+        'can_manage': can_manage, 'project_code': await codes.project_code(channel_id),
+        'codes': listed, 'entries': entries, 'members': members,
+        'former': [{'id': i, 'name': n} for i, n in (await team._names(sorted(gone), channel_id)).items()],
+    }
+
+
+class TimeEntryForm(BaseModel):
+    code_id: Optional[str] = None
+    item_id: Optional[str] = None  # in place of code_id: the work item, by its id in the progress
+    ngay: str
+    phut: int
+    ghi_chu: Optional[str] = None
+    user_id: Optional[str] = None  # who did the work; the channel's managers may record for a member
+
+
+class TimeEntryEditForm(BaseModel):
+    code_id: Optional[str] = None
+    ngay: Optional[str] = None
+    phut: Optional[int] = None
+    ghi_chu: Optional[str] = None
+
+
+async def _loggable_code(channel_id: str, code_id: Optional[str], item_id: Optional[str] = None) -> str:
+    """The code to record time on, when its work can take it."""
+    await codes.ensure(channel_id)
+    listed, roots = await codes.register(channel_id)
+    wanted = roots.get(code_id) if code_id else None
+    code = next((c for c in listed if (c['id'] == wanted if code_id else item_id and c['item_id'] == item_id)), None)
+    if code is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Không tìm thấy việc này')
+    if code['tinh_trang'] not in LOGGABLE:
+        reason = 'chưa gắn được với việc nào trong tiến độ' if code['tinh_trang'] == 'chua_gan' else 'đã hủy hoặc đã xóa'
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'Việc {code["ma"]} {reason}, không ghi giờ được')
+    return code['id']
+
+
+async def _own_entry(channel_id: str, entry_id: str, user) -> dict:
+    """The entry, when this person may change it: their own, or anyone's for the channel's managers."""
+    channel = await _get_readable_channel(channel_id, user)
+    entry = await timesheet.get(entry_id)
+    if entry is None or entry['channel_id'] != channel_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    if entry['user_id'] != user.id and not await _can_manage(channel, user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
+    return entry
+
+
+@router.post('/channels/{channel_id}/timesheet')
+async def add_time_entry(channel_id: str, form: TimeEntryForm, user=Depends(get_verified_user)):
+    channel = await _get_readable_channel(channel_id, user)
+    worker = form.user_id or user.id
+    if worker != user.id:
+        if not await _can_manage(channel, user):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
+        if worker not in {m['id'] for m in (await team.team(channel))['members']}:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Người này không phải thành viên kênh')
+    code_id = await _loggable_code(channel_id, form.code_id, form.item_id)
+    try:
+        return await timesheet.add(channel_id, code_id, worker, form.ngay, form.phut, form.ghi_chu, by=user.id)
+    except timesheet.TimesheetError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+
+
+@router.put('/channels/{channel_id}/timesheet/{entry_id}')
+async def edit_time_entry(channel_id: str, entry_id: str, form: TimeEntryEditForm, user=Depends(get_verified_user)):
+    """Change an entry (only the fields sent); the values before are kept with it."""
+    entry = await _own_entry(channel_id, entry_id, user)
+    given = form.model_dump(exclude_unset=True)
+    if given.get('code_id') and given['code_id'] != entry['code_id']:
+        _, roots = await codes.register(channel_id)
+        if roots.get(given['code_id']) == roots.get(entry['code_id']):
+            given.pop('code_id')  # the same work, under the code it was merged into
+        else:
+            given['code_id'] = await _loggable_code(channel_id, given['code_id'])
+    try:
+        changed = await timesheet.change(entry_id, given, by=user.id)
+    except timesheet.TimesheetError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+    if changed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    return changed
+
+
+@router.delete('/channels/{channel_id}/timesheet/{entry_id}')
+async def delete_time_entry(channel_id: str, entry_id: str, user=Depends(get_verified_user)):
+    await _own_entry(channel_id, entry_id, user)
+    return {'status': await timesheet.remove(entry_id, by=user.id)}
+
+
+class BindForm(BaseModel):
+    item_id: str
+
+
+@router.post('/channels/{channel_id}/codes/{code_id}/bind')
+async def bind_work_code(channel_id: str, code_id: str, form: BindForm, user=Depends(get_verified_user)):
+    """Which open item a code still looking for its work is (after the channel was summed up again)."""
+    await _get_managed_channel(channel_id, user)
+    listed, _ = await codes.register(channel_id)
+    code = next((c for c in listed if c['id'] == code_id), None)
+    if code is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    if code['tinh_trang'] != 'chua_gan':
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f'Mã {code["ma"]} đang gắn với việc «{code["ten"]}»')
+    if not await codes.bind(channel_id, code_id, form.item_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Không tìm thấy việc này')
+    return {'status': True}
+
+
+class ProjectCodeForm(BaseModel):
+    ma: Optional[str] = None  # empty: back to the default prefix
+
+
+@router.post('/channels/{channel_id}/project-code')
+async def set_channel_project_code(channel_id: str, form: ProjectCodeForm, user=Depends(get_verified_user)):
+    """The project code K9 codes start with; the codes given before follow it, the old ones still lead to their work."""
+    await _get_managed_channel(channel_id, user)
+    return {'project_code': await codes.set_project_code(channel_id, form.ma)}
+
+
+@router.get('/timesheet/mine')
+async def get_my_timesheet(start: Optional[str] = None, end: Optional[str] = None, user=Depends(get_verified_user)):
+    """The viewer's own time entries of a period in every project, with the work they can record time on."""
+    _require_tracker()
+    first, last = _period(start, end)
+    channels = {c.id: c for c in await mywork.readable_channels(user)}
+    entries = [e for e in await timesheet.listed(first, last, user_id=user.id) if e['channel_id'] in channels]
+    mine = {(w.channel_id, w.id) for w in await mywork.work_of(user, user.id) or []}
+    listed = []
+    for channel_id in {c for c, _ in mine} | {e['channel_id'] for e in entries}:
+        await codes.ensure(channel_id)
+        known, roots = await codes.register(channel_id)
+        for entry in entries:
+            if entry['channel_id'] == channel_id:
+                entry['code_id'] = roots.get(entry['code_id'], entry['code_id'])
+        used = {e['code_id'] for e in entries}
+        listed += [c for c in known if c['id'] in used or (channel_id, c['item_id']) in mine]
+    return {
+        'start': first, 'end': last, 'today': mywork.today(), 'user_id': user.id, 'entries': entries, 'codes': listed,
+        'channels': [{'id': i, 'name': channels[i].name} for i in {c['channel_id'] for c in listed}],
+    }
 
 
 def _require_tracker():

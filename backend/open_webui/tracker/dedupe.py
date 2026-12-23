@@ -130,6 +130,9 @@ def merge(keep, drop, values: bool = True) -> None:
             keep.chi_tiet = [*keep.chi_tiet, detail][-DETAILS_KEPT:]
     if not values:
         return
+    if drop.ma and not keep.ma:
+        keep.ma = drop.ma
+        keep.bang_chung['ma'] = list(drop.bang_chung.get('ma') or [])
     for field in VALUE_FIELDS:
         if _has_value(drop, field) and (not _has_value(keep, field) or (drop.moc.get(field) or '') > (keep.moc.get(field) or '')):
             setattr(keep, field, getattr(drop, field))

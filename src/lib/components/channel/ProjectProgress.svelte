@@ -30,6 +30,9 @@
 	import ConfirmDialog from '../common/ConfirmDialog.svelte';
 	import ItemEditModal from './ProjectProgress/ItemEditModal.svelte';
 	import EditLogModal from './ProjectProgress/EditLogModal.svelte';
+	import LogTimeModal from './ProjectProgress/LogTimeModal.svelte';
+	import TimesheetPanel from './ProjectProgress/TimesheetPanel.svelte';
+	import { duration } from './ProjectProgress/timesheet';
 	import Spinner from '../common/Spinner.svelte';
 	import Tooltip from '../common/Tooltip.svelte';
 	import XMark from '../icons/XMark.svelte';
@@ -74,6 +77,9 @@
 	let hideCompleted: boolean = readView().hideCompleted ?? false;
 	// 'task': one list; 'person': the same items grouped by owner.
 	let groupBy: 'task' | 'person' = readView().groupBy ?? 'task';
+	// The work itself, or the time recorded on it.
+	let tab: 'progress' | 'timesheet' = readView().tab === 'timesheet' ? 'timesheet' : 'progress';
+	let logFor: TrackerWorkItem | null = null;
 	// Order of the list: as the tracker keeps it, or by deadline, last update, first seen, name or progress.
 	type SortBy = 'default' | 'due' | 'updated' | 'created' | 'name' | 'progress';
 	const SORTS: [SortBy, string][] = [
@@ -86,7 +92,7 @@
 	];
 	let sortBy: SortBy = SORTS.some(([v]) => v === readView().sortBy) ? readView().sortBy : 'default';
 	$: try {
-		localStorage.setItem(VIEW_KEY, JSON.stringify({ expanded, hideCompleted, groupBy, sortBy }));
+		localStorage.setItem(VIEW_KEY, JSON.stringify({ expanded, hideCompleted, groupBy, sortBy, tab }));
 	} catch {}
 
 	let filter: Filter = 'all';
@@ -392,6 +398,9 @@
 	$: queryWords = fold(query).split(/\s+/).filter(Boolean);
 	const searchable = (item: {
 		id?: string | null;
+		ma?: string | null;
+		ma_viec?: string | null;
+		ma_cu?: string[];
 		ten?: string;
 		phu_trach?: string[];
 		chi_tiet?: string[];
@@ -401,6 +410,9 @@
 		fold(
 			[
 				item.id ?? '',
+				item.ma_viec ?? '',
+				...(item.ma_cu ?? []),
+				item.ma ?? '',
 				item.ten ?? '',
 				...(item.phu_trach ?? []),
 				...(item.phu_trach_doc_duoc ?? []),
@@ -717,8 +729,24 @@
 		</div>
 	</div>
 
+	<div class="flex shrink-0 gap-4 px-4 pb-2 text-xs" role="tablist">
+		{#each [['progress', $i18n.t('Progress')], ['timesheet', $i18n.t('Timesheet')]] as [value, label]}
+			<button
+				type="button"
+				role="tab"
+				aria-selected={tab === value}
+				class="border-b-2 pb-1 transition {tab === value
+					? 'border-gray-900 font-medium text-gray-900 dark:border-white dark:text-white'
+					: 'border-transparent text-gray-500 hover:text-gray-900 dark:hover:text-white'}"
+				on:click={() => (tab = value as typeof tab)}>{label}</button
+			>
+		{/each}
+	</div>
+
 	<div class="flex-1 overflow-y-auto px-3 pb-4 text-sm flex flex-col gap-3 [&>*]:shrink-0">
-		{#if loading && !tracker}
+		{#if tab === 'timesheet'}
+			<TimesheetPanel channelId={channel.id} onChanged={load} />
+		{:else if loading && !tracker}
 			<!-- Skeleton while the first state loads -->
 			<div class="flex flex-col gap-3 animate-pulse" aria-busy="true">
 				<div class="h-24 rounded-2xl bg-gray-100 dark:bg-gray-850"></div>
@@ -1147,6 +1175,17 @@
 									<div
 										class="min-w-0 break-words text-[0.8125rem] font-medium leading-snug text-gray-900 dark:text-gray-100"
 									>
+										{#if item.ma_viec}
+											{@const group = tracker?.codes?.[item.id]?.ma_nhom}
+											<div
+												class="font-mono text-[0.6875rem] font-normal text-gray-500 dark:text-gray-400"
+												title={item.ma_cu?.length
+													? $i18n.t('Before: {{codes}}', { codes: item.ma_cu.join(', ') })
+													: undefined}
+											>
+												{item.ma_viec}{group ? ` · ${group}` : ''}
+											</div>
+										{/if}
 										{item.ten}
 									</div>
 									<div class="flex shrink-0 items-center gap-0.5">
@@ -1299,6 +1338,17 @@
 										>
 									{:else if !item.han && !isDone(item)}
 										<span class="text-[0.6875rem] text-gray-400">{$i18n.t('No due date')}</span>
+									{/if}
+									{#if tracker?.codes?.[item.id]}
+										<button
+											type="button"
+											class="ml-auto whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] tabular-nums hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-white"
+											title={$i18n.t('Log time')}
+											on:click={() => (logFor = item)}
+											>{tracker.codes[item.id].phut
+												? `⏱ ${duration(tracker.codes[item.id].phut)} +`
+												: `⏱ ${$i18n.t('Log time')}`}</button
+										>
 									{/if}
 								</div>
 								{#if item.chi_tiet?.length}
@@ -1768,6 +1818,17 @@
 			(m) => !m.left && (manageEdits || m.id === $user?.id)
 		)}
 		onClose={() => (editFor = null)}
+		onSaved={load}
+	/>
+{/if}
+
+{#if logFor && tracker?.codes?.[logFor.id]}
+	{@const code = tracker.codes[logFor.id]}
+	<LogTimeModal
+		choices={[{ id: code.id, channel_id: channel.id, ma: logFor.ma_viec ?? '', ten: logFor.ten }]}
+		codeId={code.id}
+		day={dayjs().format('YYYY-MM-DD')}
+		onClose={() => (logFor = null)}
 		onSaved={load}
 	/>
 {/if}

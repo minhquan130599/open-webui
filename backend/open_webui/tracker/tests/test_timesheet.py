@@ -1,0 +1,310 @@
+"""Work codes and time entries: every item has one code, people's own codes are used as they are, and nothing recorded
+is lost when items merge or the channel is read again from its first message. Uses the test database (never W's)."""
+import datetime as dt
+import uuid
+
+import pytest
+import pytest_asyncio
+from fastapi import HTTPException
+
+from open_webui.tracker import check, codes, edits, llm, mywork, router, timesheet
+from open_webui.tracker.schema import NewItem, StateDelta, WorkItem, apply_delta, ProjectState, state_for_prompt
+from open_webui.tracker.tests.test_edits import _channel, _items, _post, _run
+
+pytestmark = pytest.mark.asyncio(loop_scope='module')
+
+
+async def _user(name: str, role: str = 'user'):
+    from open_webui.models.users import Users
+
+    return await Users.insert_new_user(str(uuid.uuid4()), name, f'{uuid.uuid4().hex}@test.local', role=role)
+
+
+@pytest_asyncio.fixture(loop_scope='module')
+async def owner():
+    return await _user('Lan', 'admin')
+
+
+def new(*tasks) -> dict:
+    return {'hang_muc_moi': [{'nguon': ['m1'], **t} for t in tasks]}
+
+
+async def _made(owner, monkeypatch, *tasks):
+    channel = await _channel(owner)
+    # A code is kept only when the message writes it.
+    await _post(channel.id, owner.id, '; '.join(f'{t.get("ma", "")} {t["ten"]}' for t in tasks))
+    await _run(channel.id, new(*tasks), monkeypatch)
+    return channel
+
+
+async def _rebuild(channel, answer, monkeypatch):
+    from open_webui.tracker import files_admin
+
+    await files_admin.rebuild_channel(channel.id)
+    for _ in range(3):
+        await _run(channel.id, answer, monkeypatch)
+
+
+async def _codes(channel) -> dict:
+    return {c['ma']: c for c in (await codes.register(channel.id))[0]}
+
+
+async def _log(channel, item, user, minutes=60, **kw):
+    return await router.add_time_entry(
+        channel.id, router.TimeEntryForm(item_id=item['id'], ngay=kw.pop('ngay', mywork.today()), phut=minutes, **kw), user=user)
+
+
+@pytest.fixture
+def no_model(monkeypatch):
+    """The model finds nothing again; the calls are counted."""
+    asked = []
+
+    async def answer(messages, **kwargs):
+        asked.append(messages[-1]['content'])
+        return '{}'
+
+    monkeypatch.setattr(llm, 'generate_text', answer)
+    return asked
+
+
+async def test_every_item_gets_a_code_and_a_code_people_gave_is_used_as_it_is(owner, monkeypatch):
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát'}, {'ten': 'Ký hợp đồng', 'ma': 'HD-17'}, {'ten': 'Bàn giao'})
+    items = await _items(channel.id)
+    assert {n: i['ma_viec'] for n, i in items.items()} == {'Khảo sát': 'CV-001', 'Ký hợp đồng': 'HD-17', 'Bàn giao': 'CV-002'}
+    # A later run keeps them.
+    await _post(channel.id, owner.id, 'thêm việc')
+    await _run(channel.id, new({'ten': 'Nghiệm thu'}), monkeypatch)
+    assert {i['ma_viec'] for i in (await _items(channel.id)).values()} == {'CV-001', 'CV-002', 'HD-17', 'CV-003'}
+
+
+async def test_a_code_written_on_several_items_is_their_groups(owner, monkeypatch):
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát', 'ma': 'OPP_1'}, {'ten': 'Báo giá', 'ma': 'opp_1'})
+    items = await _items(channel.id)
+    assert sorted(i['ma_viec'] for i in items.values()) == ['CV-001', 'CV-002']
+    assert {c['ma_nhom'].upper() for c in (await _codes(channel)).values()} == {'OPP_1'}
+
+
+async def test_a_code_given_later_replaces_the_one_from_k9_and_the_time_stays(owner, monkeypatch):
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát'}, {'ten': 'Báo giá'})
+    items = await _items(channel.id)
+    await _log(channel, items['Khảo sát'], owner, 90)
+    await edits.edit_item(channel.id, items['Khảo sát']['id'], {'ma': 'KS-9'}, user=owner)
+    item = (await _items(channel.id))['Khảo sát']
+    assert (item['ma_viec'], item['ma_cu']) == ('KS-9', ['CV-001'])
+    known = await _codes(channel)
+    assert known['KS-9']['phut'] == 90 and known['KS-9']['ma_khac'] == ['CV-001']
+    # Another item cannot take it, nor the code it had before; the work itself may be given it again.
+    for taken in ('ks-9', 'CV-001'):
+        with pytest.raises(edits.EditError):
+            await edits.edit_item(channel.id, items['Báo giá']['id'], {'ma': taken}, user=owner)
+    with pytest.raises(edits.EditError):
+        edits.clean_fields({'ma': ' '})
+
+
+async def test_merged_items_add_up_and_both_codes_lead_to_the_work(owner, monkeypatch):
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát'}, {'ten': 'Đi khảo sát', 'ma': 'KS-9'})
+    items = await _items(channel.id)
+    await _log(channel, items['Khảo sát'], owner, 30)
+    await _log(channel, items['Đi khảo sát'], owner, 45)
+    await _post(channel.id, owner.id, 'hai việc là một')
+    await _run(channel.id, {'gop': [{'vao': items['Khảo sát']['id'], 'tu': [items['Đi khảo sát']['id']]}]}, monkeypatch)
+    item, = (await _items(channel.id)).values()
+    assert (item['id'], item['ma_viec'], item['ma_cu']) == (items['Khảo sát']['id'], 'KS-9', ['CV-001'])
+    known, = (await _codes(channel)).values()
+    assert known['phut'] == 75
+    sheet = await router.get_timesheet(channel.id, user=owner)
+    assert {e['code_id'] for e in sheet['entries']} == {known['id']}
+
+
+async def test_work_cancelled_and_made_again_under_its_name_is_other_work(owner, monkeypatch):
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát'})
+    old = (await _items(channel.id))['Khảo sát']
+    await _log(channel, old, owner, 30)
+    await edits.archive(channel.id, [old['id']], 'huy', user=owner)
+    await _post(channel.id, owner.id, 'làm lại khảo sát')
+    await _run(channel.id, new({'ten': 'Khảo sát'}), monkeypatch)
+    again = (await _items(channel.id))['Khảo sát']
+    assert again['ma_viec'] == 'CV-002'
+    known = await _codes(channel)
+    assert (known['CV-001']['tinh_trang'], known['CV-001']['phut'], known['CV-002']['phut']) == ('huy', 30, 0)
+    with pytest.raises(HTTPException) as error:
+        await router.add_time_entry(channel.id, router.TimeEntryForm(code_id=known['CV-001']['id'], ngay=mywork.today(), phut=5),
+                                    user=owner)
+    assert error.value.status_code == 400
+
+
+async def test_a_rebuild_keeps_codes_and_time(owner, monkeypatch, no_model):
+    tasks = ({'ten': 'Khảo sát'}, {'ten': 'Ký hợp đồng', 'ma': 'HD-17'})
+    channel = await _made(owner, monkeypatch, *tasks)
+    before = await _items(channel.id)
+    await _log(channel, before['Khảo sát'], owner, 30)
+    await _log(channel, before['Ký hợp đồng'], owner, 45)
+    hand = await edits.add_item(channel.id, {'ten': 'Việc tay'}, user=owner)
+    # New ids; the second item is written under another name, and found by its own code.
+    await _rebuild(channel, new({'ten': 'Khảo sát'}, {'ten': 'Hoàn tất hợp đồng', 'ma': 'HD-17'}), monkeypatch)
+    after = await _items(channel.id)
+    assert after['Khảo sát']['id'] != before['Khảo sát']['id']
+    assert {n: i['ma_viec'] for n, i in after.items()} == {'Khảo sát': 'CV-001', 'Hoàn tất hợp đồng': 'HD-17', 'Việc tay': 'CV-002'}
+    assert after['Việc tay']['id'] == hand['item_id']
+    known = await _codes(channel)
+    assert (known['CV-001']['phut'], known['HD-17']['phut']) == (30, 45)
+    assert not [q for q in no_model if 'đã được cấp mã việc' in q]  # nothing was in doubt
+
+
+async def test_after_a_rebuild_the_model_finds_work_renamed(owner, monkeypatch):
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát hiện trạng'}, {'ten': 'Báo giá'})
+    await _log(channel, (await _items(channel.id))['Khảo sát hiện trạng'], owner, 30)
+
+    async def answer(messages, **kwargs):
+        text = messages[-1]['content']
+        line = next(l for l in text.splitlines() if 'Đi xem địa điểm' in l)
+        assert 'Khảo sát hiện trạng' in text and 'Báo giá' not in text  # only what was not found again
+        return '{"E1": "%s"}' % line.split('#')[1].split()[0]
+
+    monkeypatch.setattr(llm, 'generate_text', answer)
+    await _rebuild(channel, new({'ten': 'Đi xem địa điểm'}, {'ten': 'Báo giá'}), monkeypatch)
+    assert {n: i['ma_viec'] for n, i in (await _items(channel.id)).items()} == {'Đi xem địa điểm': 'CV-001', 'Báo giá': 'CV-002'}
+    assert (await _codes(channel))['CV-001']['phut'] == 30
+
+
+async def test_a_code_in_doubt_keeps_its_time_until_a_manager_says_which_work_it_is(owner, monkeypatch, no_model):
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát hiện trạng'})
+    await _log(channel, (await _items(channel.id))['Khảo sát hiện trạng'], owner, 30)
+    await _rebuild(channel, new({'ten': 'Đi xem địa điểm'}), monkeypatch)
+    assert [q for q in no_model if 'đã được cấp mã việc' in q]
+    item = (await _items(channel.id))['Đi xem địa điểm']
+    known = await _codes(channel)
+    assert item['ma_viec'] == 'CV-002'
+    assert (known['CV-001']['tinh_trang'], known['CV-001']['phut']) == ('chua_gan', 30)
+    await _log(channel, item, owner, 15)
+
+    member = await _user('Minh')
+    with pytest.raises(HTTPException):
+        await router.bind_work_code(channel.id, known['CV-001']['id'], router.BindForm(item_id=item['id']), user=member)
+    await router.bind_work_code(channel.id, known['CV-001']['id'], router.BindForm(item_id=item['id']), user=owner)
+    one, = (await _codes(channel)).values()
+    assert (one['ma'], one['ma_khac'], one['phut'], one['tinh_trang']) == ('CV-001', ['CV-002'], 45, 'mo')
+    assert (await _items(channel.id))['Đi xem địa điểm']['ma_viec'] == 'CV-001'
+
+
+async def test_the_project_code_starts_the_codes_and_renames_the_ones_given(owner, monkeypatch):
+    channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát'}, {'ten': 'Ký hợp đồng', 'ma': 'HD-17'})
+    await _log(channel, (await _items(channel.id))['Khảo sát'], owner, 30)
+    await router.set_channel_project_code(channel.id, router.ProjectCodeForm(ma='DA38'), user=owner)
+    items = await _items(channel.id)
+    assert (items['Khảo sát']['ma_viec'], items['Khảo sát']['ma_cu']) == ('DA38-001', ['CV-001'])
+    assert items['Ký hợp đồng']['ma_viec'] == 'HD-17'
+    await edits.add_item(channel.id, {'ten': 'Bàn giao'}, user=owner)
+    assert (await _items(channel.id))['Bàn giao']['ma_viec'] == 'DA38-002'
+    await router.set_channel_project_code(channel.id, router.ProjectCodeForm(ma=''), user=owner)  # and back
+    assert (await _items(channel.id))['Khảo sát']['ma_viec'] == 'CV-001'
+    assert (await _codes(channel))['CV-001']['phut'] == 30
+
+
+async def test_a_failure_of_the_codes_never_loses_the_run(owner, monkeypatch):
+    channel = await _channel(owner)
+    await _post(channel.id, owner.id, 'việc')
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError('codes')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(codes, '_sync', broken)
+        await _run(channel.id, new({'ten': 'Khảo sát'}), monkeypatch)
+        assert not (await _items(channel.id))['Khảo sát'].get('ma_viec')
+    state = await router.get_channel_state(channel.id, user=owner)  # opened later: the codes are given then
+    item, = state.state['hang_muc']
+    assert item['ma_viec'] == 'CV-001' and state.codes[item['id']]['phut'] == 0
+
+
+async def test_who_may_record_time_and_what_is_accepted(owner, monkeypatch):
+    from open_webui.models.channels import Channels, CreateChannelForm
+
+    lead, minh, hoa, other = [await _user(n) for n in ('Trưởng', 'Minh', 'Hoa', 'Ngoài')]
+    channel = await Channels.insert_new_channel(
+        CreateChannelForm(name=f'ts-{uuid.uuid4().hex[:6]}', type='group', user_ids=[minh.id, hoa.id]), lead.id)
+    await _post(channel.id, lead.id, 'việc')
+    await _run(channel.id, new({'ten': 'Khảo sát'}, {'ten': 'Báo giá'}), monkeypatch)
+    items = await _items(channel.id)
+    before = items['Khảo sát']
+
+    async def refused(call, code):
+        with pytest.raises(HTTPException) as error:
+            await call
+        assert error.value.status_code == code
+
+    entry = await _log(channel, before, minh, 90, ghi_chu='đo đạc')
+    await refused(_log(channel, before, minh, 60, user_id=hoa.id), 403)
+    await refused(_log(channel, before, other, 60), 404)
+    await refused(_log(channel, before, lead, 60, user_id=other.id), 404)
+    on_behalf = await _log(channel, before, lead, 60, user_id=hoa.id)
+    assert (on_behalf['user_id'], on_behalf['nguoi_nhap']) == (hoa.id, lead.id)
+
+    seen = {u.id: {e['user_id'] for e in (await router.get_timesheet(channel.id, user=u))['entries']} for u in (minh, lead)}
+    assert seen == {minh.id: {minh.id}, lead.id: {minh.id, hoa.id}}  # a member sees their own time
+
+    today = dt.date.fromisoformat(mywork.today())
+    await refused(_log(channel, before, minh, 60, ngay=(today + dt.timedelta(days=1)).isoformat()), 400)
+    await refused(_log(channel, before, minh, 0), 400)
+    await refused(_log(channel, before, minh, 1440 - 89), 400)  # over 24 hours in the day
+    await refused(_log(channel, before, minh, 60, ngay='31/12'), 400)
+
+    edit = router.TimeEntryEditForm
+    await refused(router.edit_time_entry(channel.id, entry['id'], edit(phut=5), user=hoa), 403)
+    changed = await router.edit_time_entry(channel.id, entry['id'], edit(phut=120), user=minh)
+    assert (changed['phut'], changed['ghi_chu'], changed['da_sua']) == (120, 'đo đạc', True)
+    quote_code = (await _codes(channel))['CV-002']['id']
+    assert (await router.edit_time_entry(channel.id, entry['id'], edit(code_id=quote_code), user=lead))['code_id'] == quote_code
+
+    # Recording time changes nothing in the progress.
+    after = (await _items(channel.id))['Khảo sát']
+    assert after == before
+    mine = await router.get_my_timesheet(user=minh)
+    assert [e['id'] for e in mine['entries']] == [entry['id']] and [c['ma'] for c in mine['codes']] == ['CV-002']
+
+    await refused(router.delete_time_entry(channel.id, entry['id'], user=hoa), 403)
+    await router.delete_time_entry(channel.id, entry['id'], user=minh)
+    assert not (await router.get_my_timesheet(user=minh))['entries']
+    from open_webui.internal.db import get_async_db_context
+
+    async with get_async_db_context() as db:  # still in the table, with what it said
+        row = await db.get(timesheet.TimesheetEntry, entry['id'])
+    assert row.deleted_at and [h.get('phut') for h in row.lich_su] == [90, 120, None]
+
+
+async def test_a_member_cannot_change_codes_at_a_checked_level():
+    mine = WorkItem(id='a', ten='Khảo sát', phu_trach=['Minh'], phu_trach_ids=['u'])
+    may = lambda fields: edits.allows('thanh_vien', admin=False, manager=False, user_id='u', item=mine, fields=fields)  # noqa: E731
+    assert may({'tien_do': 50}) and not may({'ma': 'KS-1'})
+
+
+async def test_a_code_is_kept_only_as_the_message_writes_it():
+    from types import SimpleNamespace
+
+    message = SimpleNamespace(content='Việc HD2026-17: ký hợp đồng', attachments=[])
+    entries = [NewItem(ten='Ký', ma=code, nguon=['m1']) for code in ('hd2026-17', 'HD2026-71')]
+    for entry in entries:
+        check._code_written(entry, {'m1': message}, {})
+    assert [e.ma for e in entries] == ['hd2026-17', None]
+
+
+async def test_the_model_sees_codes_and_naming_one_gives_no_new_code():
+    state = ProjectState(hang_muc=[WorkItem(id='a', ten='Ký hợp đồng', ma='OPP1', ma_viec='HD-17', ma_cu=['CV-004'])])
+    assert 'mã HD-17 (trước là CV-004)' in state_for_prompt(state)
+    delta = StateDelta.model_validate({'tasks': [{'id': 'a', 'status': 'done', 'code': 'cv-004', 'source': ['m1']}]})
+    after, _ = apply_delta(state, delta, {'m1': 'msg:1'}, '2026-12-23')
+    assert (after.hang_muc[0].ma, after.hang_muc[0].trang_thai) == ('OPP1', 'hoan_thanh')
+    delta = StateDelta.model_validate({'tasks': [{'title': 'Bàn giao', 'code': 'BG-1', 'source': ['m1']}]})
+    after, _ = apply_delta(state, delta, {'m1': 'msg:1'}, '2026-12-23')
+    assert after.hang_muc[1].ma == 'BG-1' and after.hang_muc[1].ma_viec is None
+
+
+async def test_the_migration_makes_the_tables_of_the_models():
+    from sqlalchemy import inspect
+    from open_webui.internal.db import get_async_db_context
+
+    async with get_async_db_context() as db:
+        made = await db.run_sync(lambda s: {
+            t: {c['name'] for c in inspect(s.connection()).get_columns(t)} for t in ('tracker_work_code', 'tracker_timesheet')})
+    for model in (codes.WorkCode, timesheet.TimesheetEntry):
+        assert made[model.__tablename__] == {c.name for c in model.__table__.columns}

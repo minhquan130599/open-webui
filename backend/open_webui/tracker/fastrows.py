@@ -23,7 +23,7 @@ import logging
 from typing import Awaitable, Callable, Optional
 
 from open_webui.tracker.config import TRACKER_FAST_ROWS_PER_CALL
-from open_webui.tracker.schema import normalize_key
+from open_webui.tracker.schema import clean_code, normalize_key
 
 log = logging.getLogger(__name__)
 
@@ -56,7 +56,8 @@ Một số dòng phía sau:
   công ty được giao làm), phoi_hop (người / đơn vị phối hợp, hỗ trợ), lien_he (người liên hệ, đầu mối phía khách hàng /
   đối tác, thường đi kèm số điện thoại, email, Zalo), duyet (người duyệt, người yêu cầu, người giao), han (hạn phải
   xong), ngay_khac (ngày bắt đầu, ngày gửi, ngày cập nhật, ngày sinh), trang_thai (trạng thái), tien_do (phần trăm /
-  mức hoàn thành của chính việc), ghi_chu (ghi chú, tình trạng, bước tiếp theo, kết quả, mô tả chi tiết), ma (mã, STT),
+  mức hoàn thành của chính việc), ghi_chu (ghi chú, tình trạng, bước tiếp theo, kết quả, mô tả chi tiết), ma_viec (mã riêng của
+  từng việc, mỗi việc một mã; không phải STT, mã dự án, mã khách hàng hay mã cơ hội), ma (mã khác, STT),
   khac (cột khác hoặc không chắc). Bảng có thể không có dòng tiêu đề: xét cả nội dung các ô. Không chắc thì ghi khac.
 Trả về đúng một JSON: {{{doc_key}"dong_du_lieu_dau": 2, "cot": {{"A": "ma", "B": "ten_viec"}}, "ly_do": "một câu"}}"""
 
@@ -361,7 +362,7 @@ def _join_rows(tasks: list[dict], joined: dict, body: list, roles: dict, named: 
     def same_work(n: int) -> tuple:
         row = cells.get(n) or []
         return (normalize_key(named.get(n) or ''),
-                *(tuple(normalize_key(c) for c in _cells(row, roles, kind)) for kind in ('han', 'doi_tuong', 'ma')))
+                *(tuple(normalize_key(c) for c in _cells(row, roles, kind)) for kind in ('han', 'doi_tuong', 'ma', 'ma_viec')))
 
     by_row = {t['dong']: t for t in tasks}
     groups: dict[str, list[int]] = {}
@@ -380,7 +381,7 @@ def _join_rows(tasks: list[dict], joined: dict, body: list, roles: dict, named: 
             first['cac_dong'] = [*first['cac_dong'], number]
             first['phu_trach'] = list(dict.fromkeys([*first['phu_trach'], *other['phu_trach']]))
             first['chi_tiet'] = list(dict.fromkeys([*first['chi_tiet'], *other['chi_tiet']]))[:JOINED_DETAILS]
-            for field in ('han', 'tien_do', 'vuong_mac', 'ma'):
+            for field in ('han', 'tien_do', 'vuong_mac', 'ma', 'ma_viec'):
                 if first.get(field) in (None, '') and other.get(field) not in (None, ''):
                     first[field] = other[field]
             dropped.add(number)
@@ -658,9 +659,11 @@ async def _read_sheet(
         if not status:
             status = (('hoan_thanh' if progress >= 100 else 'dang_lam' if progress > 0 else 'chua_bat_dau')
                       if progress is not None else 'chua_bat_dau')
-        codes = _cells(row, roles, 'ma')
+        own_codes = _cells(row, roles, 'ma_viec')
+        codes = own_codes or _cells(row, roles, 'ma')
         tasks.append({
             'sheet': sheet, 'dong': number, 'cac_dong': [], 'ma': ' '.join(codes[0].split())[:80] if codes else None,
+            'ma_viec': clean_code(own_codes[0]) if own_codes else None,
             'ten': title, 'chi_tiet': [d for d in details if d][:8],
             'phu_trach': owners, 'doi_nhom': [], 'chua_khop': [], 'han': due, 'trang_thai': status, 'tien_do': progress,
             'trang_thai_tu_tep': written,

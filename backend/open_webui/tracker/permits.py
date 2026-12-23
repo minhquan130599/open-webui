@@ -34,14 +34,15 @@ GROUPS = {
     'trang_thai': ('trang_thai', 'tien_do', 'hoan_thanh_luc'),
     'han': ('han', 'han_gio'),
     'vuong_mac': ('vuong_mac',),
+    'ma': ('ma',),
 }
 # The values people see of each group: a change of only the others (an account linked to a name, the team label)
 # is not a change anyone asked for.
 VISIBLE = {'ten': ('ten',), 'phu_trach': ('phu_trach',), 'trang_thai': ('trang_thai', 'tien_do'), 'han': ('han', 'han_gio'),
-           'vuong_mac': ('vuong_mac',)}
+           'vuong_mac': ('vuong_mac',), 'ma': ('ma',)}
 # The keys of WorkItem.bang_chung / moc that say where each group's values came from.
 EVIDENCE = {'ten': ('ten',), 'phu_trach': ('phu_trach',), 'trang_thai': ('trang_thai', 'tien_do'), 'han': ('han',),
-            'vuong_mac': ('vuong_mac',)}
+            'vuong_mac': ('vuong_mac',), 'ma': ('ma',)}
 # The fields of a change by hand (edits.set_fields) each group is applied with.
 EDIT_FIELDS = {
     'ten': ('ten',),
@@ -49,9 +50,10 @@ EDIT_FIELDS = {
     'trang_thai': ('trang_thai', 'tien_do'),
     'han': ('han', 'han_gio'),
     'vuong_mac': ('vuong_mac',),
+    'ma': ('ma',),
 }
 WHAT = {'ten': 'đổi tên', 'phu_trach': 'đổi người phụ trách', 'trang_thai': 'đổi trạng thái / tiến độ',
-        'han': 'đổi hạn', 'vuong_mac': 'đổi vướng mắc'}
+        'han': 'đổi hạn', 'vuong_mac': 'đổi vướng mắc', 'ma': 'gắn mã việc'}
 
 
 @dataclass

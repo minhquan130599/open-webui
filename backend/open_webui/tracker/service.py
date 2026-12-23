@@ -301,6 +301,7 @@ def _candidate(entry: dict, result: dict) -> dict:
         'trang_thai': entry.get('trang_thai') if entry.get('trang_thai_tu_tep', True) else None,
         'tien_do': entry.get('tien_do'),
         'vuong_mac': entry.get('vuong_mac'),
+        'ma': entry.get('ma_viec'),
         'chi_tiet': [str(d) for d in entry.get('chi_tiet') or [] if str(d).strip()],
         'trich': quote if normalize_key(quote) != normalize_key(entry.get('ten') or '') else '',
         'verified': bool(entry.get('xac_minh', True)),
@@ -967,7 +968,7 @@ def _closed_as_relations(delta, archive, open_items=()) -> None:
             # đóng").
             ten=change.ten or closed_name or 'việc đã đóng', viec_cu=change.id, quan_he=change.quan_he or 'cung_viec',
             han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai, tien_do=change.tien_do,
-            vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho,
+            vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho, ma=change.ma,
         ))
     delta.cap_nhat = kept
 
@@ -1193,7 +1194,7 @@ def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict, keep_unnamed: 
                     ten=change.ten, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai,
                     tien_do=change.tien_do,
                     vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho,
-                    phu_trach=change.phu_trach or [],
+                    phu_trach=change.phu_trach or [], ma=change.ma,
                 )
             )
             counts['id_la_viec_moi'] = counts.get('id_la_viec_moi', 0) + 1
@@ -1247,7 +1248,7 @@ def _fold_change(new, change) -> None:
         new.de_nghi_huy = change.ly_do_huy or ''
     elif change.trang_thai:
         new.trang_thai = WorkItem._status(change.trang_thai)
-    for field in ('tien_do', 'han', 'han_gio', 'ket_qua', 'tiep_theo', 'dau_ra'):
+    for field in ('tien_do', 'han', 'han_gio', 'ket_qua', 'tiep_theo', 'dau_ra', 'ma'):
         if getattr(change, field) is not None:
             setattr(new, field, getattr(change, field))
     if change.vuong_mac:
@@ -1347,6 +1348,7 @@ def _pending_entry(new, group: list[PromptMessage], today: str) -> dict:
         tien_do=new.tien_do,
         han=new.han,
         vuong_mac=new.vuong_mac,
+        ma=new.ma,
         chua_giao=True,
         tao_luc=today,
         cap_nhat_luc=today,
@@ -1605,9 +1607,9 @@ def _merged_into(answers: list, merged: set[str], seen: set[str]) -> dict[str, s
     return {}
 
 
-async def _gate_only(channel, row, loaded_at: int, outside: tuple) -> tuple[dict, set[str], dict, list]:
+async def _gate_only(channel, row, loaded_at: int, outside: tuple) -> tuple[dict, dict[str, str], dict, list]:
     """A run with no new message after items were added outside the messages: only the gate for those items.
-    Returns (state to store, ids merged away, batch record, waiting entries)."""
+    Returns (state to store, {merged away: kept}, batch record, waiting entries)."""
     from open_webui.tracker import edits as edits_log
 
     state = load_state(row.state)
@@ -1639,7 +1641,7 @@ async def _gate_only(channel, row, loaded_at: int, outside: tuple) -> tuple[dict
             **({'tra_loi_model': _clip_answers(answers)} if answers else {}),
         },
     }
-    return {**state.model_dump(), 'schema_version': SCHEMA_VERSION}, set(merged), record, waiting
+    return {**state.model_dump(), 'schema_version': SCHEMA_VERSION}, merged, record, waiting
 
 
 async def process_channel(channel_id: str, lease_id: str) -> None:
@@ -1794,7 +1796,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         }
         candidates = edited + reread_messages + late + batch
         if not candidates and not deletions and not vanished and not extractions:
-            stored, merged, record, waiting = None, set(), None, []
+            stored, merged, record, waiting = None, {}, None, []
             current = load_state(row.state) if row.state else None
             outside = await _added_outside(channel_id, current.ra_trung_den) if current else (set(), set(), {})
             today_now = format_time(time.time_ns(), TZ)[:10]
@@ -1811,7 +1813,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 item=record if merged or waiting else None,
                 retry_after_ns=retry_after_ns,
                 reread_done=reread_done,
-                merged_away=merged,
+                merged_away=set(merged),
+                merges=merged,
                 pending=waiting or None,
                 loaded_at=loaded_at if stored else None,
             )
@@ -1857,6 +1860,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         seen_contents: dict = {}  # file contents matched in this run: a copy sent again is not asked about again
         file_tasks: list[dict] = []
         merged_away, summaries = set(), []
+        merged_into: dict[str, str] = {}  # item merged away -> item kept, for the work codes (tracker.codes)
         ctx = await assign.build_context(channel)
         people, config = ctx.people, ctx.config
         members = sorted({assign.display_name(p.name) for p in people if p.name})
@@ -2109,6 +2113,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 if refused:
                     counts['cho_quyen'] = counts.get('cho_quyen', 0) + len(refused)
             merged_away |= merged
+            merged_into.update({source: m.vao for m in delta.gop for source in m.tu if source in merged})
             file_drops += _quoted_drops(delta, [m.content or '' for m in group], counts)
             if delta.tom_tat_lo:
                 summaries.append(delta.tom_tat_lo)
@@ -2218,7 +2223,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         }
         # The last part of a rebuild: the edits made by hand are applied again when it is swapped in; those whose work
         # the sources and the name no longer find are looked for by the model first (outside the row lock).
-        edits_found = None
+        edits_found = codes_found = None
         if rebuilding and not await Trackers.get_new_messages(channel_id, watermark, 1):
             from open_webui.tracker import edits as edits_log
 
@@ -2226,6 +2231,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 edits_found = await edits_log.match_unmatched(channel.name, channel_id, stored, row.archive)
             except llm.TrackerLLMError as error:
                 log.warning('Tracker: edits of %s not matched by the model: %s', channel_id, error)
+            try:
+                from open_webui.tracker import codes
+
+                codes_found = await codes.match_lost(channel.name, channel_id, stored, row.archive)
+            except Exception:  # those codes wait for a manager, with the minutes recorded on them
+                log.exception('Tracker: work codes of %s not matched by the model', channel_id)
         stored_ok = await Trackers.complete(
             channel_id,
             lease_id,
@@ -2242,6 +2253,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             promoted=promoted,
             loaded_at=loaded_at,
             edits_found=edits_found,
+            merges={**merged_into, **merges_to_log},
+            codes_found=codes_found,
         )
         if stored_ok:
             await claims_log.read_by_tracker([m.id for m in candidates])

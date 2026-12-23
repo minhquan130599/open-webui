@@ -34,7 +34,7 @@ from open_webui.tracker.config import (
     TRACKER_TABLE_SEGMENT_CHARS,
     TRACKER_TABLE_SEGMENT_ROWS,
 )
-from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, normalize_key
+from open_webui.tracker.schema import STATUSES, WorkItem, _clean_date, clean_code, code_key, normalize_key
 
 log = logging.getLogger(__name__)
 
@@ -598,6 +598,8 @@ kỳ, dự án) áp dụng cho các dòng, và dòng nào là việc. Mỗi dòn
   người duyệt, ghi chú chung, phản hồi chỉ khen hoặc nhận xét không đòi hỏi gì, dòng không có nội dung việc).
 - Mặc định mỗi dòng là MỘT việc; chỉ tách nhiều việc khi dòng giao các phần cho người khác nhau hoặc ghi hạn khác nhau.
 - "ma": giá trị ô mã / ID của dòng nếu bảng có cột mã riêng cho từng dòng (chép đúng), không có thì null.
+- "ma_viec": chỉ khi mã đó là mã riêng của chính việc (mỗi việc một mã), không phải STT, mã dự án, mã khách hàng hay mã
+  cơ hội; không có thì null.
 - "ten": tóm tắt CHÍNH việc / chỉ tiêu của dòng tối đa 15 từ, bắt đầu bằng động từ, giữ tên đơn vị, khách hàng, sản
   phẩm, viết cùng ngôn ngữ với dòng. Ô chỉ ghi tên dự án / khách hàng (lặp lại ở nhiều dòng, mỗi tuần / đợt một dòng)
   thì tên lấy việc cụ thể ở ô nội dung, KPI, kết quả của chính dòng đó, kèm tên ngắn của dự án / khách hàng; các dòng
@@ -632,7 +634,8 @@ kỳ, dự án) áp dụng cho các dòng, và dòng nào là việc. Mỗi dòn
 Trả về đúng một JSON:
 {{"sheet_khong_doc": [{{"sheet": "...", "ly_do": "..."}}],
  "khong_phai_viec": [{{"sheet": "...", "dong": [12, 13]}}],
- "viec": [{{"sheet": "...", "dong": 19, "cac_dong": [], "ma": "... hoặc null", "ten": "...", "chi_tiet": ["..."],
+ "viec": [{{"sheet": "...", "dong": 19, "cac_dong": [], "ma": "... hoặc null", "ma_viec": "... hoặc null", "ten": "...",
+           "chi_tiet": ["..."],
            "phu_trach": ["..."], "nhom": ["..."], "phoi_hop": ["..."], "han_goc": "... hoặc null", "han": "YYYY-MM-DD hoặc null",
            "trang_thai": "... hoặc null", "tien_do": số hoặc null, "tien_do_goc": "... hoặc null",
            "hoan_thanh_goc": "... hoặc null", "hoan_thanh_luc": "YYYY-MM-DD hoặc null", "vuong_mac": "... hoặc null"}}],
@@ -739,11 +742,12 @@ Mỗi cột (theo chữ cái) chứa gì? Chọn một: ten_viec (tên / nội d
 giao làm), phoi_hop (người / đơn vị phối hợp, hỗ trợ), lien_he (người liên hệ, đầu mối phía khách hàng / đối tác, thường
 đi kèm số điện thoại, email, Zalo), duyet (người duyệt, người yêu cầu, người giao), han (hạn phải xong), ngay_khac (ngày
 bắt đầu, ngày gửi, ngày cập nhật, ngày sinh), trang_thai (trạng thái), tien_do (phần trăm / mức hoàn thành của chính
-việc), ghi_chu (ghi chú, tình trạng, bước tiếp theo, kết quả), ma (mã, STT), khac (cột khác hoặc không chắc).
+việc), ghi_chu (ghi chú, tình trạng, bước tiếp theo, kết quả), ma_viec (mã riêng của từng việc, mỗi việc một mã; không
+phải STT, mã dự án, mã khách hàng hay mã cơ hội), ma (mã khác, STT), khac (cột khác hoặc không chắc).
 Bảng có thể không có dòng tiêu đề: xét cả nội dung các ô. Không chắc thì ghi khac.
 Trả về đúng một JSON: {{"cot": {{"A": "ma", "B": "ten_viec"}}, "ly_do": "một câu"}}"""
 ROLES = ('ten_viec', 'phu_trach', 'phoi_hop', 'lien_he', 'duyet', 'han', 'ngay_khac', 'trang_thai', 'tien_do', 'ghi_chu',
-         'ma', 'khac', 'doi_tuong', 'vuong_mac')
+         'ma', 'ma_viec', 'khac', 'doi_tuong', 'vuong_mac')
 ROLES_SAMPLE_ROWS = 12
 
 
@@ -1511,12 +1515,14 @@ def _checked_task(
             if progress is not None else 'chua_bat_dau'
         )
     code = ' '.join(str(raw.get('ma') or '').split())[:80]
+    own_code = clean_code(raw.get('ma_viec'))
     details = [' '.join(str(d).split())[:300] for d in raw.get('chi_tiet') or [] if str(d).strip()][:MAX_DETAILS]
     helpers = support_of({**raw, 'phoi_hop': [h for h in raw.get('phoi_hop') or [] if _written_in(' '.join(str(h).split()), folded)]})
     if helpers:
         details.append(helpers)
     return {
         'sheet': sheet_name, 'dong': number, 'cac_dong': rows[1:], 'ma': code if code and _written_in(code, folded) else None,
+        'ma_viec': own_code if own_code and code_key(own_code) in ''.join(source.split()).casefold() else None,
         'ten': title,
         'chi_tiet': details,
         'phu_trach': owners, 'doi_nhom': teams, 'chua_khop': unmatched, 'han': due, 'trang_thai': status, 'tien_do': progress,
@@ -1557,7 +1563,7 @@ def _items_from(tasks: list[dict], gaps: list[dict], report: dict) -> list[dict]
             'han': task['han'], 'trang_thai': task['trang_thai'], 'tien_do': task['tien_do'],
             'trang_thai_tu_tep': task.get('trang_thai_tu_tep', True),
             'hoan_thanh_luc': task['hoan_thanh_luc'], 'vuong_mac': task['vuong_mac'], 'chua_giao': not task['phu_trach'],
-            'trich_dan': task['trich_dan'], 'dong': task['dong'], 'khoa': f'{base}#{index_of[base]}', 'xac_minh': True,
+            'ma_viec': task.get('ma_viec'), 'trich_dan': task['trich_dan'], 'dong': task['dong'], 'khoa': f'{base}#{index_of[base]}', 'xac_minh': True,
         })
         report['tasks'] += 1
         task['khoa_goc'] = base

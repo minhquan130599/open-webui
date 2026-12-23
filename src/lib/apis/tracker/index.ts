@@ -17,6 +17,9 @@ export type TrackerWorkItem = {
 	ben_ngoai?: string[]; // owners outside the company (a customer, a partner)
 	doi_nhom?: string[]; // owners that are a team nobody is declared for yet ("AM", "SOC")
 	nguon: string[];
+	ma?: string | null; // the code people gave the work, as written (several items may share a project's code)
+	ma_viec?: string | null; // the code the work goes by, given by people or by K9
+	ma_cu?: string[]; // codes it had before: still found
 	tao_luc?: string | null; // YYYY-MM-DD
 	cap_nhat_luc?: string | null;
 	hoan_thanh_luc?: string | null;
@@ -73,6 +76,8 @@ export type TrackerState = {
 	edit_level?: EditLevel;
 	can_edit?: boolean;
 	can_set_level?: boolean;
+	// Item id -> its work code (the id time is recorded on) and the minutes recorded in all.
+	codes?: Record<string, { id: string; phut: number; ma_nhom: string | null }>;
 };
 
 export type EditLevel = 'admin' | 'quan_ly' | 'thanh_vien' | 'moi_nguoi';
@@ -103,6 +108,7 @@ export type TrackerItemFields = {
 	trang_thai?: TrackerWorkItem['trang_thai'];
 	tien_do?: number | null;
 	vuong_mac?: string | null;
+	ma?: string;
 	phu_trach_ids?: string[];
 };
 
@@ -438,3 +444,92 @@ export const assignTrackerItem = async (
 
 export const deleteChannelAlias = async (token: string, channelId: string, name: string) =>
 	request(token, `${channelPath(channelId)}/aliases/${encodeURIComponent(name)}`, 'DELETE');
+
+// One piece of work in the register of codes: it keeps its code and its recorded time whatever happens to the item.
+export type WorkCode = {
+	id: string;
+	channel_id: string;
+	ma: string;
+	goc: 'nguoi_dung' | 'k9'; // given by people | by K9
+	ma_khac: string[]; // other codes that lead to it
+	ma_nhom: string | null; // a code several items share
+	item_id: string | null;
+	// open | waiting for approval | closed | cancelled | deleted | not matched to an item (after a new summary)
+	tinh_trang: 'mo' | 'cho_duyet' | 'dong' | 'huy' | 'xoa' | 'chua_gan';
+	ten: string;
+	han: string | null;
+	trang_thai: string | null;
+	phut: number; // minutes recorded in all
+};
+
+export type TimeEntry = {
+	id: string;
+	channel_id: string;
+	code_id: string;
+	user_id: string;
+	ngay: string; // YYYY-MM-DD
+	phut: number;
+	ghi_chu: string;
+	nguoi_nhap: string; // who recorded it (a manager may record for a member)
+	da_sua: boolean;
+};
+
+export type Timesheet = {
+	start: string;
+	end: string;
+	today: string;
+	user_id: string;
+	codes: WorkCode[];
+	entries: TimeEntry[];
+	// One project's timesheet
+	channel_id?: string;
+	can_manage?: boolean;
+	project_code?: string | null;
+	members?: { id: string; name: string }[];
+	former?: { id: string; name: string }[];
+	// The viewer's own, in every project
+	channels?: { id: string; name: string }[];
+};
+
+const period = (start?: string, end?: string) =>
+	start && end ? `?start=${encodeURIComponent(start)}&end=${encodeURIComponent(end)}` : '';
+
+// The current week when no period is given. Managers get everyone's entries, a member their own.
+export const getTimesheet = async (
+	token: string,
+	channelId: string,
+	start?: string,
+	end?: string
+): Promise<Timesheet> => request(token, `${channelPath(channelId)}/timesheet${period(start, end)}`);
+
+export const getMyTimesheet = async (
+	token: string,
+	start?: string,
+	end?: string
+): Promise<Timesheet> => request(token, `/timesheet/mine${period(start, end)}`);
+
+export const addTimeEntry = async (
+	token: string,
+	channelId: string,
+	entry: { code_id: string; ngay: string; phut: number; ghi_chu?: string; user_id?: string }
+): Promise<TimeEntry> => request(token, `${channelPath(channelId)}/timesheet`, 'POST', entry);
+
+export const editTimeEntry = async (
+	token: string,
+	channelId: string,
+	entryId: string,
+	fields: { code_id?: string; ngay?: string; phut?: number; ghi_chu?: string }
+): Promise<TimeEntry> =>
+	request(token, `${channelPath(channelId)}/timesheet/${encodeURIComponent(entryId)}`, 'PUT', fields);
+
+export const deleteTimeEntry = async (token: string, channelId: string, entryId: string) =>
+	request(token, `${channelPath(channelId)}/timesheet/${encodeURIComponent(entryId)}`, 'DELETE');
+
+// A manager says which open item a code that lost its work is.
+export const bindWorkCode = async (token: string, channelId: string, codeId: string, itemId: string) =>
+	request(token, `${channelPath(channelId)}/codes/${encodeURIComponent(codeId)}/bind`, 'POST', {
+		item_id: itemId
+	});
+
+export const setProjectCode = async (token: string, channelId: string, ma: string | null) =>
+	request(token, `${channelPath(channelId)}/project-code`, 'POST', { ma });

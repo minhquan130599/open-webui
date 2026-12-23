@@ -34,6 +34,7 @@
 	];
 
 	let ten = item?.ten ?? '';
+	let ma = item?.ma_viec ?? '';
 	let han = item?.han ?? '';
 	let hanGio = item?.han_gio ?? '';
 	let trangThai: TrackerWorkItem['trang_thai'] = item?.trang_thai ?? 'chua_bat_dau';
@@ -63,6 +64,7 @@
 		const fields: TrackerItemFields = {};
 		const progress = tienDo === '' ? null : Number(tienDo);
 		if (!reportOnly && ten.trim() !== (item?.ten ?? '')) fields.ten = ten.trim();
+		if (!reportOnly && ma.trim() !== (item?.ma_viec ?? '')) fields.ma = ma.trim();
 		if ((han || null) !== (item?.han ?? null)) fields.han = han || null;
 		if ((hanGio || null) !== (item?.han_gio ?? null)) fields.han_gio = hanGio || null;
 		if (trangThai !== (item?.trang_thai ?? 'chua_bat_dau')) fields.trang_thai = trangThai;
@@ -133,6 +135,16 @@
 		<label class="flex flex-col gap-1 text-xs text-gray-500">
 			{$i18n.t('Name')}
 			<input class={input} bind:value={ten} disabled={reportOnly} maxlength="300" />
+		</label>
+		<label class="flex flex-col gap-1 text-xs text-gray-500">
+			{$i18n.t('Work code')}
+			<input
+				class={input}
+				bind:value={ma}
+				disabled={reportOnly}
+				maxlength="80"
+				placeholder={$i18n.t('Leave empty for K9 to give one')}
+			/>
 		</label>
 		<div class="grid grid-cols-2 gap-2">
 			<label class="flex flex-col gap-1 text-xs text-gray-500">

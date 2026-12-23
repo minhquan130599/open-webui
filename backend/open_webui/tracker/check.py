@@ -187,6 +187,10 @@ def _item_identity(item, sources: list, shown: set) -> str:
 
     tz = get_tz(TRACKER_TIMEZONE)
     lines = [f'Việc đang có: {item.ten}']
+    if item.ma_viec:
+        from open_webui.tracker.schema import codes_text
+
+        lines.append(f'  · {codes_text(item)}')
     lines += [f'  · {d}' for d in (item.chi_tiet or [])[:DETAIL_LINES]]
     if item.vuong_mac:
         lines.append(f'  · vướng mắc: {item.vuong_mac}')
@@ -451,6 +455,19 @@ def _progress_written(entry, readable: dict, counts: dict) -> None:
         counts['tien_do_khong_co_trong_tin'] = counts.get('tien_do_khong_co_trong_tin', 0) + 1
 
 
+def _code_written(entry, readable: dict, counts: dict) -> None:
+    """A work code is kept only when it is written, as it is, in the source messages (case and spaces aside)."""
+    if not getattr(entry, 'ma', None):
+        return
+    from open_webui.tracker.schema import code_key
+
+    refs = [r for r in entry.nguon if r in readable] or list(readable)
+    text = ''.join('\n'.join([readable[r].content or '', *readable[r].attachments]) for r in refs)
+    if code_key(entry.ma) not in ''.join(text.split()).casefold():
+        entry.ma = None
+        counts['ma_khong_co_trong_tin'] = counts.get('ma_khong_co_trong_tin', 0) + 1
+
+
 def _done_written(quote, refs: list[str], readable: dict) -> bool:
     """The sentence the check copied as saying the work is done is in the source messages (accents, case and punctuation
     aside): a "done" no message states is not kept, as a percentage no message writes is not (_progress_written)."""
@@ -632,7 +649,8 @@ def _first_time(entry, readable: dict):
     return min(times) if times else None
 
 
-JOINED_VALUES = ('han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'giao_cho', 'ket_qua', 'tiep_theo', 'dau_ra')
+JOINED_VALUES = ('han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'giao_cho', 'ket_qua', 'tiep_theo', 'dau_ra',
+                 'ma')
 
 
 def _join_same_new(news: list, same_new: dict, dropped: set, readable: dict) -> set:
@@ -711,6 +729,7 @@ def verify_delta(delta, readable: dict, counts: dict) -> None:
     with a sentence of its own choosing (the next day's plan, a line pasted back from the assistant) was the main
     cause of done work left open (S1 audit, 12/12/2026)."""
     for entry in [*delta.hang_muc_moi, *delta.cap_nhat]:
+        _code_written(entry, readable, counts)
         if entry.trang_thai and WorkItem._status(entry.trang_thai) == 'hoan_thanh':
             entry.tien_do = None  # set to 100 when the status is applied
             continue
@@ -737,6 +756,7 @@ async def check_delta(
     whether the message is about that work (a message from before the closing then changes nothing)."""
     for entry in [*delta.hang_muc_moi, *delta.cap_nhat]:
         _progress_written(entry, readable, counts)
+        _code_written(entry, readable, counts)
     todo = []
     on_closed = []  # (new, closed item) the update model says are the closed work itself
     for new in delta.hang_muc_moi:
@@ -760,6 +780,7 @@ async def check_delta(
             new = NewItem(
                 ten=change.ten, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai,
                 tien_do=change.tien_do, vuong_mac=change.vuong_mac, nguon=list(change.nguon), giao_cho=change.giao_cho,
+                ma=change.ma,
             )
             delta.hang_muc_moi.append(new)
             todo.append((new, None))
@@ -1035,6 +1056,7 @@ async def check_delta(
             ten=entry.ten, han=entry.han, han_gio=entry.han_gio, trang_thai=entry.trang_thai, tien_do=entry.tien_do,
             vuong_mac=entry.vuong_mac, nguon=list(entry.nguon), giao_cho=entry.giao_cho,
             ket_qua=entry.ket_qua, tiep_theo=entry.tiep_theo, dau_ra=entry.dau_ra, phoi_hop=list(entry.phoi_hop),
+            ma=entry.ma,
         ))
         counts['kiem_tra_tach_viec_moi'] = counts.get('kiem_tra_tach_viec_moi', 0) + 1
 
