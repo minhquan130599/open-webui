@@ -1387,10 +1387,18 @@
 									{:else if !item.han && !isDone(item)}
 										<span class="text-[0.6875rem] text-gray-400">{$i18n.t('No due date')}</span>
 									{/if}
+									{#if item.id}
+										<button
+											type="button"
+											class="ml-auto whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
+											title={$i18n.t('Progress and time of this work')}
+											on:click={() => (detailFor = item.id)}>{$i18n.t('View details')}</button
+										>
+									{/if}
 									{#if tracker?.codes?.[item.id]}
 										<button
 											type="button"
-											class="ml-auto flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] tabular-nums hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-white"
+											class="flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] tabular-nums hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-white"
 											title={$i18n.t('Log time')}
 											on:click={() => (logFor = item)}
 											><svg

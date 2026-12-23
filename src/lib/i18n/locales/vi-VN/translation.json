@@ -5294,6 +5294,7 @@
 	"Server default ({{level}})": "Mặc định máy chủ ({{level}})",
 	"Timesheets of all projects": "Bảng giờ mọi dự án",
 	"Read everyone's recorded time in every project, even without being in the channel, for the monthly timekeeping. Shows work names, hours and notes, not messages.": "Xem giờ đã ghi của mọi người ở mọi dự án, kể cả khi không ở trong kênh, để tổng hợp chấm công cuối tháng. Chỉ thấy tên việc, số giờ và ghi chú, không thấy tin nhắn.",
+	"View details": "Xem chi tiết",
 	"Progress and time of this work": "Tiến độ và giờ của việc này",
 	"Update status": "Cập nhật trạng thái",
 	"Tracker: how it is going": "Tiến độ: tình trạng",

@@ -227,6 +227,12 @@
 										title={code.ten}
 										on:click={() => openWork(code)}>{code.ten}</button
 									>
+									<button
+										type="button"
+										class="text-[0.6875rem] text-blue-600 hover:underline dark:text-blue-400"
+										title={$i18n.t('Progress and time of this work')}
+										on:click={() => openWork(code)}>{$i18n.t('View details')}</button
+									>
 								{:else}
 									<div class="line-clamp-2 text-gray-800 dark:text-gray-200" title={code.ten}>
 										{code.ten}
@@ -242,7 +248,7 @@
 								<td class="px-0 py-0.5 text-center">
 									<button
 										type="button"
-										class="h-8 w-full rounded-md text-[0.6875rem] tabular-nums transition enabled:hover:bg-gray-100 dark:enabled:hover:bg-gray-800 {byDay[
+										class="h-8 w-full whitespace-nowrap rounded-md text-[0.6875rem] tracking-tight tabular-nums transition enabled:hover:bg-gray-100 dark:enabled:hover:bg-gray-800 {byDay[
 											i
 										]
 											? 'font-medium text-gray-900 dark:text-gray-100'
@@ -269,7 +275,7 @@
 							>{$i18n.t('Total')}</td
 						>
 						{#each dayTotals as minutes, i (days[i])}
-							<td class="text-center text-[0.6875rem] tabular-nums"
+							<td class="whitespace-nowrap text-center text-[0.625rem] tracking-tight tabular-nums"
 								>{minutes ? duration(minutes) : ''}</td
 							>
 						{/each}
