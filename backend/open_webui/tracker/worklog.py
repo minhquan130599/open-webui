@@ -16,7 +16,7 @@ from sqlalchemy import select
 from open_webui.internal.db import get_async_db_context
 from open_webui.models.messages import Message
 from open_webui.tracker.models import TrackerItem, Trackers
-from open_webui.tracker.schema import MAX_SOURCES, ProjectState, WorkItem
+from open_webui.tracker.schema import MAX_SOURCES, ProjectState, WorkItem, normalize_key
 
 FIELDS = ('ten', 'trang_thai', 'tien_do', 'han', 'vuong_mac', 'phu_trach')
 RUN_KEY = 'thay_doi_viec'
@@ -145,11 +145,40 @@ async def _messages(channel_id: str, sources: list[str]) -> dict[str, Message]:
         return {f'msg:{m.id}': m for m in rows}
 
 
+def _made_again(runs: list[tuple[int, int, dict]], ref: dict) -> set[str]:
+    """The ids a merged item has now: a rebuild makes it again under a new one. Found as when the merge is made again
+    (edits._locate_strict): the same name and a shared source."""
+    name, sources = normalize_key(ref.get('ten') or ''), set(_kept(ref.get('nguon') or []))
+    return {c['id'] for _, _, c in runs if c.get('moi') and name and sources & set(c.get('nguon') or [])
+            and normalize_key((c.get('sau') or {}).get('ten') or '') == name}
+
+
+def _told_once(steps: list[dict], log: list[dict]) -> list[dict]:
+    """Work is made once. Written down again (a message of the channel and a request to the assistant for the same work)
+    and merged, by the system, the later step says so ('trung') with only the values it said otherwise, and the
+    system's merge has no step of its own. Both are in the log for good, so every rebuild would tell them again."""
+    made, now, again = False, {}, set()
+    for step in steps:
+        if step['tao'] and made:
+            step['tao'], step['trung'] = False, True
+            step['thay_doi'] = [c for c in step['thay_doi'] if now.get(c['truong']) != c['sau']]
+            again.add(step['id'])
+        made = made or step['tao']
+        now.update({c['truong']: c['sau'] for c in step['thay_doi']})
+    told = set()
+    for edit in log:
+        if edit.get('action') == 'gop' and edit.get('via') == 'tracker':
+            both = [edit.get('item_ref') or {}, (edit.get('fields') or {}).get('vao_ref') or {}]
+            if again & {s for ref in both for s in ref.get('nguon') or []}:
+                told.add(edit['id'])
+    return [s for s in steps if s['id'] not in told]
+
+
 async def story(channel_id: str, item: WorkItem, work: ProjectState) -> dict:
     """The item from its first message to now: {'buoc': the steps, oldest first, 'gia_tri': {field: {'buoc': the step
     its value of now comes from, 'ngay'}}}. A step is a message of the channel ('tin', with its text, its files and the
     table rows read), a change by hand ('sua'), or a change whose source is not known ('khac'), with what it changed
-    ('thay_doi': [{truong, truoc, sau}]; 'tao': the work was made there)."""
+    ('thay_doi': [{truong, truoc, sau}]; 'tao': the work was made there; 'trung': written down again there, _told_once)."""
     from open_webui.models.files import Files
     from open_webui.tracker import edits, media, team
     from open_webui.tracker.config import TRACKER_TIMEZONE
@@ -158,20 +187,22 @@ async def story(channel_id: str, item: WorkItem, work: ProjectState) -> dict:
 
     zone = get_tz(TRACKER_TIMEZONE)
     runs, log = await _runs(channel_id), await edits.history(channel_id, limit=5000)
-    lines = await timeline(channel_id, item, work, runs=runs, log=log)
-
     # The item, and what was merged into it, by a run or by an edit, however many times over.
     joined: dict[str, set[str]] = {}
     for _, _, change in runs:
         joined.setdefault(change['id'], set()).update(change.get('gop') or [])
     for edit in log:
         if edit.get('action') == 'gop' and edit.get('item_id'):
-            joined.setdefault((edit.get('fields') or {}).get('vao'), set()).add(edit['item_id'])
+            fields = edit.get('fields') or {}
+            gone = {edit['item_id'], *_made_again(runs, edit.get('item_ref') or {})}
+            for kept in {fields.get('vao'), *_made_again(runs, fields.get('vao_ref') or {})}:
+                joined.setdefault(kept, set()).update(gone)
     ids, todo = {item.id}, [item.id]
     while todo:
         new = joined.get(todo.pop(), set()) - ids
         ids |= new
         todo += new
+    lines = await timeline(channel_id, item, work, runs=runs, log=log, ids=ids)
 
     known: list[str] = []
     orders = [_kept(item.nguon), *(_kept(v) for v in item.bang_chung.values())]
@@ -240,7 +271,19 @@ async def story(channel_id: str, item: WorkItem, work: ProjectState) -> dict:
                 first = [s for s in steps.values() if s['loai'] == 'tin' and s['ngay'] == line['ngay']]
             (min(first, key=lambda s: s['luc']) if first else step(line))['tao'] = True
 
+    # What was merged into it and is gone from the list was made from its own messages.
+    for _, _, change in runs:
+        read = [steps[s] for s in change.get('nguon') or [] if s in steps]
+        if change['id'] == item.id or change['id'] not in ids or not change.get('moi') or not read:
+            continue
+        at = min(read, key=lambda s: s['luc'])
+        at['tao'] = True
+        told = {c['truong'] for c in at['thay_doi']}
+        at['thay_doi'] += [{'truong': f, 'truoc': None, 'sau': v} for f, v in (change.get('sau') or {}).items()
+                           if f != 'ten' and f not in told and v is not None]
+
     ordered = sorted(steps.values(), key=lambda s: (s['ngay'] or '', s['loai'] == 'khac' and not s['tao'], s['luc']))
+    ordered = _told_once(ordered, log)
     values = {}
     for field in FIELDS:
         if field == 'ten' or _value(item, field) is None:
@@ -255,9 +298,9 @@ async def story(channel_id: str, item: WorkItem, work: ProjectState) -> dict:
 
 
 async def timeline(channel_id: str, item: WorkItem, work: ProjectState, runs: Optional[list] = None,
-                   log: Optional[list[dict]] = None) -> list[dict]:
-    """The item's changes, oldest first: [{ngay, loai: 'tao' | 'doi' | 'sua' | 'ghi_nhan', truoc, sau, nguoi, qua,
-    noi_dung}]. 'ghi_nhan': a value it has now whose change was not kept."""
+                   log: Optional[list[dict]] = None, ids: Optional[set[str]] = None) -> list[dict]:
+    """The item's changes (ids: its own and those of the items merged into it), oldest first:
+    [{ngay, loai: 'tao' | 'doi' | 'sua' | 'ghi_nhan', truoc, sau, nguoi, qua, noi_dung}]. 'ghi_nhan': a value it has now whose change was not kept."""
     from open_webui.tracker import edits
     from open_webui.tracker.config import TRACKER_TIMEZONE
     from open_webui.tracker.prompts import format_time, get_tz
@@ -287,9 +330,10 @@ async def timeline(channel_id: str, item: WorkItem, work: ProjectState, runs: Op
     # applied again.
     for edit in log if log is not None else await edits.history(channel_id, limit=5000):
         fields = edit.get('fields') or {}
-        merged_here = edit.get('action') == 'gop' and fields.get('vao') == item.id
-        about = None if merged_here else edits.locate(work, edit)
-        if not merged_here and (about is None or about.id != item.id):
+        merged_here = edit.get('action') == 'gop' and fields.get('vao') in (ids or {item.id})
+        ours = merged_here or edit.get('item_id') in (ids or ())
+        about = None if ours else edits.locate(work, edit)
+        if not ours and (about is None or about.id != item.id):
             continue
         action = edit.get('action')
         lines.append({

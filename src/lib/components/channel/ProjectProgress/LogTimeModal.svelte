@@ -261,6 +261,9 @@
 											? ': '
 											: ''}</span
 									>{/if}{entry.ghi_chu}
+								{#if entry.tep}<div class="truncate text-[0.6875rem] text-gray-500" title={entry.tep}>
+										{$i18n.t('From {{file}}', { file: entry.tep })}
+									</div>{/if}
 							</span>
 							{#if sheet?.can_manage || entry.user_id === sheet?.user_id}
 								<button

@@ -44,6 +44,12 @@ log = logging.getLogger(__name__)
 # the rows of one work written once per person, the object label of a file); the version diff and the row memory keep
 # the reading of a large channel to minutes.
 EXTRACT_VERSION = 39
+# Text documents and images only (DOC_PROMPT, timelog), so spreadsheets are not read again for it. 2: the work's own code
+# and the hours people spent.
+DOC_VERSION = 2
+# What is read of a spreadsheet besides its work (timelog): a change here reads the file again, but the answers about its
+# work are those stored under EXTRACT_VERSION. 1: hours people spent, codes written with the name.
+TABLE_VERSION = 1
 SEGMENT_CHARS = TRACKER_DOC_SEGMENT_CHARS
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
@@ -66,6 +72,7 @@ IMAGE_TEXT_PROMPT = (
 )
 
 ITEM_FORMAT = """{{"hang_muc": [{{"ten": "tên việc ngắn gọn, đủ nghĩa",
+  "ma_viec": "mã riêng của chính việc, chép đúng như trong văn bản, hoặc null",
   "phu_trach": ["tên người hoặc đơn vị ĐƯỢC GIAO làm, bỏ danh xưng và mô tả kèm theo (vd 'anh Việt system onsite' -> 'Việt')"],
   "phoi_hop": ["người / bộ phận chỉ phối hợp, hỗ trợ việc, không phải người được giao"],
   "han": "YYYY-MM-DD hoặc null",
@@ -92,6 +99,10 @@ văn bản nêu rõ. "phu_trach" là người được giao làm việc; ngườ
 góp ý, khách hàng, đầu mối phía khách, người duyệt không phải người phụ trách: người phối hợp ghi vào "phoi_hop". Tài
 liệu là kế hoạch của một người (tiêu đề, đầu trang hoặc tên file ghi tên người đó) mà dòng không ghi riêng người được
 giao thì để "phu_trach" rỗng: hệ thống hỏi xem kế hoạch là của ai.
+"ma_viec": mã riêng của chính việc, kể cả khi viết liền trước tên việc trong cùng ô ("ABC24-359: Cập nhật tài liệu" thì mã là
+"ABC24-359"); mã dự án, mã khách hàng, mã hợp đồng, mã của việc cha hay số thứ tự không phải mã việc: không có thì null.
+Bảng chấm công / ghi giờ (mỗi dòng là một ngày hay một lần làm của một người): các dòng cùng một mã việc là MỘT việc, tên lấy
+theo tên việc ghi cạnh mã; nội dung làm từng ngày không phải việc riêng, ngày làm không phải hạn.
 Dòng [trang N] đánh dấu trang bắt đầu. Trả về đúng một JSON:
 """ + ITEM_FORMAT + """
 Không suy diễn thông tin không có trong văn bản: thiếu thì để null hoặc []. Không có gì thì trả về các danh sách rỗng."""
@@ -283,6 +294,7 @@ def _clean_item(raw: dict) -> Optional[dict]:
     data['han_goc'] = str(raw.get('han_goc') or '').strip()[:60] or None
     data['tien_do_goc'] = str(raw.get('tien_do_goc') or '').strip()[:60] or None
     data['chi_tiet'] = [str(d).strip()[:300] for d in raw.get('chi_tiet') or [] if str(d).strip()][:3]
+    data['ma_viec'] = clean_code(raw.get('ma_viec'))
     helpers = support_of(raw)
     if helpers:
         data['chi_tiet'].append(helpers)
@@ -320,6 +332,8 @@ def check_against_text(item: dict, text: str) -> dict[str, int]:
     if item.get('tien_do') is not None and not _written_in(item.get('tien_do_goc'), folded):
         item['tien_do'] = None
         removed['tien_do'] += 1
+    if item.get('ma_viec') and code_key(item['ma_viec']) not in ''.join(text.split()).casefold():
+        item['ma_viec'] = None
     item.pop('han_goc', None)
     item.pop('tien_do_goc', None)
     return removed
@@ -350,7 +364,7 @@ async def same_tasks(pairs: list[tuple[str, str]]) -> set[int]:
 
 def _described(item: dict) -> str:
     """The name with its details: two tasks of the same name for different contracts / places differ here."""
-    details = '; '.join(item.get('chi_tiet') or [])
+    details = '; '.join([*([f'mã {item["ma_viec"]}'] if item.get('ma_viec') else []), *(item.get('chi_tiet') or [])])
     return f'{item["ten"]} ({details})' if details else item['ten']
 
 
@@ -368,7 +382,8 @@ async def dedupe_items(items: list[dict]) -> list[dict]:
             continue
         alike = None if item.get('khoa') else next(
             (k for k in kept if not k.get('khoa') and (
-                normalize_key(item['ten']) == normalize_key(k['ten']) or similarity(item['ten'], k['ten']) >= 0.6)),
+                normalize_key(item['ten']) == normalize_key(k['ten']) or similarity(item['ten'], k['ten']) >= 0.6
+                or (item.get('ma_viec') and code_key(item['ma_viec']) == code_key(k.get('ma_viec'))))),
             None,
         )
         kept.append(item)
@@ -384,7 +399,7 @@ async def dedupe_items(items: list[dict]) -> list[dict]:
 
 
 def _fill(twin: dict, item: dict) -> None:
-    for field in ('phu_trach', 'han', 'tien_do', 'vuong_mac', 'trang'):
+    for field in ('phu_trach', 'han', 'tien_do', 'vuong_mac', 'trang', 'ma_viec'):
         if not twin.get(field) and item.get(field):
             twin[field] = item[field]
 

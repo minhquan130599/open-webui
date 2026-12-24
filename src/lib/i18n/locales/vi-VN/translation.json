@@ -5308,6 +5308,9 @@
 	"View details": "Xem chi tiết",
 	"Progress and time of this work": "Tiến độ và giờ của việc này",
 	"Update status": "Cập nhật trạng thái",
+	"automatic": "tự động",
+	"Same work added again, merged": "Thêm trùng, đã gộp",
+	"From {{file}}": "Từ {{file}}",
 	"Work created": "Tạo việc",
 	"No time recorded yet.": "Chưa ghi giờ.",
 	"You see your own entries; the total is everyone's.": "Bạn chỉ thấy các dòng của mình; tổng là của cả nhóm."

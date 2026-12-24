@@ -35,6 +35,7 @@ class TimesheetEntry(Base):
     ghi_chu = Column(Text, nullable=True)
     nguoi_nhap = Column(Text, nullable=False)
     lich_su = Column(JSON, nullable=True)
+    nguon = Column(JSON, nullable=True)  # read from a file (put_lines): {msg, file_id, tep, luc, code_id, ngay, phut, ghi_chu}
     deleted_at = Column(BigInteger, nullable=True)
     created_at = Column(BigInteger, nullable=False)
     updated_at = Column(BigInteger, nullable=False)
@@ -49,7 +50,7 @@ class TimesheetEntry(Base):
 def _dump(row: TimesheetEntry) -> dict:
     return {'id': row.id, 'channel_id': row.channel_id, 'code_id': row.code_id, 'user_id': row.user_id, 'ngay': row.ngay,
             'phut': row.phut, 'ghi_chu': row.ghi_chu or '', 'nguoi_nhap': row.nguoi_nhap,
-            'da_sua': bool(row.lich_su), 'created_at': row.created_at, 'updated_at': row.updated_at}
+            'da_sua': bool(row.lich_su), 'tep': (row.nguon or {}).get('tep'), 'created_at': row.created_at, 'updated_at': row.updated_at}
 
 
 def check_day(value) -> str:
@@ -135,6 +136,121 @@ async def remove(entry_id: str, *, by: str) -> bool:
         row.deleted_at = row.updated_at = now
         await db.commit()
         return True
+
+
+async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dict[str, str], *, by: str, source: dict,
+                    lost: frozenset = frozenset()) -> dict:
+    """Record one person's lines of a file (tracker.timelog): [{code_id, ngay, phut, ghi_chu}]; source: {msg, file_id,
+    tep, luc: when it was sent}. roots: {code: the code it leads to}. lost: codes whose work was not found again.
+
+    A line there already is not recorded again: the same person, day, work and minutes, recorded by hand or read from a
+    file (as that file gave it, whatever was changed by hand since). The same note with other minutes is the line
+    corrected: a newer file changes it, unless people changed it. A line deleted by hand stays deleted until a file sent
+    after that has it. A line of this very file, or of a work not found again after a rebuild, that is now read on
+    another work is moved there instead of being recorded again. Returns {'ghi', 'sua', 'co_roi', 'lech', 'phut': minutes added, 'loi': [why not]}."""
+    from open_webui.tracker.schema import normalize_key
+
+    now, sent = time.time_ns(), source.get('luc') or 0
+    out = {'ghi': 0, 'sua': 0, 'co_roi': 0, 'lech': 0, 'phut': 0, 'loi': []}
+    async with get_async_db_context() as db:
+        rows = (await db.execute(select(TimesheetEntry).where(
+            TimesheetEntry.channel_id == channel_id, TimesheetEntry.user_id == user_id
+        ).order_by(TimesheetEntry.created_at))).scalars().all()
+        there: dict[tuple, list] = {}
+        for row in rows:
+            told = row.nguon or {}
+            if row.deleted_at and (not told or row.deleted_at < sent):
+                continue
+            as_read = {k: told.get(k, getattr(row, k)) for k in ('code_id', 'ngay', 'phut', 'ghi_chu')}
+            key = (roots.get(as_read['code_id'], as_read['code_id']), as_read['ngay'])
+            there.setdefault(key, []).append((row, as_read))
+
+        def take(line: dict, same) -> Optional[TimesheetEntry]:
+            found = there.get((line['code_id'], line['ngay'])) or []
+            hit = next((pair for pair in found if same(pair[1])), None)
+            if hit:
+                found.remove(hit)
+            return hit[0] if hit else None
+
+        left = []
+        for line in lines:
+            line = {**line, 'ghi_chu': (line.get('ghi_chu') or '').strip()[:MAX_NOTE] or None}
+            row = take(line, lambda r: r['phut'] == line['phut'] and normalize_key(r['ghi_chu'] or '') == normalize_key(line['ghi_chu'] or ''))
+            if row is None:
+                left.append(line)
+            else:
+                out['co_roi'] += 1
+                if row.nguon and (row.nguon.get('luc') or 0) < sent:
+                    row.nguon = {**row.nguon, **source}  # its latest file: deleting the older message leaves it
+        unmoved = []
+        for line in left:
+            same = next(((key, pair) for key, found in there.items() if key[1] == line['ngay'] for pair in found
+                         if pair[0].nguon and pair[1]['phut'] == line['phut']
+                         and normalize_key(pair[1]['ghi_chu'] or '') == normalize_key(line['ghi_chu'] or '')
+                         and (pair[0].nguon.get('file_id') == source.get('file_id') or key[0] in lost)), None)
+            if same is None:
+                unmoved.append(line)
+                continue
+            key, pair = same
+            there[key].remove(pair)
+            out['co_roi'] += 1
+            if not pair[0].lich_su:  # people did not say where it goes
+                pair[0].code_id, pair[0].updated_at = line['code_id'], now
+                pair[0].nguon = {**pair[0].nguon, 'code_id': line['code_id']}
+        left, rest = unmoved, []
+        for line in left:  # the note read a little differently (a picture, then its spreadsheet)
+            row = take(line, lambda r: r['phut'] == line['phut'])
+            if row is None:
+                rest.append(line)
+            else:
+                out['co_roi'] += 1
+                if row.nguon and (row.nguon.get('luc') or 0) < sent:
+                    row.nguon = {**row.nguon, **source}
+        for line in rest:
+            told = {**source, **{k: line[k] for k in ('code_id', 'ngay', 'phut', 'ghi_chu')}}
+            row = take(line, lambda r: r['ghi_chu'] and normalize_key(r['ghi_chu']) == normalize_key(line['ghi_chu'] or ''))
+            try:
+                if row is not None and (row.nguon or {}).get('luc', 0) > sent:
+                    out['co_roi'] += 1  # an older version of the file, read again
+                elif row is not None and (row.lich_su or row.deleted_at or not row.nguon):
+                    out['lech'] += 1
+                elif row is not None:
+                    await _check_total(db, user_id, line['ngay'], line['phut'], but=row.id)
+                    out['phut'] += line['phut'] - row.phut
+                    row.phut, row.nguon, row.updated_at = line['phut'], told, now
+                    out['sua'] += 1
+                else:
+                    day = check_day(line['ngay'])
+                    await _check_total(db, user_id, day, check_minutes(line['phut']))
+                    db.add(TimesheetEntry(id=str(uuid.uuid4()), channel_id=channel_id, code_id=line['code_id'], user_id=user_id,
+                                          ngay=day, phut=line['phut'], ghi_chu=line['ghi_chu'], nguoi_nhap=by, nguon=told,
+                                          created_at=now, updated_at=now))
+                    out['ghi'] += 1
+                    out['phut'] += line['phut']
+                await db.flush()
+            except TimesheetError as error:
+                out['loi'].append(str(error))
+        await db.commit()
+    return out
+
+
+async def withdraw_deleted(channel_id: str) -> int:
+    """Lines read from the file of a message deleted since go too, but those people changed."""
+    from open_webui.tracker.models import Trackers
+
+    now, gone = time.time_ns(), 0
+    async with get_async_db_context() as db:
+        rows = (await db.execute(select(TimesheetEntry).where(
+            TimesheetEntry.channel_id == channel_id, TimesheetEntry.deleted_at.is_(None)))).scalars().all()
+        rows = [r for r in rows if (r.nguon or {}).get('msg') and not r.lich_su]
+        missing = await Trackers.missing_message_ids(channel_id, {r.nguon['msg'] for r in rows}) if rows else set()
+        for row in rows:
+            if row.nguon['msg'] in missing:
+                row.lich_su = [{'xoa': True, 'boi': 'tracker', 'luc': now}]
+                row.deleted_at = row.updated_at = now
+                gone += 1
+        await db.commit()
+    return gone
 
 
 async def listed(start: str, end: str, *, channel_id: Optional[str] = None, user_id: Optional[str] = None) -> list[dict]:

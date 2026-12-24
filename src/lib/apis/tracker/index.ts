@@ -472,6 +472,7 @@ export type TimeEntry = {
 	ghi_chu: string;
 	nguoi_nhap: string; // who recorded it (a manager may record for a member)
 	da_sua: boolean;
+	tep?: string | null; // the file the line was read from
 };
 
 export type Timesheet = {
@@ -518,8 +519,9 @@ export type WorkStep = {
 	ngay: string | null;
 	gio: string;
 	nguoi?: string | null;
-	qua?: string | null; // 'chat': asked of the assistant
+	qua?: string | null; // 'chat': asked of the assistant; 'tracker': by the system
 	tao: boolean; // the work was made here
+	trung?: boolean; // the same work written down again, and merged
 	thay_doi: { truong: WorkField; truoc: any; sau: any }[];
 	noi_dung: string;
 	con_nua?: boolean; // the message is longer

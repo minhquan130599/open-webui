@@ -37,7 +37,7 @@ from open_webui.tracker.prompts import (
     is_trivial,
     two_tier_items,
 )
-from open_webui.tracker import assign, channel_config, chat_edits, check, dedupe, worklog
+from open_webui.tracker import assign, channel_config, chat_edits, check, dedupe, timelog, worklog
 from open_webui.tracker.people import link_owners
 from open_webui.tracker.schema import (
     SCHEMA_VERSION,
@@ -1055,7 +1055,7 @@ async def _source_file_names(state) -> dict[str, str]:
 async def _file_rows(
     channel_name: str, message: PromptMessage, results: list[dict], state, ctx, sender_id: Optional[str],
     archive: list, marked: frozenset, channel_id: str = '', review: Optional[list] = None,
-    seen_contents: Optional[dict] = None,
+    seen_contents: Optional[dict] = None, hours: Optional[list] = None,
 ) -> tuple[list[str], list[dict]]:
     """The files of one message: what each is for, then which of its rows are tasks (filerows; the model decides,
     code makes the items from the file reading). Steps not deployed yet and unclear rows go to `review` (the
@@ -1082,6 +1082,10 @@ async def _file_rows(
             continue
         if content_id and seen_contents is not None and result.get('file_id'):
             seen_contents[content_id] = (result['file_id'], result.get('name') or 'tệp')
+        if hours is not None and (result.get('gio') or {}).get('dong') and result.get('file_id') not in marked:
+            context = await _file_context(channel_id, message) if channel_id and context is None else context
+            lines.append(await timelog.apply(await Channels.get_channel_by_id(channel_id), message, result, state, ctx,
+                                             sender_id, day, archive, review if review is not None else [], hours, context or ''))
         rows = _file_candidates([result], archive, message.created_at, marked)
         kept: set[str] = set()
         if TRACKER_RECONCILE and rows:
@@ -1155,7 +1159,7 @@ def _unchanged_rows(
     model), the ids of the items kept, and how many rows were closed or waiting. Only what the rows say is compared:
     what a changed or new row is stays the model's call."""
     from open_webui.tracker import filerows
-    from open_webui.tracker.schema import _add_sources
+    from open_webui.tracker.schema import _add_sources, set_code
 
     by_print: dict[str, object] = {}
     for item in state.hang_muc:
@@ -1168,6 +1172,7 @@ def _unchanged_rows(
     for row in rows:
         item = by_print.get(row.get('print') or '')
         if item is not None:
+            set_code(item, row.get('ma'), item.cap_nhat_luc or '', filerows._sources(row, message_id))  # read since
             item.nguon = _add_sources(item.nguon, filerows._sources(row, message_id))
             kept.add(item.id)
         elif row.get('print') and row['print'] in settled:
@@ -1818,6 +1823,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 pending=waiting or None,
                 loaded_at=loaded_at if stored else None,
             )
+            await timelog.record(channel)  # a rebuild may be swapped in here
             return
 
         old_state = load_state(row.state)
@@ -1859,6 +1865,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         files_done: set[str] = set()
         seen_contents: dict = {}  # file contents matched in this run: a copy sent again is not asked about again
         file_tasks: list[dict] = []
+        hours: list[dict] = []  # time read from the files, recorded once the run is stored (timelog.record)
         merged_away, summaries = set(), []
         seen_sources: dict[str, list[str]] = {}  # every source each item had during the run (worklog.note)
         merged_into: dict[str, str] = {}  # item merged away -> item kept, for the work codes (tracker.codes)
@@ -1904,7 +1911,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                     lines, records = await _file_rows(
                         channel.name, message, extractions[message.id], state, ctx,
                         original.user_id if original else None, row.archive or [], frozenset(skip_marks), channel_id,
-                        pending, seen_contents,
+                        pending, seen_contents, hours,
                     )
                     llm.note_time('chon_dong_tep', time.monotonic() - choosing)
                     # What was done with the file, for the update model (the items themselves are in the list).
@@ -2016,6 +2023,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             )
             for ref in unread:
                 message = readable[ref]
+                if any(h['msg'] == message.id for h in hours):
+                    continue  # a time sheet: its lines are its outcome
                 pending.append(PendingItem(
                     id=new_item_id(), ten=f'Tin nhắn chưa được ghi nhận: {_clip_text(message.content, 120)}',
                     chi_tiet=[f'Gửi bởi {message.user_name}; AI chưa ghi nhận việc nào từ tin này, hãy xem tin và thêm việc bằng tay nếu có.'],
@@ -2213,6 +2222,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 'deleted_ids': [d.get('id') for d in deletions] + sorted(v[4:] for v in vanished),
                 'attachments': [line for lines in attachments.values() for line in lines],
                 **({'file_tasks': file_tasks} if file_tasks else {}),
+                **({timelog.HOURS_KEY: hours} if hours else {}),
                 **({'giao_viec': counts} if counts else {}),
                 **({'viec_bi_go': retracted} if retracted else {}),
                 **({'tep_danh_dau': [m['ten'] for m in chat_marks.values()]} if chat_marks else {}),
@@ -2264,6 +2274,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         )
         if stored_ok:
             await claims_log.read_by_tracker([m.id for m in candidates])
+        if stored_ok:
+            await timelog.record(channel)
         if stored_ok and merges_to_log:
             from open_webui.tracker import edits as edits_log
 

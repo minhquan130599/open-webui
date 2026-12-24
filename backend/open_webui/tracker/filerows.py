@@ -980,7 +980,7 @@ def _item_from_row(
 ) -> WorkItem:
     name = _with_label(row['ten'], label)
     resolved = _row_owners(row, ctx, sender_id)
-    status = row.get('trang_thai') or 'chua_bat_dau'
+    status = row.get('trang_thai') or row.get('trang_thai_neu_moi') or 'chua_bat_dau'
     item = WorkItem(
         id=new_item_id(), ten=name, phu_trach=resolved.names, phu_trach_links=resolved.links, nhom=resolved.group,
         ben_ngoai=resolved.external, doi_nhom=resolved.teams, chua_giao=resolved.unassigned,

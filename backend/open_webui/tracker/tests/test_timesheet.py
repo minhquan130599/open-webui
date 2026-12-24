@@ -527,3 +527,67 @@ async def test_a_file_and_its_row_are_told_with_their_message(owner):
     step = next(s for s in told['buoc'] if s['loai'] == 'tin')
     assert step['tao'] and step['tep'] == [{'id': file_id, 'ten': 'KeHoach.xlsx', 'dong': [{'bang': 'Tuần 1', 'muc': '12'}]}]
     assert told['gia_tri']['han'] == {'buoc': f'msg:{message.id}', 'ngay': day}
+
+
+async def test_work_written_down_twice_and_merged_is_made_once(owner, monkeypatch, no_model):
+    """The same work from a message and from a request to the assistant, merged by the system: made once, now and after
+    every rebuild, whichever of the two was kept."""
+    for keep_first in (True, False):
+        channel = await _channel(owner)
+        await _post(channel.id, owner.id, 'thêm việc họp trao đổi comage, hạn 19/12')
+        first = new({'ten': 'Họp trao đổi comage', 'trang_thai': 'chua_bat_dau', 'han': '2026-12-19'})
+        await _run(channel.id, first, monkeypatch)
+        await edits.add_item(channel.id, {'ten': 'Họp trao đổi Comage', 'han': '2026-12-19'}, user=owner, via='chat',
+                             notify=False, confirmed_new=True)
+        items = await _items(channel.id)
+        pair = [items['Họp trao đổi comage'], items['Họp trao đổi Comage']]
+        kept, gone = pair if keep_first else pair[::-1]
+        await _post(channel.id, owner.id, 'hai việc này là một')
+        await _run(channel.id, {'gop': [{'vao': kept['id'], 'tu': [gone['id']], 'nguon': ['m1']}]}, monkeypatch)
+        await edits.log_merges(channel.id, {gone['id']: kept['id']}, {i['id']: WorkItem(**i) for i in pair})
+        for _ in range(3):
+            left = list((await _items(channel.id)).values())
+            assert len(left) == 1, [i['ten'] for i in left]
+            steps = (await router.get_work_item_history(channel.id, left[0]['id'], user=owner))['buoc']
+            assert [s['tao'] for s in steps].count(True) == 1 and steps[0]['tao'] and steps[0]['loai'] == 'tin'
+            again = [s for s in steps if s.get('trung')]
+            assert [s['qua'] for s in again] == ['chat'] and not any(c['truong'] == 'han' for c in again[0]['thay_doi'])
+            assert not [s for s in steps if s.get('qua') == 'tracker'], steps
+            await _rebuild(channel, first, monkeypatch)
+
+
+async def test_the_code_in_an_image_or_a_document_is_the_works_code(owner, monkeypatch):
+    """A picture of a time sheet: the code written with the work's name is its code; one the text does not have is
+    not, and the same code read in two lines is asked about."""
+    import json
+
+    from open_webui.tracker import extract, service
+
+    text = ('Mã dự án | Issue: Key and Summary | User | Working date | Effort\n'
+            'BHXH24015 | BHXH24015-359: Bổ sung và tinh chỉnh rules | Nhật | Nov 27, 2026 | 8\n'
+            'BHXH24015 | BHXH24015-359: Bổ sung và tinh chỉnh rules | Nhật | Nov 30, 2026 | 8')
+    asked = []
+
+    async def answer(messages, **kwargs):
+        prompt = messages[-1]['content']
+        asked.append(prompt)
+        if '"cung_viec"' in prompt:
+            return json.dumps({'cung_viec': [1]})
+        if '"hang_muc"' in prompt:
+            row = {'trang_thai': 'dang_lam', 'trich_dan': 'BHXH24015-359: Bổ sung và tinh chỉnh rules'}
+            return json.dumps({'tong_so_viec': 3, 'hang_muc': [
+                {**row, 'ten': 'Bổ sung và tinh chỉnh rules BHXH', 'ma_viec': 'BHXH24015-359'},
+                {**row, 'ten': 'Làm lab', 'ma_viec': 'bhxh24015-359'},
+                {**row, 'ten': 'Họp khách hàng', 'ma_viec': 'BHXH24015-999'}]})
+        return json.dumps({'loai': 'theo_doi'})
+
+    monkeypatch.setattr(llm, 'generate_text', answer)
+    items = (await extract.extract_document('anh.png', text, {}, '2026-12-01'))['items']
+    assert [(i['ten'], i['ma_viec']) for i in items] == [
+        ('Bổ sung và tinh chỉnh rules BHXH', 'BHXH24015-359'), ('Họp khách hàng', None)]
+    row = service._candidate(items[0], {'file_id': 'f1', 'name': 'anh.png'})
+    assert row['ma'] == 'BHXH24015-359'
+    # An item read before codes were read from pictures gets its code when the same picture comes again.
+    item = WorkItem(id='a1', ten=row['ten'], dong_tep=[row['print']], ma_viec='CV-001', cap_nhat_luc='2026-12-01')
+    rest, kept, _ = service._unchanged_rows([row], ProjectState(hang_muc=[item]), [], 'm1')
+    assert (rest, kept, item.ma) == ([], {'a1'}, 'BHXH24015-359')

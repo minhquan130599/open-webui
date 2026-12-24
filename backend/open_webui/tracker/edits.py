@@ -546,6 +546,16 @@ async def announce(channel_id: str, changes: list[dict], user) -> Optional[str]:
     changes = [e for e in changes if e]
     if not changes:
         return None
+    message_id = await post_notice(channel_id, notice_text(changes, user.name or ''), [e['id'] for e in changes], user)
+    if message_id:
+        for edit in changes:
+            await set_notice(edit['id'], message_id)
+    return message_id
+
+
+async def post_notice(channel_id: str, text: str, about: list[str], user) -> Optional[str]:
+    """A message of the tracker's own in the channel (meta.tracker_edit: about), in this person's name; None when the
+    channel turned notices off or it failed."""
     try:
         from open_webui.models.channels import Channels
         from open_webui.models.messages import MessageForm, Messages
@@ -556,14 +566,12 @@ async def announce(channel_id: str, changes: list[dict], user) -> Optional[str]:
         channel = await Channels.get_channel_by_id(channel_id)
         if channel is None:
             return None
-        form = MessageForm(content=notice_text(changes, user.name or ''), meta={'tracker_edit': [e['id'] for e in changes]})
+        form = MessageForm(content=text, meta={'tracker_edit': about})
         message = await Messages.insert_new_message(form, channel_id, user.id, event_actor=user, event_source='tracker')
         if message is None:
             return None
-        for edit in changes:
-            await set_notice(edit['id'], message.id)
     except Exception as error:
-        log.warning('Tracker: could not announce %d change(s) in %s: %s', len(changes), channel_id, error)
+        log.warning('Tracker: could not announce %d change(s) in %s: %s', len(about), channel_id, error)
         return None
     try:  # shown at once to the members who have the channel open
         from open_webui.models.users import UserNameResponse

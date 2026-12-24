@@ -270,7 +270,7 @@ def _today() -> str:
 
 async def _extract(file, name: str) -> dict:
     from open_webui.file_pipeline.settings import file_settings
-    from open_webui.tracker import extract
+    from open_webui.tracker import extract, timelog
     from open_webui.utils.file_structure import get_structure, is_spreadsheet
 
     concurrency = (await file_settings())['files.summary.concurrency']
@@ -279,11 +279,25 @@ async def _extract(file, name: str) -> dict:
 
         local = await asyncio.to_thread(Storage.get_file, file.path)
         sheets = await asyncio.to_thread(read_grid, local, file.filename, True)
+        # The sheets that are hours people spent are recorded as time (tracker.timelog); the others are read for work.
+        hours, columns, logs = await timelog.read_sheets(name, sheets, _today(), concurrency)
+        others = [s for s in sheets if s['name'] not in logs]
         # The model reads the file as it is; no stored table description is needed.
-        result = await extract.extract_table(name, sheets, _today(), concurrency)
-        return result
+        result = await extract.extract_table(name, others, _today(), concurrency)
+        timelog.put_codes(result, others, columns)
+        return {**result, 'gio': hours} if hours['dong'] else result
     content = (file.data or {}).get('content') or ''
-    return await extract.extract_document(name, content, get_structure(file), _today(), concurrency)
+    return await _read_text(name, content, get_structure(file), concurrency)
+
+
+async def _read_text(name: str, text: str, structure: dict, concurrency: int) -> dict:
+    """The text of a document or a picture: hours people spent (tracker.timelog), else work and decisions."""
+    from open_webui.tracker import extract, timelog
+
+    hours = await timelog.read_text(name, text, _today(), concurrency)
+    if hours and hours['dong']:
+        return {'kind': 'document', 'items': [], 'quyet_dinh': [], 'rui_ro': [], 'report': {}, 'gio': hours}
+    return await extract.extract_document(name, text, structure, _today(), concurrency)
 
 
 def _extraction_line(name: str, result: dict) -> str:
@@ -296,6 +310,8 @@ def _extraction_line(name: str, result: dict) -> str:
             + ': không tạo hạng mục từ nội dung tài liệu.'
         )
     items = result.get('items') or []
+    if (result.get('gio') or {}).get('dong') and not items:
+        return f'Bảng ghi giờ làm việc: {len(result["gio"]["dong"])} dòng.'
     skipped = report.get('sheets_skipped') or {}
     lines = [f'{len(items)} dòng việc đọc được từ tệp.' if items else 'Không đọc được dòng việc nào từ tệp.']
     if skipped:
@@ -316,7 +332,7 @@ async def _image_extraction(channel_id: str, file, name: str, content_hash: str)
     from open_webui.tracker import extract
     from open_webui.tracker.models import Trackers
 
-    cache_id = f'imgtasks:v{extract.EXTRACT_VERSION}:{content_hash}'
+    cache_id = f'imgtasks:v{extract.EXTRACT_VERSION}.{extract.DOC_VERSION}:{content_hash}'
     cached = await Trackers.get_cached_item(cache_id)
     if cached and (cached.data or {}).get('items') is not None:
         result = cached.data
@@ -334,7 +350,7 @@ async def _image_extraction(channel_id: str, file, name: str, content_hash: str)
                         ],
                     }
                 ],
-                max_tokens=3000,
+                max_tokens=6000,  # a page of a time sheet is ~3,000 tokens
                 purpose='tracker_extract',
             )
         except llm.TrackerLLMError:
@@ -347,7 +363,7 @@ async def _image_extraction(channel_id: str, file, name: str, content_hash: str)
             result = {'kind': 'image', 'items': [], 'quyet_dinh': [], 'rui_ro': [], 'report': {'text_chars': len(text)}}
         else:
             concurrency = (await file_settings())['files.summary.concurrency']
-            result = await extract.extract_document(name, text, {}, _today(), concurrency)
+            result = await _read_text(name, text, {}, concurrency)
             result = {**result, 'kind': 'image', 'report': {**result['report'], 'text_chars': len(text)}}
         result = {**result, 'file_id': file.id, 'name': name}
         await Trackers.put_cached_item(cache_id, channel_id, 'file_tasks', [file.id], _extraction_line(name, result), result)
@@ -372,7 +388,11 @@ async def _summarize_document_file(
     if not content.strip():
         return '(không trích được nội dung)', False, None
 
-    cache_id = f'tasks:v{extract.EXTRACT_VERSION}:{content_hash}:{len(content)}'
+    from open_webui.utils.file_structure import is_spreadsheet
+
+    table = bool(file.path) and is_spreadsheet(file.filename, (file.meta or {}).get('content_type'))
+    version = f'{extract.EXTRACT_VERSION}.t{extract.TABLE_VERSION}' if table else f'{extract.EXTRACT_VERSION}.{extract.DOC_VERSION}'
+    cache_id = f'tasks:v{version}:{content_hash}:{len(content)}'
     cached = await Trackers.get_cached_item(cache_id)
     # A spreadsheet an earlier reading found no work in (every sheet judged not a task list) is read once more with the
     # current reading: bd2-si-ent&sme's "Status or Office.xlsx" (a customer list with each customer's next step) was

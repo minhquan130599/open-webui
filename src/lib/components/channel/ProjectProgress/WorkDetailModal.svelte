@@ -294,7 +294,9 @@
 											<span class="text-gray-500 dark:text-gray-400"
 												>{step.qua === 'chat'
 													? $i18n.t('through the AI assistant')
-													: $i18n.t('edited by hand')}</span
+													: step.qua === 'tracker'
+														? $i18n.t('automatic')
+														: $i18n.t('edited by hand')}</span
 											>
 										{:else if step.loai === 'khac'}
 											<span class="text-gray-500 dark:text-gray-400"
@@ -308,12 +310,16 @@
 										{/if}
 									</div>
 
-									{#if step.tao || step.thay_doi.length}
+									{#if step.tao || step.trung || step.thay_doi.length}
 										<div class="mt-1 flex flex-wrap gap-1">
 											{#if step.tao}
 												<span
 													class="rounded-md bg-blue-50 px-1.5 py-0.5 text-[0.6875rem] font-medium text-blue-700 dark:bg-blue-950 dark:text-blue-300"
 													>{$i18n.t('Work created')}</span
+												>
+											{:else if step.trung}
+												<span class="{chip} text-gray-600 dark:text-gray-300"
+													>{$i18n.t('Same work added again, merged')}</span
 												>
 											{/if}
 											{#each step.thay_doi as change}
@@ -412,6 +418,11 @@
 										{data.names[entry.user_id] ?? $i18n.t('Former member')}
 										{#if entry.ghi_chu}
 											<div class="text-gray-500 dark:text-gray-400">{entry.ghi_chu}</div>
+										{/if}
+										{#if entry.tep}
+											<div class="truncate text-[0.6875rem] text-gray-500" title={entry.tep}>
+												{$i18n.t('From {{file}}', { file: entry.tep })}
+											</div>
 										{/if}
 										{#if mayChange(entry)}
 											<button

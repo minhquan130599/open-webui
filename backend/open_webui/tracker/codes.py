@@ -425,6 +425,14 @@ def describe(rows: list[WorkCode], state: Optional[dict], archive: Optional[list
     return out
 
 
+async def of_items(channel_id: str) -> dict[str, str]:
+    """{item id: the code row it is under}."""
+    async with get_async_db_context() as db:
+        rows = await _rows(db, channel_id)
+    by_id = {r.id: r for r in rows}
+    return {r.item_id: root(r, by_id).id for r in rows if r.item_id}
+
+
 async def register(channel_id: str) -> tuple[list[dict], dict[str, str]]:
     """(the codes as `describe` gives them, {code row id: the row it leads to}) of one channel."""
     from open_webui.tracker import timesheet
