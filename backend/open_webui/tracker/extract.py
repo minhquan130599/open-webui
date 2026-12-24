@@ -45,8 +45,9 @@ log = logging.getLogger(__name__)
 # the reading of a large channel to minutes.
 EXTRACT_VERSION = 39
 # Text documents and images only (DOC_PROMPT, timelog), so spreadsheets are not read again for it. 2: the work's own code
-# and the hours people spent. 3: the day work starts.
-DOC_VERSION = 3
+# and the hours people spent. 3: the day work starts. 4: the day of a one-day session (a survey schedule) is its deadline,
+# not its start.
+DOC_VERSION = 4
 # What is read of a spreadsheet besides its work (timelog): a change here reads the file again, but the answers about its
 # work are those stored under EXTRACT_VERSION. 1: hours people spent, codes written with the name. 2: the day
 # work starts (its column is read by prompts of its own: the answers about the rows of other sheets are still used).
@@ -108,6 +109,8 @@ Bảng chấm công / ghi giờ (mỗi dòng là một ngày hay một lần là
 theo tên việc ghi cạnh mã; nội dung làm từng ngày không phải việc riêng, ngày làm không phải hạn hay ngày bắt đầu.
 "bat_dau": ngày việc bắt đầu, chỉ khi văn bản nói rõ (cột ngày bắt đầu, "từ 01/12", ngày đầu của khoảng "01/12 - 19/12" mà
 ngày cuối là hạn); ngày của tài liệu, ngày giao, ngày cập nhật không phải ngày bắt đầu: không có thì null.
+Việc diễn ra trong một ngày hay một buổi đã hẹn (lịch khảo sát, lịch họp, lịch đào tạo: "Sáng 05/12: làm việc với Sở A", kể cả
+khi ngày ghi ở tiêu đề hay ô chung cho nhiều dòng) thì ngày đó là "han", chép vào "han_goc", còn "bat_dau" để null.
 Dòng [trang N] đánh dấu trang bắt đầu. Trả về đúng một JSON:
 """ + ITEM_FORMAT + """
 Không suy diễn thông tin không có trong văn bản: thiếu thì để null hoặc []. Không có gì thì trả về các danh sách rỗng."""
@@ -138,7 +141,8 @@ Lần đọc trước ước tính phần này có {expected} đầu việc như
 {items}
 
 Đọc lại từ đầu đến cuối và chỉ liệt kê các đầu việc CÒN THIẾU, không lặp lại việc đã có; "tong_so_viec" là tổng số đầu
-việc của cả phần sau khi đọc lại. Trả về đúng một JSON cùng định dạng:
+việc của cả phần sau khi đọc lại. Việc diễn ra trong một ngày hay một buổi đã hẹn (lịch khảo sát, lịch họp) thì ngày đó là
+"han", không phải "bat_dau". Trả về đúng một JSON cùng định dạng:
 """ + ITEM_FORMAT
 
 SAME_PROMPT = """Các cặp đầu việc dưới đây có tên gần giống nhau. Với mỗi cặp, cho biết có phải CÙNG MỘT việc không
