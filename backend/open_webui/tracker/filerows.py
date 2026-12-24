@@ -869,8 +869,8 @@ def apply_choices(
 
 
 def _add_row(item: WorkItem, row: dict, message_id: str, ctx, sender_id: Optional[str]) -> None:
-    """One more row of the same work (reconcile mode): owners joined, sources and details added, the later deadline
-    kept, and the work open while one of its rows is not done."""
+    """One more row of the same work (reconcile mode): owners joined, sources and details added, the earlier
+    start and the later deadline kept, and the work open while one of its rows is not done."""
     from open_webui.tracker.schema import _add_sources, _set_status
 
     if row.get('phu_trach') and ctx is not None:
@@ -887,6 +887,8 @@ def _add_row(item: WorkItem, row: dict, message_id: str, ctx, sender_id: Optiona
             item.chi_tiet = [*item.chi_tiet, detail][-DETAILS_KEPT:]
     if row.get('han') and (not item.han or row['han'] > item.han):
         item.han = row['han']
+    if row.get('bat_dau') and (not item.bat_dau or row['bat_dau'] < item.bat_dau):
+        item.bat_dau = row['bat_dau']
     status = row.get('trang_thai')
     if status and status != 'hoan_thanh' and item.trang_thai == 'hoan_thanh':
         _set_status(item, status, item.cap_nhat_luc or '')
@@ -984,7 +986,7 @@ def _item_from_row(
     item = WorkItem(
         id=new_item_id(), ten=name, phu_trach=resolved.names, phu_trach_links=resolved.links, nhom=resolved.group,
         ben_ngoai=resolved.external, doi_nhom=resolved.teams, chua_giao=resolved.unassigned,
-        trang_thai=status, tien_do=row.get('tien_do'), han=row.get('han'), vuong_mac=row.get('vuong_mac'),
+        trang_thai=status, tien_do=row.get('tien_do'), bat_dau=row.get('bat_dau'), han=row.get('han'), vuong_mac=row.get('vuong_mac'),
         chi_tiet=list(row.get('chi_tiet') or [])[:6], nguon=_sources(row, message_id),
         nhan=label if name != row['ten'] else '', ma=row.get('ma'),
         tao_luc=day, cap_nhat_luc=day, hoan_thanh_luc=day if status == 'hoan_thanh' else None,
@@ -1046,6 +1048,9 @@ def _update_from_row(
     if row.get('han') and (row.get('han_tu_tin') or fresh('han')):
         item.han = row['han']
         _mark(item, day if row.get('han_tu_tin') else as_of, 'han', sources=sources)
+    if row.get('bat_dau') and fresh('bat_dau'):
+        item.bat_dau = row['bat_dau']
+        _mark(item, as_of, 'bat_dau', sources=sources)
     if row.get('trang_thai') and fresh('trang_thai'):
         _set_status(item, row['trang_thai'], day)
         _mark(item, as_of, 'trang_thai', sources=sources)

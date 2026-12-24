@@ -202,3 +202,25 @@ def test_a_deadline_is_asked_with_the_other_dates_of_its_row():
     out = asyncio.run(fastrows.read_sheet('d.xlsx', 'KH', rows, 2, roles, ask, '2026-12-04', {}))
     assert '1. 2026-08-12 (ngày khác ghi cùng dòng: 04/12/2026)' in seen[0]
     assert out['tasks'][0]['han'] == '2026-12-08'
+
+
+def test_the_day_work_starts_is_read_from_its_column_or_from_a_span_of_days():
+    rows = [(1, ['Việc', 'Bắt đầu', 'Thời hạn']), (2, ['Lắp thiết bị', '01/12/2026', '19/12/2026']),
+            (3, ['Đào tạo', '', '05/12/2026 - 20/12/2026']), (4, ['Nghiệm thu', '', '2026-08-12'])]
+    roles = {'A': 'ten_viec', 'B': 'bat_dau', 'C': 'han'}
+    seen = []
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        if 'Các giá trị khác nhau' in prompt:
+            seen.append(prompt)
+            return {'han': {'1': '2026-12-19', '2': '2026-12-20', '3': '2026-12-08'}, 'bat_dau': {'4': '2026-12-01'},
+                    'tu_ngay': {'2': '2026-12-05'}}
+        return {'khong_phai_viec': []}
+
+    out = asyncio.run(fastrows.read_sheet('d.xlsx', 'KH bắt đầu', rows, 2, roles, ask, '2026-12-04', {}))
+    assert [(t['bat_dau'], t['han']) for t in out['tasks']] == [
+        ('2026-12-01', '2026-12-19'), ('2026-12-05', '2026-12-20'), (None, '2026-12-08')]
+    assert '1. 19/12/2026 (ngày khác ghi cùng dòng: 01/12/2026)' in seen[0]
+    # The same sheet again: what its values read as is remembered, the span too.
+    out = asyncio.run(fastrows.read_sheet('d.xlsx', 'KH bắt đầu', rows, 2, roles, ask, '2026-12-04', {}))
+    assert (out['tasks'][1]['bat_dau'], len(seen)) == ('2026-12-05', 1)

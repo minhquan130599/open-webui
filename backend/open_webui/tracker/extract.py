@@ -45,11 +45,12 @@ log = logging.getLogger(__name__)
 # the reading of a large channel to minutes.
 EXTRACT_VERSION = 39
 # Text documents and images only (DOC_PROMPT, timelog), so spreadsheets are not read again for it. 2: the work's own code
-# and the hours people spent.
-DOC_VERSION = 2
+# and the hours people spent. 3: the day work starts.
+DOC_VERSION = 3
 # What is read of a spreadsheet besides its work (timelog): a change here reads the file again, but the answers about its
-# work are those stored under EXTRACT_VERSION. 1: hours people spent, codes written with the name.
-TABLE_VERSION = 1
+# work are those stored under EXTRACT_VERSION. 1: hours people spent, codes written with the name. 2: the day
+# work starts (its column is read by prompts of its own: the answers about the rows of other sheets are still used).
+TABLE_VERSION = 2
 SEGMENT_CHARS = TRACKER_DOC_SEGMENT_CHARS
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
@@ -75,6 +76,8 @@ ITEM_FORMAT = """{{"hang_muc": [{{"ten": "tên việc ngắn gọn, đủ nghĩa
   "ma_viec": "mã riêng của chính việc, chép đúng như trong văn bản, hoặc null",
   "phu_trach": ["tên người hoặc đơn vị ĐƯỢC GIAO làm, bỏ danh xưng và mô tả kèm theo (vd 'anh Việt system onsite' -> 'Việt')"],
   "phoi_hop": ["người / bộ phận chỉ phối hợp, hỗ trợ việc, không phải người được giao"],
+  "bat_dau": "YYYY-MM-DD hoặc null",
+  "bat_dau_goc": "chép đúng chữ ghi ngày bắt đầu trong văn bản hoặc null",
   "han": "YYYY-MM-DD hoặc null",
   "han_goc": "chép đúng chữ ghi hạn trong văn bản hoặc null",
   "trang_thai": "chua_bat_dau|dang_lam|bi_chan|tam_dung|hoan_thanh", "tien_do": số phần trăm hoặc null,
@@ -102,7 +105,9 @@ giao thì để "phu_trach" rỗng: hệ thống hỏi xem kế hoạch là củ
 "ma_viec": mã riêng của chính việc, kể cả khi viết liền trước tên việc trong cùng ô ("ABC24-359: Cập nhật tài liệu" thì mã là
 "ABC24-359"); mã dự án, mã khách hàng, mã hợp đồng, mã của việc cha hay số thứ tự không phải mã việc: không có thì null.
 Bảng chấm công / ghi giờ (mỗi dòng là một ngày hay một lần làm của một người): các dòng cùng một mã việc là MỘT việc, tên lấy
-theo tên việc ghi cạnh mã; nội dung làm từng ngày không phải việc riêng, ngày làm không phải hạn.
+theo tên việc ghi cạnh mã; nội dung làm từng ngày không phải việc riêng, ngày làm không phải hạn hay ngày bắt đầu.
+"bat_dau": ngày việc bắt đầu, chỉ khi văn bản nói rõ (cột ngày bắt đầu, "từ 01/12", ngày đầu của khoảng "01/12 - 19/12" mà
+ngày cuối là hạn); ngày của tài liệu, ngày giao, ngày cập nhật không phải ngày bắt đầu: không có thì null.
 Dòng [trang N] đánh dấu trang bắt đầu. Trả về đúng một JSON:
 """ + ITEM_FORMAT + """
 Không suy diễn thông tin không có trong văn bản: thiếu thì để null hoặc []. Không có gì thì trả về các danh sách rỗng."""
@@ -288,9 +293,10 @@ def _fold(text: str) -> str:
 def _clean_item(raw: dict) -> Optional[dict]:
     if not isinstance(raw, dict) or not str(raw.get('ten') or '').strip():
         return None
-    item = WorkItem.model_validate({k: raw.get(k) for k in ('ten', 'phu_trach', 'trang_thai', 'tien_do', 'han', 'vuong_mac')})
-    data = item.model_dump(include={'ten', 'phu_trach', 'trang_thai', 'tien_do', 'han', 'vuong_mac'})
+    fields = ('ten', 'phu_trach', 'trang_thai', 'tien_do', 'bat_dau', 'han', 'vuong_mac')
+    data = WorkItem.model_validate({k: raw.get(k) for k in fields}).model_dump(include=set(fields))
     data['trich_dan'] = str(raw.get('trich_dan') or '').strip()[:QUOTE_CHARS]
+    data['bat_dau_goc'] = str(raw.get('bat_dau_goc') or '').strip()[:60] or None
     data['han_goc'] = str(raw.get('han_goc') or '').strip()[:60] or None
     data['tien_do_goc'] = str(raw.get('tien_do_goc') or '').strip()[:60] or None
     data['chi_tiet'] = [str(d).strip()[:300] for d in raw.get('chi_tiet') or [] if str(d).strip()][:3]
@@ -329,12 +335,15 @@ def check_against_text(item: dict, text: str) -> dict[str, int]:
         due, rejected = _checked_date(item['han'], item.get('han_goc'), folded)
         item['han'] = due
         removed['han'] += int(rejected or not due)
+    if item.get('bat_dau'):
+        item['bat_dau'], _ = _checked_date(item['bat_dau'], item.get('bat_dau_goc'), folded)
     if item.get('tien_do') is not None and not _written_in(item.get('tien_do_goc'), folded):
         item['tien_do'] = None
         removed['tien_do'] += 1
     if item.get('ma_viec') and code_key(item['ma_viec']) not in ''.join(text.split()).casefold():
         item['ma_viec'] = None
     item.pop('han_goc', None)
+    item.pop('bat_dau_goc', None)
     item.pop('tien_do_goc', None)
     return removed
 
@@ -399,7 +408,7 @@ async def dedupe_items(items: list[dict]) -> list[dict]:
 
 
 def _fill(twin: dict, item: dict) -> None:
-    for field in ('phu_trach', 'han', 'tien_do', 'vuong_mac', 'trang', 'ma_viec'):
+    for field in ('phu_trach', 'bat_dau', 'han', 'tien_do', 'vuong_mac', 'trang', 'ma_viec'):
         if not twin.get(field) and item.get(field):
             twin[field] = item[field]
 
@@ -635,7 +644,8 @@ kỳ, dự án) áp dụng cho các dòng, và dòng nào là việc. Mỗi dòn
 - "phoi_hop": người / team chỉ phối hợp, hỗ trợ (cột "người phối hợp", "bộ phận hỗ trợ"...), không phải người được giao;
   không đưa họ vào "phu_trach".
 - "han_goc": chép đúng chữ ghi hạn của việc; "han": ngày đó dạng YYYY-MM-DD. Hạn không phải một ngày ("Hàng tháng",
-  "Khi đóng dự án") thì "han" null và ghi vào chi tiết. Ngày bắt đầu không phải hạn. Excel có thể đã đảo ngày / tháng
+  "Khi đóng dự án") thì "han" null và ghi vào chi tiết. Ngày bắt đầu không phải hạn: chép vào "bat_dau_goc", ngày đó vào
+  "bat_dau", chỉ khi dòng ghi ngày bắt đầu của việc (khoảng "01/12 - 19/12" thì ngày đầu là bắt đầu, ngày cuối là hạn). Excel có thể đã đảo ngày / tháng
   (ô 2026-02-11 trong khi các ô khác là tháng 11): khi chắc chắn, ghi ngày đúng vào "han" và chép ô gốc vào "han_goc".
 - "trang_thai": chua_bat_dau | dang_lam | bi_chan | tam_dung | hoan_thanh theo ô trạng thái / tiến độ; không ghi thì
   null. "tien_do": số phần trăm 0-100 (ô 0.6 trong cột % là 60), "tien_do_goc": chép đúng ô đó.
@@ -652,6 +662,7 @@ Trả về đúng một JSON:
  "viec": [{{"sheet": "...", "dong": 19, "cac_dong": [], "ma": "... hoặc null", "ma_viec": "... hoặc null", "ten": "...",
            "chi_tiet": ["..."],
            "phu_trach": ["..."], "nhom": ["..."], "phoi_hop": ["..."], "han_goc": "... hoặc null", "han": "YYYY-MM-DD hoặc null",
+           "bat_dau_goc": "... hoặc null", "bat_dau": "YYYY-MM-DD hoặc null",
            "trang_thai": "... hoặc null", "tien_do": số hoặc null, "tien_do_goc": "... hoặc null",
            "hoan_thanh_goc": "... hoặc null", "hoan_thanh_luc": "YYYY-MM-DD hoặc null", "vuong_mac": "... hoặc null"}}],
  "de_xuat": [{{"sheet": "...", "dong": 19, "ten": "...", "yeu_cau": "..."}}]}}"""
@@ -755,13 +766,13 @@ Một số dòng việc của sheet:
 </dong>
 Mỗi cột (theo chữ cái) chứa gì? Chọn một: ten_viec (tên / nội dung việc), phu_trach (người hoặc nhóm trong công ty được
 giao làm), phoi_hop (người / đơn vị phối hợp, hỗ trợ), lien_he (người liên hệ, đầu mối phía khách hàng / đối tác, thường
-đi kèm số điện thoại, email, Zalo), duyet (người duyệt, người yêu cầu, người giao), han (hạn phải xong), ngay_khac (ngày
-bắt đầu, ngày gửi, ngày cập nhật, ngày sinh), trang_thai (trạng thái), tien_do (phần trăm / mức hoàn thành của chính
+đi kèm số điện thoại, email, Zalo), duyet (người duyệt, người yêu cầu, người giao), han (hạn phải xong), bat_dau (ngày
+việc bắt đầu), ngay_khac (ngày gửi, ngày cập nhật, ngày làm, ngày sinh), trang_thai (trạng thái), tien_do (phần trăm / mức hoàn thành của chính
 việc), ghi_chu (ghi chú, tình trạng, bước tiếp theo, kết quả), ma_viec (mã riêng của từng việc, mỗi việc một mã; không
 phải STT, mã dự án, mã khách hàng hay mã cơ hội), ma (mã khác, STT), khac (cột khác hoặc không chắc).
 Bảng có thể không có dòng tiêu đề: xét cả nội dung các ô. Không chắc thì ghi khac.
 Trả về đúng một JSON: {{"cot": {{"A": "ma", "B": "ten_viec"}}, "ly_do": "một câu"}}"""
-ROLES = ('ten_viec', 'phu_trach', 'phoi_hop', 'lien_he', 'duyet', 'han', 'ngay_khac', 'trang_thai', 'tien_do', 'ghi_chu',
+ROLES = ('ten_viec', 'phu_trach', 'phoi_hop', 'lien_he', 'duyet', 'han', 'bat_dau', 'ngay_khac', 'trang_thai', 'tien_do', 'ghi_chu',
          'ma', 'ma_viec', 'khac', 'doi_tuong', 'vuong_mac')
 ROLES_SAMPLE_ROWS = 12
 
@@ -897,10 +908,18 @@ def _year_near(date: Optional[str], written) -> Optional[str]:
         return date
 
 
+def _also_written(date: str, words: str) -> bool:
+    """The words give this date too, after their first one."""
+    from open_webui.file_pipeline.tables import parse_date
+
+    return any(parse_date(words[i:]) == date for i in range(1, len(words)) if words[i].isdigit() and not words[i - 1].isdigit())
+
+
 def _checked_date(iso, written, folded: str) -> tuple[Optional[str], bool]:
     """(date, rejected): a date the model read is kept only when the words it read it from are in the text; when
     those words are a plain date (30/11/2026, 2026-11-30) that date wins over the model's conversion, except the same
-    date with day and month exchanged (Excel turned the typed "2/11" into 11 February)."""
+    date with day and month exchanged (Excel turned the typed "2/11" into 11 February) and another date of the same
+    words (a span "01/12/2026 - 19/12/2026": its first day starts the work, its last is the deadline)."""
     from open_webui.file_pipeline.tables import parse_date
 
     if not iso and not written:
@@ -910,6 +929,8 @@ def _checked_date(iso, written, folded: str) -> tuple[Optional[str], bool]:
     plain = parse_date(str(written))
     read = _clean_date(iso)
     if plain and read and read != plain and read == f'{plain[:4]}-{plain[8:10]}-{plain[5:7]}':
+        return read, False
+    if plain and read and read != plain and _also_written(read, str(written)):
         return read, False
     date = plain or _year_near(read, written)
     return date, bool(iso) and not date
@@ -1239,6 +1260,8 @@ async def extract_table(name: str, sheets: list[dict], today: str, concurrency: 
                         report['roles_due_dropped'] = report.get('roles_due_dropped', 0) + 1
                         _note_rejected(report, sheet_name, task['dong'], 'han (không ở cột hạn)', task.get('han_goc') or task['han'])
                     task['han'] = due
+                if task.get('bat_dau'):  # its own column, or a cell giving a span of days
+                    task['bat_dau'], _ = _checked_date(task['bat_dau'], task.get('bat_dau_goc'), cells(task, ('bat_dau', 'han')))
                 if task['tien_do'] is not None and not _written_in(task.get('tien_do_goc'), cells(task, ('tien_do', 'trang_thai'))):
                     report['roles_progress_dropped'] = report.get('roles_progress_dropped', 0) + 1
                     _note_rejected(report, sheet_name, task['dong'], 'tien_do (không ở cột tiến độ)', task.get('tien_do_goc'))
@@ -1509,6 +1532,7 @@ def _checked_task(
     report['due_rejected'] += rejected
     if rejected:
         _note_rejected(report, sheet_name, number, 'han', raw.get('han_goc') or raw.get('han'))
+    start, _ = _checked_date(raw.get('bat_dau'), raw.get('bat_dau_goc'), folded)
     done, _ = _checked_date(raw.get('hoan_thanh_luc'), raw.get('hoan_thanh_goc'), folded)
     progress = None
     if raw.get('tien_do') is not None:
@@ -1540,12 +1564,13 @@ def _checked_task(
         'ma_viec': own_code if own_code and code_key(own_code) in ''.join(source.split()).casefold() else None,
         'ten': title,
         'chi_tiet': details,
-        'phu_trach': owners, 'doi_nhom': teams, 'chua_khop': unmatched, 'han': due, 'trang_thai': status, 'tien_do': progress,
+        'phu_trach': owners, 'doi_nhom': teams, 'chua_khop': unmatched, 'bat_dau': start, 'han': due,
+        'trang_thai': status, 'tien_do': progress,
         'hoan_thanh_luc': done if status == 'hoan_thanh' else None,
         'vuong_mac': ' '.join(str(raw.get('vuong_mac') or '').split())[:300] or None,
         'trich_dan': clip(source.replace('\n', ' | '), QUOTE_CHARS),
         # As written in the row, for the column check (column_roles); not stored with the item.
-        'han_goc': raw.get('han_goc'), 'tien_do_goc': raw.get('tien_do_goc'),
+        'bat_dau_goc': raw.get('bat_dau_goc'), 'han_goc': raw.get('han_goc'), 'tien_do_goc': raw.get('tien_do_goc'),
     }
 
 
@@ -1575,7 +1600,7 @@ def _items_from(tasks: list[dict], gaps: list[dict], report: dict) -> list[dict]
         output.append({
             'ten': task['ten'], 'chi_tiet': task['chi_tiet'], 'phu_trach': task['phu_trach'], 'doi_nhom': task['doi_nhom'],
             'ben_ngoai': task.get('ben_ngoai') or [],
-            'han': task['han'], 'trang_thai': task['trang_thai'], 'tien_do': task['tien_do'],
+            'bat_dau': task.get('bat_dau'), 'han': task['han'], 'trang_thai': task['trang_thai'], 'tien_do': task['tien_do'],
             'trang_thai_tu_tep': task.get('trang_thai_tu_tep', True),
             'hoan_thanh_luc': task['hoan_thanh_luc'], 'vuong_mac': task['vuong_mac'], 'chua_giao': not task['phu_trach'],
             'ma_viec': task.get('ma_viec'), 'trich_dan': task['trich_dan'], 'dong': task['dong'], 'khoa': f'{base}#{index_of[base]}', 'xac_minh': True,
@@ -1718,6 +1743,7 @@ def merge_into_state(
                 )
             if item.get('khoa') and (len(existing.ten) > TITLE_MAX or any(n.startswith('table:') for n in existing.nguon)):
                 existing.ten = title  # a row's item follows the row's current summary
+            existing.bat_dau = item.get('bat_dau') or existing.bat_dau
             existing.han = item['han'] or existing.han
             existing.phu_trach = item['phu_trach'] or existing.phu_trach
             existing.chua_giao = bool(item.get('chua_giao')) and not existing.phu_trach
@@ -1739,6 +1765,7 @@ def merge_into_state(
         new = WorkItem.model_validate(
             {
                 **{k: item[k] for k in ('phu_trach', 'trang_thai', 'tien_do', 'han', 'vuong_mac')},
+                'bat_dau': item.get('bat_dau'),
                 'ten': title,
                 'chi_tiet': details,
                 'chua_giao': bool(item.get('chua_giao')),
@@ -1788,6 +1815,8 @@ def item_line(item: dict) -> str:
         parts.append('phụ trách: ' + ', '.join(item['phu_trach']))
     elif item.get('chua_giao'):
         parts.append('CHƯA GIAO')
+    if item.get('bat_dau'):
+        parts.append(f'bắt đầu: {item["bat_dau"]}')
     if item.get('han'):
         parts.append(f'hạn: {item["han"]}')
     where = f' [tr.{item["trang"]}]' if item.get('trang') else (f' [dòng {item["dong"]}]' if item.get('dong') else '')

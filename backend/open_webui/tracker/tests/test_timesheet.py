@@ -591,3 +591,62 @@ async def test_the_code_in_an_image_or_a_document_is_the_works_code(owner, monke
     item = WorkItem(id='a1', ten=row['ten'], dong_tep=[row['print']], ma_viec='CV-001', cap_nhat_luc='2026-12-01')
     rest, kept, _ = service._unchanged_rows([row], ProjectState(hang_muc=[item]), [], 'm1')
     assert (rest, kept, item.ma) == ([], {'a1'}, 'BHXH24015-359')
+
+
+async def test_the_day_work_starts_is_kept_with_its_source_and_told_apart_from_the_first_time_recorded(owner, monkeypatch):
+    channel = await _channel(owner)
+    message = await _post(channel.id, owner.id, 'Triển khai FW từ 01/12 đến 19/12; Viết hồ sơ hạn 20/12')
+    answer = {'tasks': [{'title': 'Triển khai FW', 'start': '2026-12-01', 'due': '2026-12-19', 'source': ['m1']},
+                        {'title': 'Viết hồ sơ', 'due': '2026-12-20', 'source': ['m1']}]}
+    await _run(channel.id, answer, monkeypatch)
+    items = await _items(channel.id)
+    item = items['Triển khai FW']
+    assert (item['bat_dau'], item['han'], items['Viết hồ sơ']['bat_dau']) == ('2026-12-01', '2026-12-19', None)
+
+    window = await router.get_work_item_history(channel.id, item['id'], user=owner)
+    assert window['item']['bat_dau'] == '2026-12-01' and window['gia_tri']['bat_dau']['buoc'] == f'msg:{message.id}'
+    assert window['lam_tu'] is None
+
+    # Time recorded says when people really started, to members too; the planned day stays.
+    hoa = await _user('Hoa')
+    code = next(c for c in (await codes.register(channel.id))[0] if c['item_id'] == item['id'])
+    await timesheet.add(channel.id, code['id'], hoa.id, '2026-12-03', 60, None, by=hoa.id)
+    await timesheet.add(channel.id, code['id'], owner.id, '2026-12-05', 60, None, by=owner.id)
+    window = await router.get_work_item_history(channel.id, item['id'], user=owner)
+    assert (window['lam_tu'], window['item']['bat_dau']) == ('2026-12-03', '2026-12-01')
+
+    # Changed by hand, and kept when the channel is read again; a bad date is refused.
+    await router.edit_work_item(channel.id, item['id'], router.ItemEditForm(bat_dau='2026-12-02'), user=owner)
+    with pytest.raises(HTTPException):
+        await router.edit_work_item(channel.id, item['id'], router.ItemEditForm(bat_dau='02/12'), user=owner)
+    await _rebuild(channel, answer, monkeypatch)
+    again = (await _items(channel.id))['Triển khai FW']
+    assert (again['bat_dau'], again['han']) == ('2026-12-02', '2026-12-19')
+    # A message sent later that moves the start wins.
+    await _post(channel.id, owner.id, 'Triển khai FW lùi sang bắt đầu 07/12')
+    await _run(channel.id, {'tasks': [{'id': again['id'], 'start': '2026-12-07', 'source': ['m1']}]}, monkeypatch)
+    after = (await _items(channel.id))['Triển khai FW']
+    assert (after['bat_dau'], after['han']) == ('2026-12-07', '2026-12-19')
+
+
+async def test_a_start_day_is_kept_only_as_the_file_writes_it():
+    from open_webui.tracker import extract, service
+
+    text = 'Lắp thiết bị 01/12/2026 - 19/12/2026\nĐào tạo hạn 20/12/2026'
+    span = '01/12/2026 - 19/12/2026'
+    item = extract._clean_item({'ten': 'Lắp thiết bị', 'bat_dau': '2026-12-01', 'bat_dau_goc': span, 'han': '2026-12-19',
+                                'han_goc': span})
+    other = extract._clean_item({'ten': 'Đào tạo', 'bat_dau': '2026-12-02', 'bat_dau_goc': '02/12', 'han': '2026-12-20',
+                                 'han_goc': '20/12/2026'})
+    for one in (item, other):
+        extract.check_against_text(one, text)
+    assert (item['bat_dau'], item['han']) == ('2026-12-01', '2026-12-19')
+    assert (other['bat_dau'], other['han']) == (None, '2026-12-20')
+
+    # A file read before start days were: the same row again gives the item its day, unless it was taken off by hand.
+    row = service._candidate(item, {'file_id': 'f1', 'name': 'kh.docx'})
+    old = WorkItem(id='a1', ten='Lắp thiết bị', dong_tep=[row['print']], cap_nhat_luc='2026-12-01')
+    off = WorkItem(id='a1', ten='Lắp thiết bị', dong_tep=[row['print']], moc={'bat_dau': '2026-12-02'})
+    for one, start in ((old, '2026-12-01'), (off, None)):
+        assert service._unchanged_rows([row], ProjectState(hang_muc=[one]), [], 'm1')[0] == []
+        assert one.bat_dau == start

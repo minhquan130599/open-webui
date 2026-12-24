@@ -282,6 +282,8 @@
 		AVATAR_COLORS[[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0) % AVATAR_COLORS.length];
 	const initial = (name: string) => (name.trim().split(/\s+/).pop() ?? '?').charAt(0).toUpperCase();
 
+	const cardDay = (day: string) =>
+		dayjs(day).format(dayjs(day).isSame(dayjs(), 'year') ? 'DD/MM' : 'DD/MM/YYYY');
 	const isDone = (item: TrackerWorkItem) => item.trang_thai === 'hoan_thanh';
 	const daysLeft = (item: TrackerWorkItem) =>
 		item.han ? dayjs(item.han).startOf('day').diff(dayjs().startOf('day'), 'day') : null;
@@ -1377,6 +1379,15 @@
 											<span class="truncate">{item.phu_trach.join(', ')}</span>
 										</span>
 									{/if}
+									{#if item.bat_dau}
+										<span
+											class="whitespace-nowrap text-[0.6875rem] tabular-nums"
+											title={item.han ? $i18n.t('Start date → due date') : $i18n.t('Start date')}
+											>{item.han
+												? `${cardDay(item.bat_dau)} → ${cardDay(item.han)}`
+												: $i18n.t('Starts {{day}}', { day: cardDay(item.bat_dau) })}</span
+										>
+									{/if}
 									{#if tag}
 										<span
 											class="whitespace-nowrap rounded-full px-1.5 py-0.5 text-[0.6875rem] {tag.className}"
@@ -1387,10 +1398,11 @@
 									{:else if !item.han && !isDone(item)}
 										<span class="text-[0.6875rem] text-gray-400">{$i18n.t('No due date')}</span>
 									{/if}
+									<span class="ml-auto flex items-center gap-1">
 									{#if item.id}
 										<button
 											type="button"
-											class="ml-auto whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
+											class="whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
 											title={$i18n.t('Progress and time of this work')}
 											on:click={() => (detailFor = item.id)}>{$i18n.t('View details')}</button
 										>
@@ -1415,6 +1427,7 @@
 												: $i18n.t('Log time')}</button
 										>
 									{/if}
+									</span>
 								</div>
 								{#if item.chi_tiet?.length}
 									<details class="mt-1.5 text-xs text-gray-600 dark:text-gray-300">

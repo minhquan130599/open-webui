@@ -48,10 +48,10 @@ log = logging.getLogger(__name__)
 
 SOURCE_TYPE = 'edit'
 # Fields a person can change by hand; phu_trach comes with the accounts it was given to.
-FIELDS = ('ten', 'han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'phu_trach', 'ma')
+FIELDS = ('ten', 'bat_dau', 'han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'phu_trach', 'ma')
 LINKED = {'trang_thai': ('trang_thai', 'tien_do'), 'tien_do': ('trang_thai', 'tien_do'), 'han_gio': ('han',)}
 ACTIONS = ('sua', 'sua_cho', 'them', 'dong', 'huy', 'xoa', 'mo_lai', 'duyet_cho', 'bo_cho', 'huy_cho', 'gop')
-LABELS = {'ten': 'tên', 'han': 'hạn', 'han_gio': 'giờ', 'trang_thai': 'trạng thái', 'tien_do': 'tiến độ',
+LABELS = {'ten': 'tên', 'bat_dau': 'ngày bắt đầu', 'han': 'hạn', 'han_gio': 'giờ', 'trang_thai': 'trạng thái', 'tien_do': 'tiến độ',
           'vuong_mac': 'vướng mắc', 'phu_trach': 'người phụ trách', 'ma': 'mã việc'}
 STATUS_WORDS = {'chua_bat_dau': 'chưa bắt đầu', 'dang_lam': 'đang làm', 'bi_chan': 'bị chặn', 'tam_dung': 'tạm dừng',
                 'hoan_thanh': 'hoàn thành'}
@@ -80,7 +80,7 @@ def _shown(field: str, value) -> str:
         return f'{value}%'
     if field == 'phu_trach':
         return ', '.join(value)
-    if field == 'han':
+    if field in ('bat_dau', 'han'):
         parts = str(value).split('-')
         return f'{parts[2]}/{parts[1]}/{parts[0]}' if len(parts) == 3 else str(value)
     return str(value)
@@ -446,7 +446,7 @@ async def replay(channel_id: str, state: dict, archive: Optional[list], since: i
 LEVEL_WORDS = {'admin': 'Chỉ admin', 'quan_ly': 'Admin, chủ kênh và quản lý kênh', 'thanh_vien': 'Mọi thành viên (việc của mình)',
                'moi_nguoi': 'Mọi thành viên (toàn quyền)'}
 # What a member may do at the 'thanh_vien' level: report on the work given to them, and add work.
-MEMBER_FIELDS = ('trang_thai', 'tien_do', 'vuong_mac', 'han', 'han_gio')
+MEMBER_FIELDS = ('trang_thai', 'tien_do', 'vuong_mac', 'bat_dau', 'han', 'han_gio')
 MEMBER_ACTIONS = ('sua', 'them')
 
 
@@ -609,7 +609,7 @@ def clean_fields(fields: dict) -> dict:
             value = ' '.join(str(value or '').split())[:300]
             if not value:
                 raise EditError('Tên việc không được để trống')
-        elif field == 'han':
+        elif field in ('bat_dau', 'han'):
             value = str(value or '').strip() or None
             if value:
                 try:
@@ -806,7 +806,7 @@ async def resolve_pending(channel_id: str, item_id: str, confirm: bool, *, user,
     result = await Trackers.resolve_pending(channel_id, item_id, confirm, user.id)
     if result is None or entry is None:
         return result
-    fields = {f: getattr(entry, f) for f in ('ten', 'han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'phu_trach', 'ma')
+    fields = {f: getattr(entry, f) for f in ('ten', 'bat_dau', 'han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'phu_trach', 'ma')
               if getattr(entry, f, None) not in (None, '', [])}
     edit = await record(channel_id, 'duyet_cho' if confirm else 'bo_cho', user_id=user.id, user_name=user.name or '',
                         item_id=result or item_id, fields=fields if confirm else {}, ref=item_ref(entry), via=via,

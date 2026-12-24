@@ -230,6 +230,7 @@ async def _edit(channel_id: str, item_id: str, fields: dict, user) -> dict:
 
 class ItemEditForm(BaseModel):
     ten: Optional[str] = None
+    bat_dau: Optional[str] = None
     han: Optional[str] = None
     han_gio: Optional[str] = None
     trang_thai: Optional[str] = None
@@ -557,8 +558,9 @@ async def get_work_item_history(channel_id: str, item_id: str, user=Depends(get_
     return {
         'channel_id': channel_id, 'channel_name': channel.name, 'today': mywork.today(), 'user_id': user.id,
         'can_manage': can_manage, 'sees_all': sees_all,
-        'item': {k: getattr(item, k) for k in ('id', 'ten', 'trang_thai', 'tien_do', 'han', 'vuong_mac', 'phu_trach')},
+        'item': {k: getattr(item, k) for k in ('id', 'ten', 'trang_thai', 'tien_do', 'bat_dau', 'han', 'vuong_mac', 'phu_trach')},
         'code': code, 'can_log': bool(code) and code['tinh_trang'] in LOGGABLE,
+        'lam_tu': await timesheet.first_day(channel_id, [c for c, root in roots.items() if code and root == code['id']]),
         **await worklog.story(channel_id, item, work), 'entries': entries,
         'names': await team._names(sorted({e['user_id'] for e in entries}), channel_id),
     }

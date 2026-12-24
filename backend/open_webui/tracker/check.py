@@ -115,6 +115,7 @@ KEY_HELP = {
     'cung_viec': '"cung_viec": true|false (tin nói về chính việc đang có ở trên)',
     'ten': '"ten": true|false',
     'nguoi': '"nguoi": true|false',
+    'bat_dau': '"bat_dau": true|false',
     'han': '"han": true|false',
     'trang_thai': '"trang_thai": true|false',
     'tien_do': '"tien_do": true|false',
@@ -385,6 +386,9 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
         # changes?" and a request naming the people (bd2-sibca M10) was rejected. Replacing stays the update's call.
         lines.append(f'- Người làm việc này theo tin: {owners}  → nguoi')
         keys.append('nguoi')
+    if entry.bat_dau:
+        lines.append(f'- Ngày bắt đầu, tin nói rõ: {_day_text(entry.bat_dau)}  → bat_dau')
+        keys.append('bat_dau')
     due = _due_text(entry.han, entry.han_gio)
     if due:
         lines.append(f'- Hạn: {due}  → han')
@@ -567,6 +571,9 @@ def _drop_unconfirmed(entry, answer: dict, keys: list[str], counts: dict, refs=N
     if 'han' in keys and not _confirmed(answer, 'han'):
         entry.han, entry.han_gio = None, None
         dropped.append('han')
+    if 'bat_dau' in keys and not _confirmed(answer, 'bat_dau'):
+        entry.bat_dau = None
+        dropped.append('bat_dau')
     if 'trang_thai' in keys and not _confirmed(answer, 'trang_thai'):
         entry.trang_thai = None
         dropped.append('trang_thai')
@@ -649,7 +656,7 @@ def _first_time(entry, readable: dict):
     return min(times) if times else None
 
 
-JOINED_VALUES = ('han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'giao_cho', 'ket_qua', 'tiep_theo', 'dau_ra',
+JOINED_VALUES = ('bat_dau', 'han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'giao_cho', 'ket_qua', 'tiep_theo', 'dau_ra',
                  'ma')
 
 
@@ -704,6 +711,8 @@ def _written(entry, item_name: str = '') -> str:
     if getattr(entry, 'giao_cho', None) is not None and entry.giao_cho.ten:
         parts.append('người ' + ', '.join(entry.giao_cho.ten))
     due = _due_text(entry.han, entry.han_gio) if getattr(entry, 'han', None) else ''
+    if getattr(entry, 'bat_dau', None):
+        parts.append(f'bắt đầu {_day_text(entry.bat_dau)}')
     if due:
         parts.append(f'hạn {due}')
     if getattr(entry, 'trang_thai', None):
@@ -778,7 +787,7 @@ async def check_delta(
             # thiện BCNCKT…, hạn 4/12" written as a rename of "Phối hợp PA05 rà soát…" made that item disappear).
             # Checked below as new work; a duplicate is less harm than another item's deadline overwritten.
             new = NewItem(
-                ten=change.ten, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai,
+                ten=change.ten, bat_dau=change.bat_dau, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai,
                 tien_do=change.tien_do, vuong_mac=change.vuong_mac, nguon=list(change.nguon), giao_cho=change.giao_cho,
                 ma=change.ma,
             )
@@ -1053,7 +1062,7 @@ async def check_delta(
         # The update model named other work and wrote it on a listed item: that work, asked about as new work (its
         # values were judged against the wrong item).
         become_new.append(NewItem(
-            ten=entry.ten, han=entry.han, han_gio=entry.han_gio, trang_thai=entry.trang_thai, tien_do=entry.tien_do,
+            ten=entry.ten, bat_dau=entry.bat_dau, han=entry.han, han_gio=entry.han_gio, trang_thai=entry.trang_thai, tien_do=entry.tien_do,
             vuong_mac=entry.vuong_mac, nguon=list(entry.nguon), giao_cho=entry.giao_cho,
             ket_qua=entry.ket_qua, tiep_theo=entry.tiep_theo, dau_ra=entry.dau_ra, phoi_hop=list(entry.phoi_hop),
             ma=entry.ma,

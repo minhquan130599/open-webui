@@ -277,6 +277,15 @@ async def sees_everyone(user) -> bool:
     return await has_permission(user.id, 'features.timesheet_all', await Config.get('user.permissions'))
 
 
+async def first_day(channel_id: str, code_ids: list[str]) -> Optional[str]:
+    """The earliest day time was recorded on this work, by anyone: when people really started on it."""
+    if not code_ids:
+        return None
+    async with get_async_db_context() as db:
+        return await db.scalar(select(func.min(TimesheetEntry.ngay)).where(
+            TimesheetEntry.channel_id == channel_id, TimesheetEntry.code_id.in_(code_ids), TimesheetEntry.deleted_at.is_(None)))
+
+
 async def minutes_by_code(channel_id: str) -> dict[str, int]:
     async with get_async_db_context() as db:
         rows = await db.execute(select(TimesheetEntry.code_id, func.sum(TimesheetEntry.phut)).where(

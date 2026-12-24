@@ -180,7 +180,7 @@ def to_xlsx(report: Report, narrative: str) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = 'Hạng mục'
-    headers = ['Dự án', 'Hạng mục', 'Phụ trách', 'Trạng thái', 'Tiến độ (%)', 'Hạn', 'Quá hạn', 'Vướng mắc']
+    headers = ['Dự án', 'Hạng mục', 'Phụ trách', 'Trạng thái', 'Tiến độ (%)', 'Bắt đầu', 'Hạn', 'Quá hạn', 'Vướng mắc']
     headers += ['Ngày tạo', 'Cập nhật', 'Hoàn thành']
     sheet.append(headers)
     for item in report.items:
@@ -194,6 +194,7 @@ def to_xlsx(report: Report, narrative: str) -> bytes:
                 ', '.join(item.phu_trach),
                 status,
                 item.tien_do,
+                item.bat_dau,
                 item.han,
                 'Có' if item.overdue(report.today) else '',
                 item.vuong_mac,
@@ -204,7 +205,7 @@ def to_xlsx(report: Report, narrative: str) -> bytes:
         )
     for cell in sheet[1]:
         cell.font = Font(bold=True)
-    for column, width in zip('ABCDEFGHIJK', (18, 45, 22, 14, 11, 12, 9, 35, 12, 12, 12)):
+    for column, width in zip('ABCDEFGHIJKL', (18, 45, 22, 14, 11, 12, 12, 9, 35, 12, 12, 12)):
         sheet.column_dimensions[column].width = width
     sheet.freeze_panes = 'A2'
 

@@ -524,7 +524,7 @@ async def list_my_projects(
                         {
                             'name': item.ten, 'owners': list(item.phu_trach),
                             'status': STATUS_LABELS.get(item.trang_thai, item.trang_thai), 'progress': item.tien_do,
-                            'due': item.han, 'blocker': item.vuong_mac, 'details': list(item.chi_tiet)[:4],
+                            'start': item.bat_dau, 'due': item.han, 'blocker': item.vuong_mac, 'details': list(item.chi_tiet)[:4],
                         }
                         for item in items
                     ]
@@ -1099,6 +1099,7 @@ async def update_project_work(
     confirm: bool = False,
     force_new: bool = False,
     all_members: bool = False,
+    start: Optional[str] = None,
     __request__: Request = None,
     __user__: dict = None,
     __chat_id__: str = None,
@@ -1141,6 +1142,7 @@ async def update_project_work(
     :param title: New name (update), or the name of the new item (add)
     :param due: Due date YYYY-MM-DD (empty string clears it)
     :param due_time: Due time HH:MM
+    :param start: Start date YYYY-MM-DD, only when the user states it (empty string clears it)
     :param status: todo | doing | blocked | paused | done
     :param progress: Progress 0-100
     :param blocker: What the work waits on (empty string clears it)
@@ -1206,7 +1208,7 @@ async def update_project_work(
         row = await Trackers.get_state(match.id)
         state = load_state(row.state if row else None)
 
-        given = {'ten': title, 'han': due, 'han_gio': due_time, 'trang_thai': STATUS_IN.get(str(status or '').lower(), status),
+        given = {'ten': title, 'bat_dau': start, 'han': due, 'han_gio': due_time, 'trang_thai': STATUS_IN.get(str(status or '').lower(), status),
                  'tien_do': progress, 'vuong_mac': blocker}
         fields = edits.clean_fields({k: v for k, v in given.items() if v is not None and not (k == 'trang_thai' and v == '')})
         if all_members:
@@ -1341,6 +1343,7 @@ async def update_project_work_batch(
       new      true when the row is a new work item (then title is its name)
       action   update (default) | add | close | cancel | delete
       title    new name (update with item), or the name of a new item; without item, it names the item to update
+      start    YYYY-MM-DD the work starts, only when stated ("" clears it)
       due      YYYY-MM-DD ("" clears it); due_time HH:MM; status todo|doing|blocked|paused|done; progress 0-100;
       blocker  ("" clears it); owners  [names of channel members] (replaces the owners)
       all_members  true when the row gives the work to everyone in the channel (owners worked out like the tracker)

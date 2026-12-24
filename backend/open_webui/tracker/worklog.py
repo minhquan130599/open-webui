@@ -18,7 +18,7 @@ from open_webui.models.messages import Message
 from open_webui.tracker.models import TrackerItem, Trackers
 from open_webui.tracker.schema import MAX_SOURCES, ProjectState, WorkItem, normalize_key
 
-FIELDS = ('ten', 'trang_thai', 'tien_do', 'han', 'vuong_mac', 'phu_trach')
+FIELDS = ('ten', 'trang_thai', 'tien_do', 'bat_dau', 'han', 'vuong_mac', 'phu_trach')
 RUN_KEY = 'thay_doi_viec'
 SOURCES = ('msg:', 'file:', 'table:')
 MESSAGE_CHARS = 1_000  # of a message shown with the work

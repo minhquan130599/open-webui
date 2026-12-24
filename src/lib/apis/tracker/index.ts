@@ -8,6 +8,7 @@ export type TrackerWorkItem = {
 	phu_trach_links?: Record<string, string>; // owner name -> account, fixed by an @tag or a hand assignment
 	trang_thai: 'chua_bat_dau' | 'dang_lam' | 'bi_chan' | 'tam_dung' | 'hoan_thanh';
 	tien_do: number | null;
+	bat_dau?: string | null; // the day it is said to start
 	han: string | null;
 	han_gio?: string | null; // time of the deadline (HH:MM) when the message gave one
 	vuong_mac: string | null;
@@ -103,6 +104,7 @@ export type TrackerEdit = {
 
 export type TrackerItemFields = {
 	ten?: string;
+	bat_dau?: string | null;
 	han?: string | null;
 	han_gio?: string | null;
 	trang_thai?: TrackerWorkItem['trang_thai'];
@@ -510,7 +512,8 @@ export const getMyTimesheet = async (
 	end?: string
 ): Promise<Timesheet> => request(token, `/timesheet/mine${period(start, end)}`);
 
-export type WorkField = 'ten' | 'trang_thai' | 'tien_do' | 'han' | 'vuong_mac' | 'phu_trach';
+export type WorkField =
+	'ten' | 'trang_thai' | 'tien_do' | 'bat_dau' | 'han' | 'vuong_mac' | 'phu_trach';
 // One step of a work item's story: a message of the channel ('tin'), a change by hand ('sua'), or a change whose
 // source is not known ('khac').
 export type WorkStep = {
@@ -538,10 +541,11 @@ export type WorkHistory = {
 	sees_all: boolean;
 	item: Pick<
 		TrackerWorkItem,
-		'id' | 'ten' | 'trang_thai' | 'tien_do' | 'han' | 'vuong_mac' | 'phu_trach'
+		'id' | 'ten' | 'trang_thai' | 'tien_do' | 'bat_dau' | 'han' | 'vuong_mac' | 'phu_trach'
 	>;
 	code: WorkCode | null;
 	can_log: boolean;
+	lam_tu: string | null; // the earliest day anyone recorded time on it
 	buoc: WorkStep[]; // oldest first
 	gia_tri: Partial<Record<WorkField, { buoc: string | null; ngay?: string | null }>>;
 	entries: TimeEntry[];

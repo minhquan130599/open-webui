@@ -43,6 +43,7 @@ class ReportItem:
     archived: Optional[str] = None  # 'dong' | 'huy' when taken from the archive
     chi_tiet: list[str] = field(default_factory=list)
     chua_giao: bool = False
+    bat_dau: Optional[str] = None
 
     def overdue(self, today: str) -> bool:
         return bool(self.han and self.han < today and self.trang_thai != 'hoan_thanh' and not self.archived)
@@ -160,6 +161,7 @@ async def _project_data(
             archived=archived,
             chi_tiet=list(source.get('chi_tiet') or []),
             chua_giao=bool(source.get('chua_giao')),
+            bat_dau=source.get('bat_dau'),
         )
 
     sources = [(item.model_dump(), None) for item in state.hang_muc]
@@ -313,7 +315,7 @@ def _item_line(item: ReportItem, today: str) -> str:
         ', '.join(item.phu_trach) or ('CHƯA GIAO' if item.chua_giao else '-'),
         status,
         f'{item.tien_do}%' if item.tien_do is not None else '-',
-        (item.han or '-') + (' QUÁ HẠN' if item.overdue(today) else ''),
+        (f'{item.bat_dau} → ' if item.bat_dau else '') + (item.han or '-') + (' QUÁ HẠN' if item.overdue(today) else ''),
         item.vuong_mac or '-',
         f'{item.tao_luc or "?"}/{item.cap_nhat_luc or "?"}/{item.hoan_thanh_luc or "-"}',
     ]
@@ -353,7 +355,7 @@ def _project_tail(project: ProjectData) -> list[str]:
 
 def render_parts(report: Report) -> list[tuple[str, list[ReportItem]]]:
     """Report data as text parts that each fit one answer, with the items each part must cover."""
-    header = 'hạng mục (ref | tên | phụ trách | trạng thái | tiến độ | hạn | vướng mắc | tạo/cập nhật/xong):'
+    header = 'hạng mục (ref | tên | phụ trách | trạng thái | tiến độ | hạn (có ngày bắt đầu thì "bắt đầu → hạn") | vướng mắc | tạo/cập nhật/xong):'
     parts: list[tuple[list[str], list[ReportItem]]] = []
     lines: list[str] = []
     covered: list[ReportItem] = []

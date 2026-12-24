@@ -296,6 +296,7 @@ def _candidate(entry: dict, result: dict) -> dict:
         'ten': str(entry.get('ten') or '').strip(),
         'phu_trach': [str(o) for o in entry.get('phu_trach') or [] if str(o).strip()],
         'ben_ngoai': [str(o) for o in entry.get('ben_ngoai') or [] if str(o).strip()],
+        'bat_dau': entry.get('bat_dau'),
         'han': entry.get('han'),
         # A status the file does not write (fastrows: no status cell, no progress) is not the file's word.
         'trang_thai': entry.get('trang_thai') if entry.get('trang_thai_tu_tep', True) else None,
@@ -967,7 +968,8 @@ def _closed_as_relations(delta, archive, open_items=()) -> None:
             # Without a name of its own the work is the closed one's (test-k9-meo M12 became an item named "việc đã
             # đóng").
             ten=change.ten or closed_name or 'việc đã đóng', viec_cu=change.id, quan_he=change.quan_he or 'cung_viec',
-            han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai, tien_do=change.tien_do,
+            bat_dau=change.bat_dau, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai,
+            tien_do=change.tien_do,
             vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho, ma=change.ma,
         ))
     delta.cap_nhat = kept
@@ -1159,7 +1161,7 @@ def _unchanged_rows(
     model), the ids of the items kept, and how many rows were closed or waiting. Only what the rows say is compared:
     what a changed or new row is stays the model's call."""
     from open_webui.tracker import filerows
-    from open_webui.tracker.schema import _add_sources, set_code
+    from open_webui.tracker.schema import _add_sources, _mark, set_code
 
     by_print: dict[str, object] = {}
     for item in state.hang_muc:
@@ -1173,6 +1175,9 @@ def _unchanged_rows(
         item = by_print.get(row.get('print') or '')
         if item is not None:
             set_code(item, row.get('ma'), item.cap_nhat_luc or '', filerows._sources(row, message_id))  # read since
+            if row.get('bat_dau') and not item.bat_dau and 'bat_dau' not in item.moc:  # read since; not one taken off by hand
+                item.bat_dau = row['bat_dau']
+                _mark(item, item.cap_nhat_luc, 'bat_dau', sources=filerows._sources(row, message_id))
             item.nguon = _add_sources(item.nguon, filerows._sources(row, message_id))
             kept.add(item.id)
         elif row.get('print') and row['print'] in settled:
@@ -1196,7 +1201,8 @@ def _unknown_ids_as_new(delta, known_ids: set[str], counts: dict, keep_unnamed: 
         if change.ten:
             delta.hang_muc_moi.append(
                 NewItem(
-                    ten=change.ten, han=change.han, han_gio=change.han_gio, trang_thai=change.trang_thai,
+                    ten=change.ten, bat_dau=change.bat_dau, han=change.han, han_gio=change.han_gio,
+                    trang_thai=change.trang_thai,
                     tien_do=change.tien_do,
                     vuong_mac=change.vuong_mac, nguon=change.nguon, giao_cho=change.giao_cho,
                     phu_trach=change.phu_trach or [], ma=change.ma,
@@ -1229,6 +1235,8 @@ def _change_summary(change) -> str:
         parts.append(f'trạng thái {change.trang_thai}')
     if change.tien_do is not None:
         parts.append(f'tiến độ {change.tien_do}%')
+    if change.bat_dau:
+        parts.append(f'bắt đầu {change.bat_dau}')
     if change.han:
         parts.append(f'hạn {change.han}')
     if change.vuong_mac:
@@ -1253,7 +1261,7 @@ def _fold_change(new, change) -> None:
         new.de_nghi_huy = change.ly_do_huy or ''
     elif change.trang_thai:
         new.trang_thai = WorkItem._status(change.trang_thai)
-    for field in ('tien_do', 'han', 'han_gio', 'ket_qua', 'tiep_theo', 'dau_ra', 'ma'):
+    for field in ('tien_do', 'bat_dau', 'han', 'han_gio', 'ket_qua', 'tiep_theo', 'dau_ra', 'ma'):
         if getattr(change, field) is not None:
             setattr(new, field, getattr(change, field))
     if change.vuong_mac:
@@ -1351,6 +1359,7 @@ def _pending_entry(new, group: list[PromptMessage], today: str) -> dict:
         chi_tiet=list(new.chi_tiet),
         trang_thai=new.trang_thai or 'chua_bat_dau',
         tien_do=new.tien_do,
+        bat_dau=new.bat_dau,
         han=new.han,
         vuong_mac=new.vuong_mac,
         ma=new.ma,

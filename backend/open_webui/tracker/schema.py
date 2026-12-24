@@ -199,6 +199,9 @@ class WorkItem(_Entry):
     phu_trach_links: dict[str, str] = Field(default_factory=dict)
     trang_thai: Literal['chua_bat_dau', 'dang_lam', 'bi_chan', 'tam_dung', 'hoan_thanh'] = 'dang_lam'
     tien_do: Optional[int] = None
+    # The day the work is said to start (a message, a file's column, a change by hand); never the day it was first seen
+    # or worked on.
+    bat_dau: Optional[str] = None
     han: Optional[str] = None
     # Time of the deadline when the message gives one ("05/12/2026, 17:00" -> "17:00"); the day stays in han.
     han_gio: Optional[str] = None
@@ -325,7 +328,7 @@ class WorkItem(_Entry):
         match = re.search(r'\d+', str(value))
         return min(max(int(match.group()), 0), 100) if match else None
 
-    @field_validator('han', mode='before')
+    @field_validator('bat_dau', 'han', mode='before')
     @classmethod
     def _due(cls, value):
         return _clean_date(value)
@@ -502,7 +505,7 @@ class NewItem(WorkItem):
     def _helpers(cls, value):
         return _clean_list(value)[:8]
 
-    @field_validator('han', mode='before')
+    @field_validator('bat_dau', 'han', mode='before')
     @classmethod
     def _due(cls, value):
         # Kept as written; apply_delta reads it with the day the message was sent (due_date).
@@ -557,6 +560,7 @@ class ItemChange(BaseModel):
     phu_trach: Optional[list[str]] = None
     trang_thai: Optional[str] = None
     tien_do: Optional[int] = None
+    bat_dau: Optional[str] = None
     han: Optional[str] = None
     vuong_mac: Optional[str] = None
     # The message says the blocker is gone (approved, answered, no longer waiting): the item's blocker is cleared.
@@ -599,7 +603,7 @@ class ItemChange(BaseModel):
     def _id(cls, value):
         return (_clean_text(value) or '').lstrip('#')
 
-    @field_validator('ten', 'vuong_mac', 'trang_thai', 'han', mode='before')
+    @field_validator('ten', 'vuong_mac', 'trang_thai', 'bat_dau', 'han', mode='before')
     @classmethod
     def _text(cls, value):
         return _clean_text(value)
@@ -698,7 +702,7 @@ def from_answer(data):
         if not isinstance(task, dict):
             continue
         entry = _present({
-            'ten': task.get('title'), 'han': task.get('due'), 'trang_thai': task.get('status'),
+            'ten': task.get('title'), 'bat_dau': task.get('start'), 'han': task.get('due'), 'trang_thai': task.get('status'),
             'tien_do': task.get('progress'), 'vuong_mac': task.get('blocker'), 'nguon': task.get('source'),
             'giao_cho': _owner(task.get('owner')), 'han_gio': task.get('due_time'), 'ket_qua': task.get('result'),
             'tiep_theo': task.get('next'), 'dau_ra': task.get('output'), 'phoi_hop': task.get('helpers'),
@@ -774,6 +778,7 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
   "relation": "only with the id of a closed task: same|repeat|reopen",
   "title": "tên việc (new task; for a listed task only to rename it)",
   "code": "mã riêng của chính việc này, chép đúng như trong tin, only when the message writes one",
+  "start": "YYYY-MM-DD, only when the message states the day the task starts",
   "due": "YYYY-MM-DD, only when the message states a deadline",
   "due_time": "HH:MM, only when the deadline has a time",
   "status": "todo|doing|blocked|paused|done|cancelled, only when the message says so",
@@ -876,8 +881,8 @@ class StateDelta(BaseModel):
 ANSWER_FIELDS: dict[str, list[str]] = {
     'StateDelta': ['tong_quan', 'hang_muc_moi', 'cap_nhat', 'vai_tro_moi', 'gop', 'quyet_dinh_moi', 'rui_ro',
                    'viec_tiep_theo', 'bo_tep', 'tom_tat_lo'],
-    'NewItem': ['ten', 'viec_cu', 'quan_he', 'han', 'trang_thai', 'tien_do', 'vuong_mac', 'giao_cho', 'nguon'],
-    'ItemChange': ['id', 'ten', 'han', 'trang_thai', 'tien_do', 'vuong_mac', 'giao_cho', 'nguon'],
+    'NewItem': ['ten', 'viec_cu', 'quan_he', 'bat_dau', 'han', 'trang_thai', 'tien_do', 'vuong_mac', 'giao_cho', 'nguon'],
+    'ItemChange': ['id', 'ten', 'bat_dau', 'han', 'trang_thai', 'tien_do', 'vuong_mac', 'giao_cho', 'nguon'],
     'Assignment': ['kieu', 'ten', 'chuc_vu', 'ben_ngoai', 'thay_the', 'goi_tat_ca'],
     'RoleUpdate': ['ten', 'nguoi', 'thay_the', 'nguon'],
     'ItemMerge': ['vao', 'tu'],
@@ -894,6 +899,7 @@ _ANSWER_CHOICES = {
 }
 # Free values the example shows by what they hold instead of their type.
 _ANSWER_NOTES = {
+    'bat_dau': 'YYYY-MM-DD',
     'han': 'YYYY-MM-DD',
     'ngay': 'YYYY-MM-DD',
     'tien_do': '0-100',
@@ -1055,7 +1061,7 @@ def _add_sources(existing: list[str], new: list[str]) -> list[str]:
     return list(dict.fromkeys(existing + new))[-MAX_SOURCES:]
 
 
-VALUE_FIELDS = ('phu_trach', 'han', 'trang_thai', 'tien_do', 'vuong_mac')
+VALUE_FIELDS = ('phu_trach', 'bat_dau', 'han', 'trang_thai', 'tien_do', 'vuong_mac')
 
 
 def _has_value(item: WorkItem, field: str) -> bool:
@@ -1180,6 +1186,9 @@ def apply_delta(
         if change.tien_do is not None and fresh(item, 'tien_do', day):
             item.tien_do = change.tien_do
             _mark(item, day, 'tien_do', sources=sources)
+        if due_date(change.bat_dau, day) and fresh(item, 'bat_dau', day):
+            item.bat_dau = due_date(change.bat_dau, day)
+            _mark(item, day, 'bat_dau', sources=sources)
         if change.han and fresh(item, 'han', day):
             item.han = due_date(change.han, day) or item.han
             _mark(item, day, 'han', sources=sources)
@@ -1231,6 +1240,9 @@ def apply_delta(
         if new.tien_do is not None and fresh(existing, 'tien_do', day):
             existing.tien_do = new.tien_do
             _mark(existing, day, 'tien_do', sources=sources)
+        if due_date(new.bat_dau, day) and fresh(existing, 'bat_dau', day):
+            existing.bat_dau = due_date(new.bat_dau, day)
+            _mark(existing, day, 'bat_dau', sources=sources)
         if due_date(new.han, day) and fresh(existing, 'han', day):
             existing.han = due_date(new.han, day)
             _mark(existing, day, 'han', sources=sources)
@@ -1250,6 +1262,7 @@ def apply_delta(
             update={
                 'id': new_item_id(),
                 'phu_trach_ids': [],
+                'bat_dau': due_date(new.bat_dau, day),
                 'han': due_date(new.han, day),
                 'trang_thai': new.trang_thai or 'chua_bat_dau',
                 'chi_tiet': report_details([*new.chi_tiet, note] if note else list(new.chi_tiet), day, new.ket_qua,
@@ -1510,6 +1523,8 @@ def state_for_prompt(
             fields[-1] += '; ' + ', '.join(places[:3])
         if item.ma_viec:  # "CV-012 xong": the message names the work by its code
             fields[-1] += '; ' + codes_text(item)
+        if item.bat_dau:
+            fields[-1] += f'; bắt đầu {item.bat_dau}'
         return '- ' + ' | '.join(fields) + (f' ← {marks[item.id]}' if item.id in marks else '')
 
     if state.hang_muc and detail and len(state.hang_muc) > detail:
@@ -1591,6 +1606,8 @@ def _format_work_item(item: WorkItem) -> str:
         parts.append('phụ trách: ' + ', '.join(item.phu_trach))
     elif item.chua_giao:
         parts.append('chưa giao cho ai')
+    if item.bat_dau:
+        parts.append(f'bắt đầu: {item.bat_dau}')
     if item.han:
         parts.append(f'hạn: {item.han}')
     line = f'- {item.ten} ({"; ".join(parts)})'

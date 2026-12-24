@@ -35,6 +35,7 @@
 
 	let ten = item?.ten ?? '';
 	let ma = item?.ma_viec ?? '';
+	let batDau = item?.bat_dau ?? '';
 	let han = item?.han ?? '';
 	let hanGio = item?.han_gio ?? '';
 	let trangThai: TrackerWorkItem['trang_thai'] = item?.trang_thai ?? 'chua_bat_dau';
@@ -65,6 +66,7 @@
 		const progress = tienDo === '' ? null : Number(tienDo);
 		if (!reportOnly && ten.trim() !== (item?.ten ?? '')) fields.ten = ten.trim();
 		if (!reportOnly && ma.trim() !== (item?.ma_viec ?? '')) fields.ma = ma.trim();
+		if ((batDau || null) !== (item?.bat_dau ?? null)) fields.bat_dau = batDau || null;
 		if ((han || null) !== (item?.han ?? null)) fields.han = han || null;
 		if ((hanGio || null) !== (item?.han_gio ?? null)) fields.han_gio = hanGio || null;
 		if (trangThai !== (item?.trang_thai ?? 'chua_bat_dau')) fields.trang_thai = trangThai;
@@ -146,7 +148,11 @@
 				placeholder={$i18n.t('Leave empty for K9 to give one')}
 			/>
 		</label>
-		<div class="grid grid-cols-2 gap-2">
+		<div class="grid grid-cols-2 gap-2 sm:grid-cols-[1fr_1fr_6.5rem]">
+			<label class="flex flex-col gap-1 text-xs text-gray-500">
+				{$i18n.t('Start date')}
+				<input type="date" class={input} bind:value={batDau} max={han || undefined} />
+			</label>
 			<label class="flex flex-col gap-1 text-xs text-gray-500">
 				{$i18n.t('Due date')}
 				<input type="date" class={input} bind:value={han} />

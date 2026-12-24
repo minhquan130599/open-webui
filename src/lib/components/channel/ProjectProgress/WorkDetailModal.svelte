@@ -56,6 +56,7 @@
 		ten: 'Name',
 		trang_thai: 'Status',
 		tien_do: 'Progress',
+		bat_dau: 'Start date',
 		han: 'Due date',
 		vuong_mac: 'Blocker',
 		phu_trach: 'Assignee'
@@ -65,7 +66,7 @@
 			return '—';
 		if (field === 'trang_thai') return $i18n.t(STATUS[value]?.label ?? value);
 		if (field === 'tien_do') return `${value}%`;
-		if (field === 'han') return dayOf(value, today);
+		if (field === 'bat_dau' || field === 'han') return dayOf(value, today);
 		return list(value).join(', ');
 	};
 
@@ -107,7 +108,7 @@
 		`/channels/${channelId}?thread=${step.tra_loi || step.tin}${step.tra_loi ? `&message=${step.tin}` : ''}`;
 
 	$: status = work ? STATUS[work.item.trang_thai] : null;
-	$: facts = ['phu_trach', 'han', 'tien_do'] as WorkField[];
+	$: facts = ['phu_trach', 'bat_dau', 'han', 'tien_do'] as WorkField[];
 	$: mayChange = (entry: TimeEntry) => work?.can_manage || entry.user_id === work?.user_id;
 
 	const saved = () => {
@@ -407,6 +408,16 @@
 							>{duration(data.code?.phut ?? 0)}</span
 						>
 					</div>
+					{#if data.lam_tu}
+						<div class="mb-1 flex items-baseline justify-between gap-2 text-xs">
+							<span class="text-gray-500 dark:text-gray-400">{$i18n.t('Actually started')}</span>
+							<span
+								class="tabular-nums text-gray-900 dark:text-gray-100"
+								title={$i18n.t('The first day time was recorded on this work')}
+								>{dayOf(data.lam_tu, data.today)}</span
+							>
+						</div>
+					{/if}
 					{#if data.entries.length}
 						<ul class="divide-y divide-gray-100 text-xs dark:divide-gray-800">
 							{#each data.entries as entry (entry.id)}

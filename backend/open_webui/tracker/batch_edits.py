@@ -47,7 +47,7 @@ def _row_label(row: dict, index: int) -> str:
 def _given(row: dict) -> dict:
     """The values a row gives, as the fields of a change by hand (before checking)."""
     status = _text(row.get('status')).lower()
-    given = {'ten': row.get('title'), 'han': row.get('due'), 'han_gio': row.get('due_time'),
+    given = {'ten': row.get('title'), 'bat_dau': row.get('start'), 'han': row.get('due'), 'han_gio': row.get('due_time'),
              'trang_thai': STATUS_IN.get(status, status) if status else None, 'tien_do': row.get('progress'),
              'vuong_mac': row.get('blocker')}
     # A blank name or status means "not given"; a blank deadline or blocker clears it.

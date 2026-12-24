@@ -55,7 +55,7 @@ Một số dòng phía sau:
   khách hàng là doi_tuong, không phải ten_viec), vuong_mac (khó khăn, vướng mắc, rủi ro của việc), phu_trach (người hoặc nhóm trong
   công ty được giao làm), phoi_hop (người / đơn vị phối hợp, hỗ trợ), lien_he (người liên hệ, đầu mối phía khách hàng /
   đối tác, thường đi kèm số điện thoại, email, Zalo), duyet (người duyệt, người yêu cầu, người giao), han (hạn phải
-  xong), ngay_khac (ngày bắt đầu, ngày gửi, ngày cập nhật, ngày sinh), trang_thai (trạng thái), tien_do (phần trăm /
+  xong), bat_dau (ngày việc bắt đầu), ngay_khac (ngày gửi, ngày cập nhật, ngày làm, ngày sinh), trang_thai (trạng thái), tien_do (phần trăm /
   mức hoàn thành của chính việc), ghi_chu (ghi chú, tình trạng, bước tiếp theo, kết quả, mô tả chi tiết), ma_viec (mã riêng của
   từng việc, mỗi việc một mã; không phải STT, mã dự án, mã khách hàng hay mã cơ hội), ma (mã khác, STT),
   khac (cột khác hoặc không chắc). Bảng có thể không có dòng tiêu đề: xét cả nội dung các ô. Không chắc thì ghi khac.
@@ -115,8 +115,12 @@ của sheet, đánh số:
   với kế hoạch đó, không phải tháng 6, tháng 10. Giá trị hạn có kèm "ngày khác ghi cùng dòng" (ngày bắt đầu, ngày gửi):
   hạn không trước ngày bắt đầu của chính việc; ô 2026-08-12 trên dòng bắt đầu 04/12/2026 là ngày 08/12/2026. Chỉ đọc
   ngày của ô hạn, không lấy ngày khác thay cho hạn.
+- "bat_dau": ngày việc bắt đầu, dạng YYYY-MM-DD, đọc theo cùng cách như "han"; ô là một khoảng ngày thì lấy ngày đầu.
+- "tu_ngay": chỉ cho các giá trị của nhóm "han" là một khoảng ngày ("01/12 - 19/12"): ngày đầu của khoảng, với số của giá
+  trị đó trong nhóm "han"; không có khoảng nào thì bỏ mục này.
 Chỉ trả về các nhóm có ở trên, mỗi giá trị với đúng số của nó trong danh sách. Trả về đúng một JSON:
-{{"phu_trach": {{"1": ["..."]}}, "trang_thai": {{"4": "dang_lam"}}, "tien_do": {{"7": 60}}, "han": {{"9": "2026-12-05"}}}}"""
+{{"phu_trach": {{"1": ["..."]}}, "trang_thai": {{"4": "dang_lam"}}, "tien_do": {{"7": 60}}, "han": {{"9": "2026-12-05"}},
+ "bat_dau": {{"12": "2026-12-01"}}, "tu_ngay": {{"9": "2026-12-01"}}}}"""
 
 
 ONE_COLUMN_PROMPT = """File bảng tính "{name}", sheet "{sheet}"; mỗi dòng dữ liệu là một việc. Các cột sau đều được
@@ -125,7 +129,8 @@ ONE_COLUMN_PROMPT = """File bảng tính "{name}", sheet "{sheet}"; mỗi dòng 
 Cột nào ghi {what} của chính việc trên dòng? Chọn đúng một cột; không cột nào ghi điều đó thì để rỗng.
 Trả về đúng một JSON: {{"ly_do": "một câu", "cot": "chữ cái của cột hoặc rỗng"}}"""
 ONE_COLUMN_ROLES = {  # roles a row has one value of: with several columns, the first filled cell used to win
-    'trang_thai': 'trạng thái thực hiện', 'han': 'hạn phải xong', 'tien_do': 'mức hoàn thành',
+    'trang_thai': 'trạng thái thực hiện', 'han': 'hạn phải xong', 'bat_dau': 'ngày bắt đầu theo kế hoạch',
+    'tien_do': 'mức hoàn thành',
     # The object a row's work is for, added to the task's name: with the opportunity, the customer and the solution all
     # read as objects, every name of bd2's OPP sheet carried all three ("– Mua sắm phần mềm EDR / Khách hàng: … / …").
     'doi_tuong': 'đối tượng chính (khách hàng, dự án, tỉnh, đơn vị) mà việc thuộc về, ghi ngắn gọn nhất',
@@ -381,7 +386,7 @@ def _join_rows(tasks: list[dict], joined: dict, body: list, roles: dict, named: 
             first['cac_dong'] = [*first['cac_dong'], number]
             first['phu_trach'] = list(dict.fromkeys([*first['phu_trach'], *other['phu_trach']]))
             first['chi_tiet'] = list(dict.fromkeys([*first['chi_tiet'], *other['chi_tiet']]))[:JOINED_DETAILS]
-            for field in ('han', 'tien_do', 'vuong_mac', 'ma', 'ma_viec'):
+            for field in ('bat_dau', 'han', 'tien_do', 'vuong_mac', 'ma', 'ma_viec'):
                 if first.get(field) in (None, '') and other.get(field) not in (None, ''):
                     first[field] = other[field]
             dropped.add(number)
@@ -444,26 +449,27 @@ async def _read_sheet(
     offsets: dict = {}  # kind -> the number before its first value in the values call
 
     async def values_call():
-        columns = {kind: [] for kind in ('phu_trach', 'trang_thai', 'tien_do', 'han')}
+        columns = {kind: [] for kind in ('phu_trach', 'trang_thai', 'tien_do', 'han', 'bat_dau')}
         # The other dates written on the rows of a deadline (start, sent, updated): a deadline Excel turned from the
         # typed "08/12" into 2026-08-12, on a row starting 04/12/2026, was read alone as 12 August (epj: 123 days late).
-        beside: dict[str, list[str]] = {}
+        beside: dict[tuple[str, str], list[str]] = {}
         for _, r in body:
-            others = [' '.join(c.split())[:40] for c in _cells(r, roles, 'ngay_khac') if c.strip()]
+            dates = {k: [' '.join(c.split())[:40] for c in _cells(r, roles, k)] for k in ('bat_dau', 'ngay_khac', 'han')}
+            near = {'han': [*dates['bat_dau'], *dates['ngay_khac']], 'bat_dau': dates['han']}
             for kind in columns:
                 for value in _cells(r, roles, kind):
                     value = ' '.join(value.split())[:200]
                     if (value not in columns[kind] and value not in known_values.get(kind, {})
                             and len(columns[kind]) < VALUES_MAX):
                         columns[kind].append(value)
-                    if kind == 'han' and others:
-                        kept = beside.setdefault(value, [])
-                        kept += [o for o in others if o not in kept and o != value][: max(0, 3 - len(kept))]
+                    if near.get(kind):
+                        kept = beside.setdefault((kind, value), [])
+                        kept += [o for o in near[kind] if o not in kept and o != value][: max(0, 3 - len(kept))]
         if not any(columns.values()):
             return columns, {}
 
         def shown(kind: str, value: str) -> str:
-            near = beside.get(value) if kind == 'han' else None
+            near = beside.get((kind, value))
             return f'{value} (ngày khác ghi cùng dòng: {", ".join(near)})' if near else value
 
         # One numbering over all the groups: numbered 1… in each group, the model once answered the statuses with the
@@ -482,20 +488,23 @@ async def _read_sheet(
     (columns, values) = results[-1]
     answers = results[:-1]
 
-    def read(kind: str) -> dict:
+    def read(kind: str, group: str = '') -> dict:
+        # group: the group whose values it is said of, when it is not one of its own (the first day of a deadline's span)
+        group = group or kind
         given = values.get(kind) if isinstance(values, dict) else None
-        low, count = offsets.get(kind, 0), len(columns[kind])
+        low, count = offsets.get(group, 0), len(columns[group])
         pairs = [(str(key).strip(), value) for key, value in (given.items() if isinstance(given, dict) else [])]
         known = dict(known_values.get(kind) or {})
         if any(not key.isdigit() or not low < int(key) <= low + count for key, value in pairs if value is not None):
             report['fast_values_misnumbered'] = report.get('fast_values_misnumbered', 0) + 1
             return known  # answered with another group's numbers: none of it can be tied to a value
-        fresh = {columns[kind][int(key) - low - 1]: value for key, value in pairs if key.isdigit() and low < int(key) <= low + count}
+        fresh = {columns[group][int(key) - low - 1]: value for key, value in pairs if key.isdigit() and low < int(key) <= low + count}
         if fresh:
             known_values.setdefault(kind, {}).update(fresh)
         return {**known, **fresh}
 
     owners_of, status_of, percent_of, due_of = read('phu_trach'), read('trang_thai'), read('tien_do'), read('han')
+    start_of, span_of = read('bat_dau'), read('tu_ngay', 'han')
     numbers = {n for n, _ in body}
     not_tasks, groups, split = set(), set(), set()
     titles, blockers, gaps = {}, {}, []
@@ -636,6 +645,16 @@ async def _read_sheet(
             if due:
                 due_cell = cell
                 break
+        start = None
+        # Its own column, else the first day of a deadline the model read as a span (one day alone is not a span).
+        for cell in _cells(row, roles, 'bat_dau'):
+            start, _ = _checked_date(start_of.get(' '.join(cell.split())[:200]) or None, cell, f' {normalize_key(cell)} ')
+            if start:
+                break
+        spans = [due_cell] if due_cell and not start and span_of.get(' '.join(due_cell.split())[:200]) else []
+        for cell in spans:
+            start, _ = _checked_date(span_of[' '.join(cell.split())[:200]], cell, f' {normalize_key(cell)} ')
+            start = start if start != due else None
         progress = None
         for cell in _cells(row, roles, 'tien_do'):
             value = percent_of.get(' '.join(cell.split())[:200])
@@ -665,7 +684,8 @@ async def _read_sheet(
             'sheet': sheet, 'dong': number, 'cac_dong': [], 'ma': ' '.join(codes[0].split())[:80] if codes else None,
             'ma_viec': clean_code(own_codes[0]) if own_codes else None,
             'ten': title, 'chi_tiet': [d for d in details if d][:8],
-            'phu_trach': owners, 'doi_nhom': [], 'chua_khop': [], 'han': due, 'trang_thai': status, 'tien_do': progress,
+            'phu_trach': owners, 'doi_nhom': [], 'chua_khop': [], 'bat_dau': start, 'han': due,
+            'trang_thai': status, 'tien_do': progress,
             'trang_thai_tu_tep': written,
             'hoan_thanh_luc': None,
             'vuong_mac': clip(' | '.join(_cells(row, roles, 'vuong_mac')), 300) or blockers.get(number),
