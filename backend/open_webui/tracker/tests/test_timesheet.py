@@ -424,6 +424,9 @@ async def test_the_assistant_reads_the_time_a_person_may_see(owner, monkeypatch)
     assert (await ask(owner, date_from='12/2026', date_to='12/2026'))['total_minutes'] == 165
     # A member sees their own; so does a manager asking where all members read the answer.
     assert [(e['person'], e['note']) for e in (await ask(hoa))['lines']] == [('Hoa', 'gọi khách')]
+    mine = await ask(hoa, project=None, person='Hoa')  # by their own name: all they ever recorded, everywhere
+    assert (mine['total'], mine['from'], mine['whose']) == ('30p', '2026-12-22', 'only Hoa')
+    assert (await ask(hoa, project=None, person='Lan'))['total_minutes'] == 0
     assert [e['person'] for e in (await ask(owner, chat=f'channel:{channel.id}'))['lines']] == ['Lan']
     assert [p['project'] for p in (await ask(hoa, project=None))['by_project']] == [channel.name]
     assert 'error' in await ask(owner, date_from='hôm qua')

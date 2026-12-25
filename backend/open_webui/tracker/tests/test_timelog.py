@@ -382,6 +382,14 @@ async def test_hours_waiting_are_recorded_when_approved(owner, monkeypatch, mode
     assert len(entry['gio_cho']['dong']) == 2 and 'không đọc được ngày' in entry['ly_do']
     await again()
     entry, = await waiting()  # still asked, once
+
+    from open_webui.tracker import tools
+
+    async def ask(user, person, **kw):
+        return json.loads(await tools.get_project_timesheet(person=person, __user__={'id': user.id}, **kw))
+
+    told = await ask(owner, outsider.email, project=channel.id)
+    assert told['total_minutes'] == 0 and [w['time'] for w in told['waiting_for_approval']] == ['7h']
     with pytest.raises(edits.EditError):
         await edits.resolve_pending(channel.id, entry['id'], True, user=nhat)
     assert len(await waiting()) == 1 and await _entries(channel) == []
@@ -391,6 +399,14 @@ async def test_hours_waiting_are_recorded_when_approved(owner, monkeypatch, mode
     outside = timesheet.outside_id(outsider.name, outsider.email)
     expected = {(stranger.id, 480), (outside, 420)}
     assert {(e[1], e[3]) for e in await _entries(channel)} == expected and len(await _entries(channel)) == 2
+    # Asked by name alone: found in every project the asker may see, whatever the week; not by a plain member.
+    for person in ('chưa có tài khoản', outsider.email):
+        told = await ask(owner, person)
+        assert ({p['person'] for p in told['by_person']}, told['from']) == ({outsider.name}, '2026-11-27'), told
+        assert channel.name in {p['project'] for p in told['by_project']}
+    assert (await ask(owner, 'chưa có tài khoản', project=channel.id, date_from='10/2026', date_to='10/2026'))['total_minutes'] == 0
+    told = await ask(nhat, 'chưa có tài khoản')
+    assert told['by_person'] == [] and 'chỉ xem được giờ của mình' in ' '.join(told['notes'])
     works = set(await _items(channel.id))
     await again()  # neither asked nor recorded again
     assert await waiting() == [] and set(await _items(channel.id)) == works
