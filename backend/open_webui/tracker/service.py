@@ -447,17 +447,24 @@ def _drop_ai_tasks(state, old_state, messages: list[Message], names: set[str], t
 
 
 CLOSED_SHOWN = 5
+CLOSED_OWN_SHOWN = 60  # in a rebuild: closed items made from the messages being read
 CLOSED_MIN_SCORE = 0.55  # bge-m3 cosine; below it a closed item is not about these messages
 CLOSED_MIN_WORDS = 2  # without embeddings: words shared with the messages
 
 
-async def _closed_for_prompt(archive_by_id: dict[str, dict], texts: list[str]) -> list[dict]:
+async def _closed_for_prompt(archive_by_id: dict[str, dict], texts: list[str], sent: frozenset = frozenset()) -> list[dict]:
     """The closed or cancelled items closest to these messages, shown to the model so it can tell work done again
     or reopened from new work (it never saw them before). Chosen by meaning (the embedding model), else by shared
-    words; the decision itself is the model's."""
-    entries = list(archive_by_id.values())[-200:]
+    words; the decision itself is the model's.
+
+    sent: in a rebuild, the ids of the messages read now. Every closed item made from one of them is shown first: the
+    model is about to meet that work again, and one it is not shown comes back as open work."""
+    own = [e for e in archive_by_id.values()
+           if sent and any(str(s).startswith('msg:') and s[4:] in sent for s in e.get('nguon') or [])][-CLOSED_OWN_SHOWN:]
+    own_ids = {e['id'] for e in own}
+    entries = [e for e in archive_by_id.values() if e['id'] not in own_ids][-200:]
     if not entries:
-        return []
+        return own
     item_texts = [' '.join([e.get('ten') or '', *(e.get('chi_tiet') or [])[:3], *(e.get('phu_trach') or [])]) for e in entries]
     scores = await relevance.item_scores(item_texts, texts)
     if scores is None:
@@ -469,7 +476,7 @@ async def _closed_for_prompt(archive_by_id: dict[str, dict], texts: list[str]) -
     else:
         floor = CLOSED_MIN_SCORE
     ranked = sorted(range(len(entries)), key=lambda i: scores[i], reverse=True)
-    return [entries[i] for i in ranked[:CLOSED_SHOWN] if scores[i] >= floor]
+    return own + [entries[i] for i in ranked[:CLOSED_SHOWN] if scores[i] >= floor]
 
 
 def _group_time(group: list[PromptMessage]) -> int:
@@ -1938,7 +1945,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 or (tiers and len(state.hang_muc) > tiers)
                 else None
             )
-            closed = await _closed_for_prompt(archive_by_id, texts)
+            closed = await _closed_for_prompt(
+                archive_by_id, texts, frozenset(m.id for m in group) if rebuilding else frozenset())
             # A proposed change of an open item (tracker.permits) is not work a message could give details to.
             askable = [e for e in state.cho_xac_nhan if not e.de_nghi_sua]
             waiting_shown = await _closest(askable, [item_text(e) for e in askable], texts, WAITING_SHOWN, CLOSED_MIN_SCORE)
@@ -1952,7 +1960,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             }
             chat_messages, ref_map = build_update_messages(
                 channel.name, state, group, TZ, TRACKER_MESSAGE_MAX_CHARS, group_ns, members, roles, scores,
-                closed, shown_ids, parents, pinned, waiting_shown,
+                closed, shown_ids, parents, pinned, waiting_shown, rebuilding,
             )
             refs = list(ref_map)
             try:
@@ -1996,7 +2004,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 shown_ids = []
                 chat_messages, ref_map = build_update_messages(
                     channel.name, state, group, TZ, TRACKER_MESSAGE_MAX_CHARS, group_ns, members, roles, scores,
-                    closed, shown_ids, parents, pinned | wanted, waiting_shown,
+                    closed, shown_ids, parents, pinned | wanted, waiting_shown, rebuilding,
                 )
                 refs = list(ref_map)
                 try:

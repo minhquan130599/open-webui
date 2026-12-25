@@ -54,6 +54,15 @@ Viết tiếng Việt, ngắn gọn. Chỉ trả về một đối tượng JSON
 SYSTEM_PROMPT = SYSTEM_PROMPT.replace('{ANSWER_SHAPE}', answer_shape())
 
 
+# Said only while a channel is read again from its first message. The closed items are still shown then (they must not come
+# back), and beside an empty list of open work the model took every message as already recorded: cat-lạng-sơn lost the work
+# at 80% that no list had.
+REBUILD_NOTE = """KÊNH ĐANG ĐƯỢC ĐỌC LẠI TỪ ĐẦU: danh sách việc đang mở được lập lại từ trống, {listed}. Xét TỪNG VIỆC mà tin nêu, không xét cả tin (một tin có thể vừa nói việc đã đóng vừa nói việc khác):
+- Đúng là một việc trong "viec_da_dong", và không tin nào sau đó nói làm lại hay làm tiếp: không ghi.
+- Đã có trong "hang_muc": ghi task có id đó khi tin làm nó thay đổi.
+- Không có trong cả hai danh sách: việc đó CHƯA được ghi nhận, phải ghi task mới với trạng thái, tiến độ, hạn mới nhất trong các tin dưới đây, kể cả khi nó giống hay liên quan tới một việc đã đóng. Chỉ được nói "đã ghi nhận" về việc có #id trong hai danh sách."""
+
+
 @dataclass
 class PromptMessage:
     id: str
@@ -159,6 +168,7 @@ def build_update_messages(
     parents: Optional[dict[str, PromptMessage]] = None,
     pinned: Optional[set[str]] = None,
     waiting: Optional[list] = None,
+    rebuilding: bool = False,
 ) -> tuple[list[dict], dict[str, str]]:
     """Return the chat messages for one batch and the ref -> source id map. item_scores: how close each current
     item is to these messages (tracker.relevance), to choose the items shown when they do not all fit. closed: the
@@ -169,7 +179,8 @@ def build_update_messages(
     states), and items of the thread a message replies to "việc của luồng mà mX trả lời"; both are always shown.
     pinned: other items always shown (the open work the same people reported before: a new plan finds the old one).
     waiting: the waiting entries closest to these messages (schema.PendingItem), not in the progress yet: a message
-    that gives one an owner, a due date or progress names its id; their ids go to shown_ids too."""
+    that gives one an owner, a due date or progress names its id; their ids go to shown_ids too.
+    rebuilding: the channel is being read again from its first message (REBUILD_NOTE)."""
     parents = parents or {}
     ref_by_id = {m.id: f'm{i + 1}' for i, m in enumerate(messages)}
     lines = [
@@ -215,12 +226,16 @@ def build_update_messages(
         if shown_ids is not None:
             shown_ids.append(entry.id)
     waiting_block = '\n\nVIỆC CHỜ DUYỆT (chưa tính vào tiến độ):\n' + '\n'.join(waiting_lines) if waiting_lines else ''
+    note = ''
+    if rebuilding:
+        listed = 'tới lúc này chỉ có các việc trong "hang_muc"' if state.hang_muc else 'hiện CHƯA CÓ việc nào đang mở'
+        note = REBUILD_NOTE.format(listed=listed) + '\n\n'
     user_prompt = (
         f'Hôm nay: {format_time(now_ns, tz)[:10]}\n'
         f'Kênh (dự án): {channel_name}\n'
         f'THÀNH VIÊN KÊNH (chỉ để nhận tên): {", ".join(members) if members else "(không rõ)"}\n'
         f'CHỨC VỤ / NHÓM ĐÃ KHAI BÁO: {"; ".join(roles) if roles else "(chưa có)"}\n\n'
-        f'TRẠNG THÁI HIỆN TẠI:\n{previous or "(chưa có)"}{waiting_block}\n\n'
+        f'{note}TRẠNG THÁI HIỆN TẠI:\n{previous or "(chưa có)"}{waiting_block}\n\n'
         f'TIN NHẮN MỚI:\n<du_lieu>\n' + '\n'.join(lines) + '\n</du_lieu>'
     )
     ref_map = {ref: f'msg:{message_id}' for message_id, ref in ref_by_id.items()}

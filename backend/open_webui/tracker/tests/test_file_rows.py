@@ -558,6 +558,37 @@ def test_a_closed_item_made_from_a_message_of_the_batch_says_so():
     assert lines['- #c1'].endswith('| từ m2') and 'từ m' not in lines['- #c2']
 
 
+def test_a_channel_read_again_says_its_list_of_open_work_starts_empty():
+    # cat-lạng-sơn read again: beside its closed items and no open one, the model took every message as recorded and the
+    # work at 80% was lost.
+    import datetime as dt
+
+    from open_webui.tracker.prompts import PromptMessage, build_update_messages
+
+    message = PromptMessage(id='a', created_at=1_700_000_000_000_000_000, user_name='Nghĩa', content='Hoàn thiện báo cáo, 80%')
+    closed = [{'id': 'c1', 'ten': 'Gửi dự thảo', 'nguon': ['msg:a'], 'archived_at': message.created_at}]
+
+    def asked(state, **kwargs):
+        return build_update_messages('c', state, [message], dt.UTC, 500, message.created_at, closed=closed, **kwargs)[0][1]['content']
+
+    empty, some = ProjectState(), ProjectState(hang_muc=[WorkItem(id='e1', ten='Bước 1')])
+    assert 'ĐỌC LẠI TỪ ĐẦU' not in asked(empty) and 'hiện CHƯA CÓ việc nào đang mở' in asked(empty, rebuilding=True)
+    again = asked(some, rebuilding=True)
+    assert 'ĐỌC LẠI TỪ ĐẦU' in again and 'CHƯA CÓ việc nào' not in again and '#c1' in again
+
+
+@pytest.mark.asyncio
+async def test_closed_items_of_the_messages_read_again_are_all_shown(monkeypatch):
+    async def no_scores(*args):
+        return None
+
+    monkeypatch.setattr(service.relevance, 'item_scores', no_scores)
+    archive = {f'c{i}': {'id': f'c{i}', 'ten': f'Tên {i}', 'nguon': ['msg:a' if i < 8 else 'msg:z']} for i in range(12)}
+    assert await service._closed_for_prompt(archive, ['khác hẳn']) == []
+    shown = await service._closed_for_prompt(archive, ['khác hẳn'], frozenset({'a'}))
+    assert [e['id'] for e in shown] == [f'c{i}' for i in range(8)]
+
+
 def test_the_message_sent_with_a_file_wins_over_the_file():
     row = {**_rows(1)[0], 'han': '2026-11-19'}
     item = WorkItem(id='e1', ten='Bước 1', han='2026-11-20', nguon=['msg:old'])
