@@ -464,7 +464,8 @@ async def _summarize_item(channel_id: str, message: Message, item: dict) -> tupl
             return None, False, None
         summary = await _summarize_image(f'image:{content_hash}', channel_id, file.id, file.path)
         extraction = await _image_extraction(channel_id, file, name, content_hash) if TRACKER_ENABLE_FILES else None
-        if extraction and extraction.get('items'):
+        # A time sheet has no work rows, only lines of hours (timelog).
+        if extraction and (extraction.get('items') or (extraction.get('gio') or {}).get('dong')):
             return f'{name}: {summary}\n{_extraction_line(name, extraction)}', False, extraction
         return f'{name}: {summary}', False, None
 

@@ -390,9 +390,16 @@ async def apply(channel, message, result: dict, state, ctx, sender_id: Optional[
         else:
             good.append({**line, 'user_id': user_id})
 
-    used = {line['viec'] for line in good}
+    # Work people spent time on is work of the project, also when none of its lines can be recorded (its people are not in
+    # the channel, or the sender may not record for them): only the hours wait.
+    used = {line['viec'] for line in found['dong']}
     works = [w for w in found['viec'] if w['khoa'] in used]
-    item_of = await _place(channel, message, result, works, good, state, ctx, sender_id, day, archive, workers, context,
+    people = {}
+    for line in found['dong']:
+        person = workers.get(_person(line, ctx, workers)) or line['nguoi']
+        if line['viec'] and person:
+            people.setdefault(line['viec'], []).append(person)
+    item_of = await _place(channel, message, result, works, people, state, ctx, sender_id, day, archive, context,
                            _candidate, filerows, _add_sources, set_code)
     lines = [{'viec': item_of[line['viec']], 'ma': line['ma'], 'ten': line['ten'], 'user_id': line['user_id'], 'ngay': line['ngay'],
               'phut': line['phut'], 'ghi_chu': line['mo_ta'] + (' (OT)' if line['ot'] else '')} for line in good]
@@ -406,11 +413,11 @@ async def apply(channel, message, result: dict, state, ctx, sender_id: Optional[
             id=new_item_id(), ten=f'Chưa ghi được giờ trong tệp {name}'[:200], chua_giao=True, tao_luc=day, cap_nhat_luc=day,
             tin_lien_quan=[f'msg:{message.id}'], ly_do=f'{told}. Hãy ghi các dòng này trong bảng giờ, rồi bỏ mục này.'[:900],
         ).model_dump())
-    return (f'{name}: bảng ghi giờ làm, {len(lines)}/{len(found["dong"])} dòng giờ được ghi vào bảng giờ của {len(works)} việc. '
+    return (f'{name}: bảng ghi giờ làm, {len(lines)}/{len(found["dong"])} dòng giờ được ghi vào bảng giờ, {len(works)} việc trong bảng đã có trong danh sách. '
             'Nội dung làm từng ngày không phải việc mới, không tạo hay đổi việc theo tệp này.')
 
 
-async def _place(channel, message, result, works, good, state, ctx, sender_id, day, archive, workers, context,
+async def _place(channel, message, result, works, people, state, ctx, sender_id, day, archive, context,
                  _candidate, filerows, _add_sources, set_code) -> dict[str, str]:
     """{work of the log: item id}. A work whose code an item has is that item, closed or not; for the others the model
     says which item they are, and one that is none is new. Status, deadline and owners of known work are left alone."""
@@ -423,7 +430,7 @@ async def _place(channel, message, result, works, good, state, ctx, sender_id, d
     items = {i.id: i for i in state.hang_muc}
     out, left = {}, []
     for number, work in enumerate(works, 1):
-        who = list(dict.fromkeys(workers[line['user_id']] for line in good if line['viec'] == work['khoa']))
+        who = list(dict.fromkeys(people.get(work['khoa']) or []))
         row = _candidate({'ten': work['ten'], 'phu_trach': who, 'ma_viec': work['ma'], 'trich_dan':
                           f'{work["ma"] or ""} {work["ten"]}'.strip(), 'trang_thai_tu_tep': False}, result)
         row['trang_thai_neu_moi'] = 'dang_lam'  # hours were spent on it

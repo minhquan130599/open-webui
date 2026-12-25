@@ -76,6 +76,7 @@ async def _send(channel, user, rows, monkeypatch, text='log work tháng 11', nam
 
 
 readings: dict = {}
+real_attachments = media.summarize_attachments
 
 
 @pytest.fixture(autouse=True)
@@ -173,12 +174,12 @@ async def test_lines_that_cannot_be_recorded_are_told(owner, monkeypatch, model)
 
     channel, nhat, hoa, stranger = await _channel(owner), await _user('Trần Nhật'), await _user('Hoa'), await _user('Người Lạ')
     await _join(channel, nhat, hoa)
-    # A member records their own hours, not another's; no work is made for lines that are not recorded.
+    # A member records their own hours, not another's; the work of the other lines is still followed.
     await _send(channel, nhat, [
         _row(nhat, '2026-11-27', '8', 'a'), _row(hoa, '2026-11-27', '8', 'b', OTHER), _row(stranger, '2026-11-27', '8', 'c', OTHER),
         _row(nhat, '', '8', 'd'), _row(nhat, '2099-01-01', '8', 'e')], monkeypatch)
     assert [e[1:4] for e in await _entries(channel)] == [(nhat.id, '2026-11-27', 480)]
-    assert len(await _items(channel.id)) == 1
+    assert {i['ma_viec'] for i in (await _items(channel.id)).values()} == {'BHXH24015-359', 'BHXH24015-360'}
     waiting = (await Trackers.get_state(channel.id)).state['cho_xac_nhan']
     told = waiting[0]['ly_do']
     assert len(waiting) == 1 and all(w in told for w in ('không có quyền', 'Người Lạ', 'không đọc được ngày', 'ngày chưa tới'))
@@ -305,3 +306,41 @@ async def test_a_real_spreadsheet_and_a_picture_reach_the_hours(owner, monkeypat
     Image.new('RGB', (40, 40)).save(picture)
     read = await media._image_extraction('-', SimpleNamespace(id=str(uuid.uuid4()), path=str(picture)), 'anh.png', uuid.uuid4().hex)
     assert [(d['ngay'], d['phut'], d['ma']) for d in read['gio']['dong']] == [('2026-11-27', 480, 'BHXH24015-359')]
+
+
+async def test_a_picture_of_hours_of_someone_outside_the_channel_still_gives_its_work(owner, monkeypatch, model, tmp_path):
+    """test123: a picture of 14 lines of one person who is not in the channel gave nothing at all."""
+    from PIL import Image
+
+    from open_webui.models.files import FileForm, Files
+    from open_webui.models.messages import MessageForm, Messages
+    from open_webui.tracker.models import Trackers
+
+    channel = await _channel(owner)
+    text = 'Issue | User | Working date | Effort\nBHXH24015-359: Bổ sung rules | Nguyễn Minh Nhật | Nov 27, 2026 | 8'
+
+    async def answer(messages, **kwargs):
+        asked = messages[-1]['content']
+        if isinstance(asked, list):
+            return text
+        if 'Chép lại MỌI dòng' in asked:
+            return json.dumps({'dong': [{'nguoi': 'Nguyễn Minh Nhật', 'ngay_goc': 'Nov 27, 2026', 'ngay': '2026-11-27', 'gio_goc': '8',
+                                         'gio': 8, 'ma_viec': 'BHXH24015-359', 'ten_viec': 'Bổ sung rules'}]})
+        return json.dumps({'ghi_gio': True, 'khong_ghi': False})
+
+    monkeypatch.setattr(llm, 'generate_text', answer)
+    monkeypatch.setattr(media, 'summarize_attachments', real_attachments)
+    picture, file_id = tmp_path / 'anh.png', str(uuid.uuid4())
+    Image.new('RGB', (40, 41)).save(picture)
+    await Files.insert_new_file(owner.id, FileForm(
+        id=file_id, filename='anh.png', path=str(picture), data={}, meta={'content_type': 'image/png', 'file_hash': file_id}))
+    await Messages.insert_new_message(MessageForm(content='danh sách việc dự án', data={
+        'files': [{'id': file_id, 'type': 'file', 'name': 'anh.png', 'content_type': 'image/png'}]}), channel.id, owner.id)
+    await Trackers.mark_dirty(channel.id)
+    await _run(channel.id, {}, monkeypatch)
+    items = list((await _items(channel.id)).values())
+    assert [(i['ma_viec'], i['ten'], i['trang_thai']) for i in items] == [('BHXH24015-359', 'Bổ sung rules', 'dang_lam')]
+    assert items[0]['phu_trach'] == ['Nguyễn Minh Nhật']
+    waiting = (await Trackers.get_state(channel.id)).state['cho_xac_nhan']
+    told = {w['ten']: w['ly_do'] for w in waiting}
+    assert 'không phải thành viên kênh' in told['Chưa ghi được giờ trong tệp anh.png'] and await _entries(channel) == []
