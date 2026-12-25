@@ -7,6 +7,7 @@
 	import { channels, mobile, showSidebar, user } from '$lib/stores';
 	import { getUserActiveStatusById } from '$lib/apis/users';
 	import { updateChannelById, updateChannelMemberActiveStatusById } from '$lib/apis/channels';
+	import { setProjectCode } from '$lib/apis/tracker';
 	import { WEBUI_API_BASE_URL } from '$lib/constants';
 
 	import ChannelModal from './ChannelModal.svelte';
@@ -58,20 +59,22 @@
 	edit={true}
 	{onUpdate}
 	onSubmit={async (payload: any) => {
-		const { name, is_private, group_ids, user_ids } = payload ?? {};
-		const res = await updateChannelById(localStorage.token, channel.id, {
-			name,
-			is_private,
-			group_ids,
-			user_ids
-		}).catch((error) => {
-			toast.error(error.message);
-		});
-
-		if (res) {
-			toast.success($i18n.t('Channel updated successfully'));
+		const { name, project_code, is_private, group_ids, user_ids } = payload ?? {};
+		try {
+			if (project_code && project_code !== channel.project_code) {
+				await setProjectCode(localStorage.token, channel.id, project_code);
+			}
+			await updateChannelById(localStorage.token, channel.id, {
+				name,
+				is_private,
+				group_ids,
+				user_ids
+			});
+		} catch (error: any) {
+			toast.error(`${error?.detail ?? error?.message ?? error}`);
+			return false;
 		}
-
+		toast.success($i18n.t('Channel updated successfully'));
 		onUpdate();
 	}}
 />
@@ -126,9 +129,12 @@
 	<a
 		class="min-w-0 flex flex-1"
 		href="/channels/{channel.id}"
-		title={channel?.is_channel_muted
-			? $i18n.t('Muted. Direct @mentions can still notify you.')
-			: undefined}
+		title={[
+			channel?.project_code && $i18n.t('Project code: {{code}}', { code: channel.project_code }),
+			channel?.is_channel_muted && $i18n.t('Muted. Direct @mentions can still notify you.')
+		]
+			.filter(Boolean)
+			.join('\n') || undefined}
 		on:click={() => {
 			console.log(channel);
 

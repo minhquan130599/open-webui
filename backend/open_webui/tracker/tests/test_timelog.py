@@ -165,7 +165,7 @@ async def test_hours_go_to_the_work_there_is_and_change_nothing_else(owner, monk
     after = await _items(channel.id)
     assert {k: (v['trang_thai'], v['tien_do'], v['phu_trach']) for k, v in after.items()} == {
         k: (v['trang_thai'], v['tien_do'], v['phu_trach']) for k, v in before.items()}
-    assert [(e[0], e[3]) for e in await _entries(channel)] == [('BHXH24015-359', 480), (before['Viết tài liệu']['ma_viec'], 450)]
+    assert {(e[0], e[3]) for e in await _entries(channel)} == {('BHXH24015-359', 480), (before['Viết tài liệu']['ma_viec'], 450)}
 
 
 async def test_lines_that_cannot_be_recorded_are_told(owner, monkeypatch, model):

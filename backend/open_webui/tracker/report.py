@@ -315,7 +315,7 @@ def _item_line(item: ReportItem, today: str) -> str:
         ', '.join(item.phu_trach) or ('CHƯA GIAO' if item.chua_giao else '-'),
         status,
         f'{item.tien_do}%' if item.tien_do is not None else '-',
-        (f'{item.bat_dau} → ' if item.bat_dau else '') + (item.han or '-') + (' QUÁ HẠN' if item.overdue(today) else ''),
+        (f'{item.bat_dau} → ' if item.bat_dau and item.bat_dau != item.han else '') + (item.han or '-') + (' QUÁ HẠN' if item.overdue(today) else ''),
         item.vuong_mac or '-',
         f'{item.tao_luc or "?"}/{item.cap_nhat_luc or "?"}/{item.hoan_thanh_luc or "-"}',
     ]

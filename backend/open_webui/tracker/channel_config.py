@@ -12,8 +12,6 @@ computed from an older snapshot: an edit made meanwhile would be lost. Roles the
     thong_bao_sua     bool: each change made by hand is announced in the channel (tracker.edits), on by default
     quyen_sua         who may change the progress: 'admin' | 'quan_ly' | 'thanh_vien' | 'moi_nguoi', or None for the
                       system default (tracker.edits.can_edit, tracker.permits)
-    ma_du_an          the project's code, the start of the work codes given here ("DA3826037-012"); None: "CV"
-                      (tracker.codes.set_project_code, which also renames the codes given before)
 """
 
 import time
@@ -22,9 +20,9 @@ from typing import Optional
 from open_webui.internal.db import get_async_db_context
 from open_webui.tracker.config import EDIT_LEVELS
 from open_webui.tracker.models import TrackerItem
-from open_webui.tracker.schema import clean_code, normalize_key
+from open_webui.tracker.schema import normalize_key
 
-EMPTY = {'vai_tro': {}, 'khong_nhan_chung': [], 'bi_danh': {}, 'thong_bao_sua': True, 'quyen_sua': None, 'ma_du_an': None}
+EMPTY = {'vai_tro': {}, 'khong_nhan_chung': [], 'bi_danh': {}, 'thong_bao_sua': True, 'quyen_sua': None}
 
 
 def _id(channel_id: str) -> str:
@@ -39,7 +37,6 @@ def _clean(data: Optional[dict]) -> dict:
         'bi_danh': {str(k): str(v) for k, v in (data.get('bi_danh') or {}).items() if k and v},
         'thong_bao_sua': data.get('thong_bao_sua') is not False,
         'quyen_sua': data.get('quyen_sua') if data.get('quyen_sua') in EDIT_LEVELS else None,
-        'ma_du_an': clean_code(data.get('ma_du_an')),
     }
 
 

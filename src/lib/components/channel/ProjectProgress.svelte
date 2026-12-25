@@ -30,11 +30,11 @@
 	import ConfirmDialog from '../common/ConfirmDialog.svelte';
 	import ItemEditModal from './ProjectProgress/ItemEditModal.svelte';
 	import EditLogModal from './ProjectProgress/EditLogModal.svelte';
-	import LogTimeModal from './ProjectProgress/LogTimeModal.svelte';
+	import WorkTimeModal from './ProjectProgress/WorkTimeModal.svelte';
 	import WorkDetailModal from './ProjectProgress/WorkDetailModal.svelte';
 	import { STATUS } from './ProjectProgress/status';
 	import TimesheetPanel from './ProjectProgress/TimesheetPanel.svelte';
-	import { duration } from './ProjectProgress/timesheet';
+	import { longDuration } from './ProjectProgress/timesheet';
 	import Spinner from '../common/Spinner.svelte';
 	import Tooltip from '../common/Tooltip.svelte';
 	import XMark from '../icons/XMark.svelte';
@@ -81,7 +81,7 @@
 	let groupBy: 'task' | 'person' = readView().groupBy ?? 'task';
 	// The work itself, or the time recorded on it.
 	let tab: 'progress' | 'timesheet' = readView().tab === 'timesheet' ? 'timesheet' : 'progress';
-	let logFor: TrackerWorkItem | null = null;
+	let timeFor: string | null = null;
 	// The work whose window (its changes and its time) is open, by its id; read again after each change.
 	let detailFor: string | null = null;
 	let detailVersion = 0;
@@ -282,8 +282,6 @@
 		AVATAR_COLORS[[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0) % AVATAR_COLORS.length];
 	const initial = (name: string) => (name.trim().split(/\s+/).pop() ?? '?').charAt(0).toUpperCase();
 
-	const cardDay = (day: string) =>
-		dayjs(day).format(dayjs(day).isSame(dayjs(), 'year') ? 'DD/MM' : 'DD/MM/YYYY');
 	const isDone = (item: TrackerWorkItem) => item.trang_thai === 'hoan_thanh';
 	const daysLeft = (item: TrackerWorkItem) =>
 		item.han ? dayjs(item.han).startOf('day').diff(dayjs().startOf('day'), 'day') : null;
@@ -1379,56 +1377,51 @@
 											<span class="truncate">{item.phu_trach.join(', ')}</span>
 										</span>
 									{/if}
-									{#if item.bat_dau}
-										<span
-											class="whitespace-nowrap text-[0.6875rem] tabular-nums"
-											title={item.han ? $i18n.t('Start date → due date') : $i18n.t('Start date')}
-											>{item.han
-												? `${cardDay(item.bat_dau)} → ${cardDay(item.han)}`
-												: $i18n.t('Starts {{day}}', { day: cardDay(item.bat_dau) })}</span
-										>
-									{/if}
-									{#if tag}
+									<!-- The dates are in the details; here only that it is late or due now. -->
+									{#if tag && (daysLeft(item) ?? 2) <= 1}
 										<span
 											class="whitespace-nowrap rounded-full px-1.5 py-0.5 text-[0.6875rem] {tag.className}"
-											title={item.han
-												? `${dayjs(item.han).format('DD/MM/YYYY')}${item.han_gio ? ` ${item.han_gio}` : ''}`
-												: ''}>{tag.text}</span
+											>{tag.text}</span
 										>
-									{:else if !item.han && !isDone(item)}
-										<span class="text-[0.6875rem] text-gray-400">{$i18n.t('No due date')}</span>
 									{/if}
-									<span class="ml-auto flex items-center gap-1">
 									{#if item.id}
 										<button
 											type="button"
-											class="whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
+											class="ml-auto whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/50"
 											title={$i18n.t('Progress and time of this work')}
 											on:click={() => (detailFor = item.id)}>{$i18n.t('View details')}</button
 										>
 									{/if}
-									{#if tracker?.codes?.[item.id]}
-										<button
-											type="button"
-											class="flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[0.6875rem] tabular-nums hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-white"
-											title={$i18n.t('Log time')}
-											on:click={() => (logFor = item)}
-											><svg
-							class="size-3"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							stroke-linecap="round"
-							stroke-linejoin="round"
-							aria-hidden="true"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2M9 2h6" /></svg
-						>{tracker.codes[item.id].phut
-												? duration(tracker.codes[item.id].phut)
-												: $i18n.t('Log time')}</button
-										>
-									{/if}
-									</span>
 								</div>
+								{#if tracker?.codes?.[item.id]}
+									{@const minutes = tracker.codes[item.id].phut}
+									<button
+										type="button"
+										class="-mx-1.5 mt-1 flex w-[calc(100%+0.75rem)] items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs text-gray-500 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-400 dark:hover:bg-gray-800 dark:hover:text-white"
+										title={$i18n.t('See the time recorded, or log time')}
+										on:click={() => (timeFor = item.id)}
+									>
+										<span class="grid w-5 shrink-0 place-items-center"
+											><svg
+												class="size-3.5"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												stroke-width="2"
+												stroke-linecap="round"
+												stroke-linejoin="round"
+												aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg
+											></span
+										>
+										<span class="flex-1">{$i18n.t('Time worked')}</span>
+										<span
+											class="tabular-nums {minutes
+												? 'font-medium text-gray-900 dark:text-gray-100'
+												: ''}"
+											>{minutes ? longDuration(minutes, $i18n.t) : $i18n.t('Not recorded')}</span
+										>
+									</button>
+								{/if}
 								{#if item.chi_tiet?.length}
 									<details class="mt-1.5 text-xs text-gray-600 dark:text-gray-300">
 										<summary class="cursor-pointer select-none text-gray-500 dark:text-gray-400"
@@ -1919,14 +1912,12 @@
 	/>
 {/if}
 
-{#if logFor && tracker?.codes?.[logFor.id]}
-	{@const code = tracker.codes[logFor.id]}
-	<LogTimeModal
-		choices={[{ id: code.id, channel_id: channel.id, ma: logFor.ma_viec ?? '', ten: logFor.ten }]}
-		codeId={code.id}
-		day={dayjs().format('YYYY-MM-DD')}
-		onClose={() => (logFor = null)}
-		onSaved={load}
+{#if timeFor}
+	<WorkTimeModal
+		channelId={channel.id}
+		itemId={timeFor}
+		onChanged={load}
+		onClose={() => (timeFor = null)}
 	/>
 {/if}
 

@@ -84,6 +84,18 @@
 	$: selected = results[selectedIndex];
 	$: suggestions = suggesting && !panel ? getSuggestions(query, $tags, $folders) : [];
 	$: scopeName = scopes.find((item) => item.id === scope)?.name ?? '';
+	// Channels found by their name or project code, above what was found inside them.
+	$: words = query.trim().toLowerCase();
+	$: foundChannels =
+		words && !scope && (kind === 'all' || kind === 'message')
+			? scopes
+					.filter(
+						(item) =>
+							item.kind === 'channel' &&
+							[item.name, item.code ?? ''].some((text) => text.toLowerCase().includes(words))
+					)
+					.slice(0, 5)
+			: [];
 	$: canCreateNote = kinds.includes('note');
 	$: selectionClass = $settings?.highContrastMode
 		? 'bg-gray-200 dark:bg-gray-800'
@@ -553,7 +565,10 @@
 											input.focus();
 										}}
 									>
-										<span class="min-w-0 truncate">{item.name}</span>{#if scope === item.id}<Check
+										<span class="min-w-0 truncate">{item.name}</span>{#if item.code}<span
+												class="shrink-0 font-mono text-[0.6875rem] text-gray-500 dark:text-gray-400"
+												>{item.code}</span
+											>{/if}{#if scope === item.id}<Check
 												className="ml-auto size-3.5 shrink-0"
 											/>{/if}
 									</button>
@@ -590,6 +605,22 @@
 								: ''}</span
 					>
 				</div>
+				{#each foundChannels as channel (channel.id)}
+					<a
+						href="/channels/{channel.id.replace('channel:', '')}"
+						class="focus-ring flex min-h-8 items-center gap-2 rounded-xl px-2 py-1 hover:bg-gray-50/70 dark:hover:bg-gray-800/60"
+						on:click={close}
+					>
+						<Hashtag className="size-3.5 shrink-0 text-gray-500 dark:text-gray-400" />
+						<span class="min-w-0 flex-1 truncate"
+							><HighlightedText text={channel.name} {query} /></span
+						>
+						{#if channel.code}<span
+								class="shrink-0 font-mono text-[0.6875rem] text-gray-500 dark:text-gray-400"
+								><HighlightedText text={channel.code} {query} /></span
+							>{/if}
+					</a>
+				{/each}
 				<div
 					bind:this={list}
 					id="workspace-search-results"
@@ -657,7 +688,7 @@
 							>{$i18n.t('Try again')}</button
 						>
 					</div>
-				{:else if !loading && !results.length}<div
+				{:else if !loading && !results.length && !foundChannels.length}<div
 						class="m-auto px-5 py-6 text-center text-xs text-gray-500 dark:text-gray-400"
 					>
 						<p>{query ? $i18n.t('No matches found') : $i18n.t('Nothing here yet')}</p>

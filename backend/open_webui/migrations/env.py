@@ -18,6 +18,7 @@ from open_webui.models.comments import Comment, CommentReaction  # noqa: F401
 from open_webui.models.notifications import Notification  # noqa: F401
 from open_webui.tracker.codes import WorkCode  # noqa: F401
 from open_webui.tracker.models import TrackerItem, TrackerState  # noqa: F401
+from open_webui.tracker.projects import ProjectCode  # noqa: F401
 from open_webui.tracker.timesheet import TimesheetEntry  # noqa: F401
 from open_webui.file_pipeline.models import FileJob, FilePage  # noqa: F401
 from sqlalchemy import create_engine, engine_from_config, inspect, pool

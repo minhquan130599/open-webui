@@ -16,6 +16,7 @@ from open_webui.models.messages import Message
 from open_webui.models.notes import Note, PinnedNote, matching_page
 from open_webui.models.shared_chats import SharedChat
 from open_webui.models.users import User
+from open_webui.tracker import hooks as tracker_hooks
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.auth import get_verified_user
 from pydantic import BaseModel, Field
@@ -44,6 +45,7 @@ class SearchScope(BaseModel):
     id: str
     name: str
     kind: Literal['folder', 'channel']
+    code: str | None = None  # the channel's project code
 
 
 class SearchResponse(BaseModel):
@@ -186,7 +188,11 @@ async def search_workspace(  # noqa: C901 — keep permission scoping and source
         for channel_id, names in participants.items():
             channel_names[channel_id] = ', '.join(names) or user.name
     scopes = [SearchScope(id='folder:' + f.id, name=f.name, kind='folder') for f in folder_rows]
-    scopes += [SearchScope(id='channel:' + c.id, name=channel_names[c.id], kind='channel') for c in channels]
+    project_codes = await tracker_hooks.get_project_codes([c.id for c in channels])
+    scopes += [
+        SearchScope(id='channel:' + c.id, name=channel_names[c.id], kind='channel', code=project_codes.get(c.id))
+        for c in channels
+    ]
     scopes.sort(key=lambda s: (s.kind, s.name.lower(), s.id))
     shared_folder_ids = set(
         (

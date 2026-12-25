@@ -41,6 +41,7 @@
 	$: filteredItems = [..._users, ..._models, ..._channels, ..._apps].filter(
 		(u) =>
 			u.label.toLowerCase().includes(query.toLowerCase()) ||
+			(u.data?.project_code ?? '').toLowerCase().includes(query.toLowerCase() || ' ') ||
 			u.id.toLowerCase().includes(query.toLowerCase())
 	);
 

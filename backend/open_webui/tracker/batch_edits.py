@@ -126,7 +126,7 @@ async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evi
     evidence: what the user wrote and the files they sent (tools.user_evidence); a channel not in it is not saved.
     from_file: the items the tracker already wrote from the file the rows were read from; a "new" row is then one of
     them unless the user said it is new (force_new), so it is chosen among them instead of being added again."""
-    from open_webui.tracker import edits
+    from open_webui.tracker import edits, projects
     from open_webui.tracker.models import Trackers
     from open_webui.tracker.tools import _accessible_channels, _resolve_project, named_by_user
     from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX
@@ -166,7 +166,7 @@ async def plan(rows: list[dict], user, user_id: str, chat_id: Optional[str], evi
                             'ly_do': f'Có nhiều kênh cùng tên "{project}": chọn kênh (project = id của kênh).',
                             'kenh_ung_vien': found})
                 continue
-            if channel is not None and not named_by_user(channel, evidence):
+            if channel is not None and not named_by_user(channel, evidence, (await projects.codes_of([channel.id])).get(channel.id)):
                 skip(f'Kênh "{channel.name}" không có trong tin nhắn hay file của người dùng: người dùng phải tự nêu kênh.')
                 continue
             if channel is None:

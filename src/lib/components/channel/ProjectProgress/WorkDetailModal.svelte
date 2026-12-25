@@ -13,8 +13,9 @@
 	import FileItem from '$lib/components/common/FileItem.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import LogTimeModal from './LogTimeModal.svelte';
+	import TimeEntries from './TimeEntries.svelte';
 	import { STATUS } from './status';
-	import { duration, shortDay } from './timesheet';
+	import { dayOf } from './timesheet';
 
 	const i18n = getContext<any>('i18n');
 
@@ -46,10 +47,6 @@
 	};
 	$: (version, load(channelId, itemId));
 
-	const dayOf = (value: string | null | undefined, today: string) =>
-		value
-			? shortDay(value) + (value.slice(0, 4) === today.slice(0, 4) ? '' : `/${value.slice(0, 4)}`)
-			: '';
 	const list = (value: any): string[] => (Array.isArray(value) ? value : value ? [value] : []);
 
 	const LABELS: Record<WorkField, string> = {
@@ -108,8 +105,11 @@
 		`/channels/${channelId}?thread=${step.tra_loi || step.tin}${step.tra_loi ? `&message=${step.tin}` : ''}`;
 
 	$: status = work ? STATUS[work.item.trang_thai] : null;
-	$: facts = ['phu_trach', 'bat_dau', 'han', 'tien_do'] as WorkField[];
-	$: mayChange = (entry: TimeEntry) => work?.can_manage || entry.user_id === work?.user_id;
+	// Work set for one day (a visit, a meeting) has that day, not a span from it to itself.
+	$: oneDay = !!work?.item.bat_dau && work.item.bat_dau === work.item.han;
+	$: facts = (
+		oneDay ? ['phu_trach', 'han', 'tien_do'] : ['phu_trach', 'bat_dau', 'han', 'tien_do']
+	) as WorkField[];
 
 	const saved = () => {
 		load(channelId, itemId);
@@ -186,7 +186,7 @@
 						{@const from = origin(field, data)}
 						<div class="min-w-24 max-w-64">
 							<dt class="text-[0.6875rem] text-gray-500 dark:text-gray-400">
-								{$i18n.t(LABELS[field])}
+								{$i18n.t(field === 'han' && oneDay ? 'Work day' : LABELS[field])}
 							</dt>
 							<dd class="font-medium text-gray-900 dark:text-gray-100">
 								{#if field === 'tien_do' && data.item.tien_do !== null}
@@ -402,64 +402,7 @@
 				</section>
 
 				<section class="min-w-0">
-					<div class="mb-2 flex items-baseline justify-between gap-2">
-						<h3 class="font-medium text-gray-900 dark:text-gray-100">{$i18n.t('Time spent')}</h3>
-						<span class="font-semibold tabular-nums text-gray-900 dark:text-gray-100"
-							>{duration(data.code?.phut ?? 0)}</span
-						>
-					</div>
-					{#if data.lam_tu}
-						<div class="mb-1 flex items-baseline justify-between gap-2 text-xs">
-							<span class="text-gray-500 dark:text-gray-400">{$i18n.t('Actually started')}</span>
-							<span
-								class="tabular-nums text-gray-900 dark:text-gray-100"
-								title={$i18n.t('The first day time was recorded on this work')}
-								>{dayOf(data.lam_tu, data.today)}</span
-							>
-						</div>
-					{/if}
-					{#if data.entries.length}
-						<ul class="divide-y divide-gray-100 text-xs dark:divide-gray-800">
-							{#each data.entries as entry (entry.id)}
-								<li class="grid grid-cols-[2.75rem_minmax(0,1fr)_auto] items-baseline gap-2 py-2">
-									<span class="tabular-nums text-gray-500 dark:text-gray-400"
-										>{dayOf(entry.ngay, data.today)}</span
-									>
-									<div class="min-w-0 break-words text-gray-900 dark:text-gray-100">
-										{data.names[entry.user_id] ?? $i18n.t('Former member')}
-										{#if entry.ghi_chu}
-											<div class="text-gray-500 dark:text-gray-400">{entry.ghi_chu}</div>
-										{/if}
-										{#if entry.tep}
-											<div class="truncate text-[0.6875rem] text-gray-500" title={entry.tep}>
-												{$i18n.t('From {{file}}', { file: entry.tep })}
-											</div>
-										{/if}
-										{#if mayChange(entry)}
-											<button
-												type="button"
-												class="text-[0.6875rem] {link}"
-												on:click={() => (logging = { day: entry.ngay, entry })}
-												>{$i18n.t('Edit')}</button
-											>
-										{/if}
-									</div>
-									<span class="font-medium tabular-nums text-gray-900 dark:text-gray-100"
-										>{duration(entry.phut)}</span
-									>
-								</li>
-							{/each}
-						</ul>
-					{:else}
-						<div class="text-xs text-gray-500">{$i18n.t('No time recorded yet.')}</div>
-					{/if}
-					{#if !data.sees_all && data.code?.phut}
-						<div
-							class="border-t border-gray-100 pt-2 text-[0.6875rem] text-gray-500 dark:border-gray-800"
-						>
-							{$i18n.t("You see your own entries; the total is everyone's.")}
-						</div>
-					{/if}
+					<TimeEntries work={data} onEdit={(entry) => (logging = { day: entry.ngay, entry })} />
 				</section>
 			</div>
 		{/if}

@@ -13,7 +13,12 @@ export type SearchResult = {
 	shared: boolean;
 	pinned: boolean;
 };
-export type SearchScope = { id: string; name: string; kind: 'folder' | 'channel' };
+export type SearchScope = {
+	id: string;
+	name: string;
+	kind: 'folder' | 'channel';
+	code?: string | null; // a channel's project code
+};
 export type SearchResponse = {
 	items: SearchResult[];
 	has_more: boolean;

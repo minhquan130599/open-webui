@@ -125,7 +125,7 @@
 		);
 	const saveProjectCode = () =>
 		act(
-			() => setProjectCode(localStorage.token, channelId ?? '', projectCode.trim() || null),
+			() => setProjectCode(localStorage.token, channelId ?? '', projectCode.trim()),
 			$i18n.t('Project code saved')
 		);
 
@@ -341,18 +341,18 @@
 		>
 			<label class="flex items-center gap-2">
 				{$i18n.t('Project code')}
-				<input class="{box} w-36" maxlength="40" placeholder="CV" bind:value={projectCode} />
+				<input class="{box} w-36" maxlength="40" required bind:value={projectCode} />
 			</label>
 			<button
 				type="submit"
 				class={dark}
-				disabled={busy || projectCode.trim() === (sheet.project_code ?? '')}
+				disabled={busy || !projectCode.trim() || projectCode.trim() === (sheet.project_code ?? '')}
 				>{$i18n.t('Save')}</button
 			>
 			<span class="basis-full text-[0.6875rem]"
 				>{$i18n.t(
 					'Codes given by K9 start with it ({{example}}). Codes people gave are not changed.',
-					{ example: `${projectCode.trim() || 'CV'}-001` }
+					{ example: `${projectCode.trim()}-CV001` }
 				)}</span
 			>
 		</form>

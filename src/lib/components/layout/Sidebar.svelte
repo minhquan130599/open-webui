@@ -1013,24 +1013,26 @@
 <ChannelModal
 	bind:show={showCreateChannel}
 	onSubmit={async (payload: any) => {
-		let { type, name, is_private, access_grants, group_ids, user_ids } = payload ?? {};
+		let { type, name, project_code, is_private, access_grants, group_ids, user_ids } =
+			payload ?? {};
 		name = name?.trim();
 
 		if (type === 'dm') {
 			if (!user_ids || user_ids.length === 0) {
 				toast.error($i18n.t('Please select at least one user for Direct Message channel.'));
-				return;
+				return false;
 			}
 		} else {
 			if (!name) {
 				toast.error($i18n.t('Channel name cannot be empty.'));
-				return;
+				return false;
 			}
 		}
 
 		const res = await createNewChannel(localStorage.token, {
 			type: type,
 			name: name,
+			project_code,
 			is_private: is_private,
 			access_grants: access_grants,
 			group_ids: group_ids,
@@ -1047,6 +1049,7 @@
 			showChannels = true;
 			goto(`/channels/${res.id}`);
 		}
+		return !!res;
 	}}
 />
 

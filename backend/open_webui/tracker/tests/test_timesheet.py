@@ -7,11 +7,23 @@ import pytest
 import pytest_asyncio
 from fastapi import HTTPException
 
-from open_webui.tracker import check, codes, edits, llm, mywork, router, timesheet
+from open_webui.tracker import check, codes, edits, llm, mywork, projects, router, timesheet, tools
 from open_webui.tracker.schema import NewItem, StateDelta, WorkItem, apply_delta, ProjectState, state_for_prompt
 from open_webui.tracker.tests.test_edits import _channel, _items, _post, _run
 
 pytestmark = pytest.mark.asyncio(loop_scope='module')
+
+
+@pytest.fixture(autouse=True)
+def short_codes(request, monkeypatch):
+    """The tests about something else read "CV-001"; how the codes really look has tests of its own (real_codes)."""
+    if 'real_codes' not in request.fixturenames:
+        monkeypatch.setattr(projects, 'work_code', lambda project, number: f'CV-{number:03d}')
+
+
+@pytest.fixture
+def real_codes():
+    pass
 
 
 async def _user(name: str, role: str = 'user'):
@@ -187,18 +199,91 @@ async def test_a_code_in_doubt_keeps_its_time_until_a_manager_says_which_work_it
     assert (await _items(channel.id))['Đi xem địa điểm']['ma_viec'] == 'CV-001'
 
 
-async def test_the_project_code_starts_the_codes_and_renames_the_ones_given(owner, monkeypatch):
+async def test_the_project_code_starts_the_codes_and_renames_the_ones_given(owner, monkeypatch, real_codes):
     channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát'}, {'ten': 'Ký hợp đồng', 'ma': 'HD-17'})
-    await _log(channel, (await _items(channel.id))['Khảo sát'], owner, 30)
-    await router.set_channel_project_code(channel.id, router.ProjectCodeForm(ma='DA38'), user=owner)
+    first = await projects.of(channel.id)  # nobody gave one: random, ending in K9
+    assert first.endswith('-K9') and len(first) == 8
+    mine, other = f'DA{uuid.uuid4().hex[:6]}', f'DB{uuid.uuid4().hex[:6]}'
+    item = (await _items(channel.id))['Khảo sát']
+    assert item['ma_viec'] == f'{first}-CV001'
+    await _log(channel, item, owner, 30)
+    await router.set_channel_project_code(channel.id, router.ProjectCodeForm(ma=mine), user=owner)
     items = await _items(channel.id)
-    assert (items['Khảo sát']['ma_viec'], items['Khảo sát']['ma_cu']) == ('DA38-001', ['CV-001'])
+    assert (items['Khảo sát']['ma_viec'], items['Khảo sát']['ma_cu']) == (f'{mine}-CV001', [f'{first}-CV001'])
     assert items['Ký hợp đồng']['ma_viec'] == 'HD-17'
     await edits.add_item(channel.id, {'ten': 'Bàn giao'}, user=owner)
-    assert (await _items(channel.id))['Bàn giao']['ma_viec'] == 'DA38-002'
-    await router.set_channel_project_code(channel.id, router.ProjectCodeForm(ma=''), user=owner)  # and back
-    assert (await _items(channel.id))['Khảo sát']['ma_viec'] == 'CV-001'
-    assert (await _codes(channel))['CV-001']['phut'] == 30
+    assert (await _items(channel.id))['Bàn giao']['ma_viec'] == f'{mine}-CV002'
+    assert (await _codes(channel))[f'{mine}-CV001']['phut'] == 30
+
+    # No other channel may have it, whatever its case and spaces; nor an empty code, nor one that reads as a work's.
+    second = await _channel(owner)
+    for refused in (f' {mine.lower()} ', '  ', f'{mine}-CV001'):
+        with pytest.raises(HTTPException) as error:
+            await router.set_channel_project_code(second.id, router.ProjectCodeForm(ma=refused), user=owner)
+        assert error.value.status_code == 400
+    # Given up by the first one, it is free again.
+    await router.set_channel_project_code(channel.id, router.ProjectCodeForm(ma=other), user=owner)
+    await router.set_channel_project_code(second.id, router.ProjectCodeForm(ma=mine), user=owner)
+    assert await projects.codes_of([channel.id, second.id]) == {channel.id: other, second.id: mine}
+
+
+async def test_codes_given_before_projects_had_one_follow_it_when_the_channel_is_opened(owner, monkeypatch, real_codes):
+    with monkeypatch.context() as patch:
+        patch.setattr(projects, 'work_code', lambda project, number: f'CV-{number:03d}')
+        channel = await _made(owner, monkeypatch, {'ten': 'Khảo sát'})
+        await _log(channel, (await _items(channel.id))['Khảo sát'], owner, 30)
+    state = await router.get_channel_state(channel.id, user=owner)
+    item, = state.state['hang_muc']
+    assert (item['ma_viec'], item['ma_cu']) == (f'{await projects.of(channel.id)}-CV001', ['CV-001'])
+    assert state.codes[item['id']]['phut'] == 30
+    version = state.version
+    assert (await router.get_channel_state(channel.id, user=owner)).version == version  # once
+
+
+async def test_a_new_channel_needs_a_code_no_other_has(owner):
+    from open_webui.models.channels import Channels, CreateChannelForm
+    from open_webui.tracker import hooks
+
+    code = f'NEW{uuid.uuid4().hex[:6]}'
+    assert await hooks.check_project_code(f' {code} ') == code
+    channel = await Channels.insert_new_channel(CreateChannelForm(name='a', project_code=code), owner.id)
+    await hooks.on_channel_created(channel.id, code)
+    assert await hooks.get_project_codes([channel.id]) == {channel.id: code}
+    for refused in (None, '', code.lower()):
+        with pytest.raises(HTTPException):
+            await hooks.check_project_code(refused)
+    # A deleted channel leaves its code.
+    await Channels.delete_channel_by_id(channel.id)
+    assert await hooks.check_project_code(code) == code
+
+
+async def test_a_project_is_looked_up_by_its_code(owner):
+    channel, other = await _channel(owner), await _channel(owner)
+    code = f'DA{uuid.uuid4().hex[:6].upper()}'
+    await projects.set_code(channel.id, code)
+    found, error = await tools._resolve_project(code.lower(), owner.id, channels=[other, channel])
+    assert error is None and found.id == channel.id
+    assert tools.named_by_user(channel, f' tiến độ {code.lower()} ', code)
+    assert not tools.named_by_user(other, f' tiến độ {code.lower()} ', await projects.of(other.id))
+    listed = await tools.list_my_projects(query=code, __user__={'id': owner.id})
+    assert channel.id in listed and code in listed and other.id not in listed
+
+
+async def test_work_done_in_one_day_drops_the_span_it_was_planned_in(owner, monkeypatch):
+    channel = await _channel(owner)
+    span = {'tasks': [{'title': 'Khảo sát Sở A', 'start': '2026-11-17', 'due': '2026-11-21', 'source': ['m1']}]}
+    await _post(channel.id, owner.id, 'Khảo sát Sở A từ 17-21/11/2026')
+    await _run(channel.id, span, monkeypatch)
+    item = (await _items(channel.id))['Khảo sát Sở A']
+
+    async def then(text, **values):
+        await _post(channel.id, owner.id, text)
+        await _run(channel.id, {'tasks': [{'id': item['id'], 'source': ['m1'], **values}]}, monkeypatch)
+        now = (await _items(channel.id))['Khảo sát Sở A']
+        return now['bat_dau'], now['han']
+
+    assert await then('Hạn khảo sát dời sang 25/11/2026', due='2026-11-25') == ('2026-11-17', '2026-11-25')
+    assert await then('Sáng 20/11/2026 khảo sát Sở A', start='2026-11-20', due='2026-11-20') == ('2026-11-20', '2026-11-20')
 
 
 async def test_a_failure_of_the_codes_never_loses_the_run(owner, monkeypatch):

@@ -387,7 +387,9 @@ def _questions(entry, item, sender: str) -> tuple[list[str], list[str]]:
         lines.append(f'- Người làm việc này theo tin: {owners}  → nguoi')
         keys.append('nguoi')
     if entry.bat_dau:
-        lines.append(f'- Ngày bắt đầu, tin nói rõ: {_day_text(entry.bat_dau)}  → bat_dau')
+        # Work set for one day (a visit, a meeting) starts and is due that day.
+        said = 'Việc hẹn làm trong đúng ngày' if entry.bat_dau == entry.han else 'Ngày bắt đầu, tin nói rõ:'
+        lines.append(f'- {said} {_day_text(entry.bat_dau)}  → bat_dau')
         keys.append('bat_dau')
     due = _due_text(entry.han, entry.han_gio)
     if due:

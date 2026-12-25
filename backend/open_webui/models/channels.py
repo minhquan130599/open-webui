@@ -247,6 +247,7 @@ class ChannelForm(BaseModel):
 class CreateChannelForm(ChannelForm):
     access_grants: Optional[list[dict]] = None
     type: Optional[str] = None
+    project_code: Optional[str] = None  # kept by the project tracker (tracker.projects), not on the channel
 
 
 class ChannelWebhookForm(BaseModel):
@@ -351,7 +352,7 @@ class ChannelTable:
         async with get_async_db_context(db) as db:
             channel = ChannelModel(
                 **{
-                    **form_data.model_dump(exclude={'access_grants'}),
+                    **form_data.model_dump(exclude={'access_grants', 'project_code'}),
                     'type': form_data.type if form_data.type else None,
                     'name': form_data.name.lower(),
                     'id': str(uuid.uuid4()),

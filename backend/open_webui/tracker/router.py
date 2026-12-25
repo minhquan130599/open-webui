@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.models.channels import Channels
 from open_webui.models.users import Users
-from open_webui.tracker import codes, edits, media, mywork, reminders, team, timesheet, worklog
+from open_webui.tracker import codes, edits, media, mywork, projects, reminders, team, timesheet, worklog
 from open_webui.tracker.config import EDIT_LEVELS, ENABLE_PROJECT_TRACKER
 from open_webui.tracker.models import TrackerItemModel, Trackers
 from open_webui.tracker.schema import drop_marked_files, load_state, render_state_markdown
@@ -75,8 +75,8 @@ async def get_channel_state(channel_id: str, user=Depends(get_verified_user)):
     if row.state and any(not item.get('id') for item in row.state.get('hang_muc') or []):
         await Trackers.ensure_item_ids(channel_id)  # state stored before items had ids
         row = await Trackers.get_state(channel_id)
-    if row.state and any(not item.get('ma_viec') for item in row.state.get('hang_muc') or []):
-        await Trackers.sync_codes(channel_id)  # summed up before work had codes
+    if row.state:
+        await codes.ensure(channel_id)
         row = await Trackers.get_state(channel_id)
     listed, _ = await codes.register(channel_id)
     return TrackerStateResponse(
@@ -531,7 +531,7 @@ async def get_timesheet(
     gone = {e['user_id'] for e in entries} - {m['id'] for m in members}
     return {
         'channel_id': channel_id, 'start': first, 'end': last, 'today': mywork.today(), 'user_id': user.id,
-        'can_manage': can_manage, 'sees_all': sees_all, 'project_code': await codes.project_code(channel_id),
+        'can_manage': can_manage, 'sees_all': sees_all, 'project_code': await projects.of(channel_id),
         'codes': listed, 'entries': entries, 'members': members,
         'former': [{'id': i, 'name': n} for i, n in (await team._names(sorted(gone), channel_id)).items()],
     }
@@ -669,14 +669,17 @@ async def bind_work_code(channel_id: str, code_id: str, form: BindForm, user=Dep
 
 
 class ProjectCodeForm(BaseModel):
-    ma: Optional[str] = None  # empty: back to the default prefix
+    ma: str
 
 
 @router.post('/channels/{channel_id}/project-code')
 async def set_channel_project_code(channel_id: str, form: ProjectCodeForm, user=Depends(get_verified_user)):
-    """The project code K9 codes start with; the codes given before follow it, the old ones still lead to their work."""
+    """The project's code, no other project's; the K9 codes given before follow it, the old ones still lead to their work."""
     await _get_managed_channel(channel_id, user)
-    return {'project_code': await codes.set_project_code(channel_id, form.ma)}
+    try:
+        return {'project_code': await codes.set_project_code(channel_id, form.ma)}
+    except projects.ProjectCodeError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
 
 
 @router.get('/timesheet/mine')

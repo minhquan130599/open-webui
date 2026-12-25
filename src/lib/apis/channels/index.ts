@@ -4,6 +4,7 @@ import { getApps, type App } from '$lib/apis/apps';
 type ChannelForm = {
 	type?: string;
 	name: string;
+	project_code?: string;
 	is_private?: boolean | null;
 	data?: object;
 	meta?: object;

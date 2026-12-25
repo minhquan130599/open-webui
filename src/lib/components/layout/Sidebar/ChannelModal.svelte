@@ -11,7 +11,7 @@
 		deleteChannelById,
 		updateChannelAccessGrants
 	} from '$lib/apis/channels';
-	import { user } from '$lib/stores';
+	import { config, user } from '$lib/stores';
 
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import Modal from '$lib/components/common/Modal.svelte';
@@ -34,6 +34,7 @@
 	let channelTypes = ['group', 'dm'];
 	let type = '';
 	let name = '';
+	let projectCode = '';
 
 	let isPrivate = null;
 	let accessGrants: any[] = [];
@@ -48,6 +49,8 @@
 	}
 
 	$: onTypeChange(type);
+	// Every channel but direct messages is a project, looked up by its code.
+	$: asksCode = type !== 'dm' && ($config?.features?.enable_project_tracker ?? false);
 
 	const onTypeChange = (type) => {
 		if (type === 'group') {
@@ -68,16 +71,18 @@
 			return;
 		}
 
-		await onSubmit({
+		// false: not saved (the project code is another channel's…); the form stays open as it was filled in.
+		const saved = await onSubmit({
 			type: type,
 			name: name.replace(/\s/g, '-'),
+			...(asksCode ? { project_code: projectCode.trim() } : {}),
 			is_private: type === 'group' ? (isPrivate ?? true) : null,
 			...(!edit ? { access_grants: type === '' ? accessGrants : [] } : {}),
 			group_ids: groupIds,
 			user_ids: userIds
 		});
-		show = false;
 		loading = false;
+		if (saved !== false) show = false;
 	};
 
 	const init = () => {
@@ -91,6 +96,7 @@
 
 		if (channel) {
 			name = channel?.name ?? '';
+			projectCode = channel?.project_code ?? '';
 			if (type === 'group') {
 				isPrivate = typeof channel?.is_private === 'boolean' ? channel.is_private : true;
 			} else {
@@ -139,6 +145,7 @@
 	const resetHandler = () => {
 		type = '';
 		name = '';
+		projectCode = '';
 		accessGrants = [];
 		userIds = [];
 	};
@@ -243,6 +250,27 @@
 							/>
 						</div>
 					</div>
+
+					{#if asksCode}
+						<div class="flex flex-col w-full mt-2">
+							<label for="project-code" class="block mb-1 text-xs text-gray-500">
+								{$i18n.t('Project code')}
+							</label>
+							<input
+								id="project-code"
+								class="w-full text-sm bg-transparent placeholder:text-gray-300 dark:placeholder:text-gray-700 outline-hidden"
+								type="text"
+								bind:value={projectCode}
+								placeholder="DA3826037"
+								autocomplete="off"
+								required
+								maxlength="40"
+							/>
+							<div class="mt-1 text-xs text-gray-500">
+								{$i18n.t('Each project has its own code; work without a code is numbered after it.')}
+							</div>
+						</div>
+					{/if}
 
 					{#if type !== 'dm'}
 						<div class="-mx-2 mb-1 mt-2.5 px-2" inert={loading} aria-busy={loading}>

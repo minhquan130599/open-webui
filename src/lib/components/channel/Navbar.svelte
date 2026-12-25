@@ -2,7 +2,7 @@
 	import { getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
-	import { mobile, showSidebar, user } from '$lib/stores';
+	import { channels, mobile, showSidebar, user } from '$lib/stores';
 
 	import { slide } from 'svelte/transition';
 	import { page } from '$app/stores';
@@ -50,6 +50,7 @@
 	};
 
 	export let channel;
+	$: projectCode = $channels?.find((c: any) => c.id === channel?.id)?.project_code;
 	export let readOnly = false;
 
 	export let onPin = (messageId, pinned) => {};
@@ -165,6 +166,14 @@
 									.join(', ')}
 							{/if}
 						</div>
+						{#if projectCode}
+							<div
+								class="ml-2 hidden shrink-0 font-mono text-[0.6875rem] text-gray-500 sm:block dark:text-gray-400"
+								title={$i18n.t('Project code')}
+							>
+								{projectCode}
+							</div>
+						{/if}
 					</div>
 				{/if}
 				<slot name="status" />

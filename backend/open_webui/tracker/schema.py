@@ -778,7 +778,7 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
   "relation": "only with the id of a closed task: same|repeat|reopen",
   "title": "tên việc (new task; for a listed task only to rename it)",
   "code": "mã riêng của chính việc này, chép đúng như trong tin, only when the message writes one",
-  "start": "YYYY-MM-DD, only when the message states the day the task starts",
+  "start": "YYYY-MM-DD, only when the message states the day the task starts, or sets the one day it is done (then start = due)",
   "due": "YYYY-MM-DD, only when the message states a deadline",
   "due_time": "HH:MM, only when the deadline has a time",
   "status": "todo|doing|blocked|paused|done|cancelled, only when the message says so",

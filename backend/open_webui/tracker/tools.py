@@ -13,7 +13,7 @@ from fastapi import Request
 from open_webui.models.channels import Channels
 from open_webui.tracker.models import Trackers
 from open_webui.tracker.prompts import format_time
-from open_webui.tracker.schema import WorkItem, load_state, normalize_key
+from open_webui.tracker.schema import WorkItem, code_key, load_state, normalize_key
 from open_webui.tracker.service import TZ, build_channel_context, left_to_ai
 from open_webui.utils.chat_id import CHANNEL_CHAT_ID_PREFIX
 from open_webui.utils.json_codec import JSONCodec
@@ -22,14 +22,14 @@ from open_webui.utils.search_words import matches_all, nothing_found, query_word
 log = logging.getLogger(__name__)
 
 
-def _described(channel) -> str:
-    """The channel description (customer, place…) shown next to the project name, when it has one."""
+def _described(channel, code: Optional[str] = None) -> str:
+    """The project's code, and the channel description (customer, place…) when it has one, next to the project name."""
     description = (getattr(channel, 'description', None) or '').strip()
-    return f' | mô tả kênh: {description}' if description else ''
+    return (f' | mã dự án: {code}' if code else '') + (f' | mô tả kênh: {description}' if description else '')
 
 
-def project_matches(words: list[str], channel, state) -> tuple[bool, list[str]]:
-    """Whether one of the project's texts (name, description, overview, a work item) has every query word, and the
+def project_matches(words: list[str], channel, state, code: Optional[str] = None) -> tuple[bool, list[str]]:
+    """Whether one of the project's texts (name, code, description, overview, a work item) has every query word, and the
     work items that have every word in their name, details or blocker (at most 30). Words must be in the same text,
     so "Cần Thơ" does not match a project with "cần" in one item and "thơ" in another."""
     if not words:
@@ -37,7 +37,7 @@ def project_matches(words: list[str], channel, state) -> tuple[bool, list[str]]:
     from open_webui.tracker.report import item_search_text
 
     items = [item for item in state.hang_muc if item.ten and matches_all(words, item_search_text(item.model_dump()))]
-    texts = [channel.name or '', getattr(channel, 'description', None) or '', state.tong_quan or '']
+    texts = [channel.name or '', code or '', getattr(channel, 'description', None) or '', state.tong_quan or '']
     return bool(items) or any(matches_all(words, text) for text in texts), items[:30]
 
 
@@ -88,7 +88,7 @@ async def get_project_status(
     list_my_projects(query=...) already returned the matching work items with their status, answer from them
     instead of reading whole projects again.
 
-    :param project: Channel ID or channel name of the project
+    :param project: Channel ID, project code or channel name of the project
     :param due_from: Optional first due date to include: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY (start of that month)
     :param due_to: Optional last due date to include: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY (end of that month)
     :param query: Optional words to list only the work items about them (customer, place, product, code): an item is
@@ -102,6 +102,9 @@ async def get_project_status(
         match, error = await _resolve_project(project, __user__.get('id'), __chat_id__)
         if error:
             return error
+        from open_webui.tracker import projects
+
+        code = (await projects.codes_of([match.id])).get(match.id)
         if (due_from or '').strip() or (due_to or '').strip() or (query or '').strip():
             import uuid
 
@@ -119,11 +122,11 @@ async def get_project_status(
             )
             text = '\n\n'.join(part for part, _ in reports.render_parts(data))
             return (
-                f'Dự án: {match.name} (id: {match.id}){_described(match)} | {data.period_label}\n\n{text}\n\n'
+                f'Dự án: {match.name} (id: {match.id}){_described(match, code)} | {data.period_label}\n\n{text}\n\n'
                 + await freshness_note([match.id])
             )
         return (
-            f'Dự án: {match.name} (id: {match.id}){_described(match)}\n\n'
+            f'Dự án: {match.name} (id: {match.id}){_described(match, code)}\n\n'
             + await build_channel_context(match.id)
             + '\n\n'
             + await freshness_note([match.id])
@@ -138,12 +141,17 @@ async def describe_channels(channels: list, item: str = '') -> list[dict]:
     items, and (item given) whether it has an item of that exact name."""
     from open_webui.models.users import Users
 
+    from open_webui.tracker import projects
+
     owners = {u.id: u.name for u in await Users.get_users_by_user_ids(list({c.user_id for c in channels if c.user_id}))}
+    project_codes = await projects.codes_of([c.id for c in channels])
     out = []
     for channel in channels:
         row = await Trackers.get_state(channel.id)
         items = load_state(row.state if row else None).hang_muc
         entry = {'id': channel.id, 'name': channel.name, 'so_viec': len(items)}
+        if channel.id in project_codes:
+            entry['ma_du_an'] = project_codes[channel.id]
         if (getattr(channel, 'description', None) or '').strip():
             entry['mo_ta'] = channel.description.strip()[:200]
         if owners.get(channel.user_id):
@@ -156,7 +164,7 @@ async def describe_channels(channels: list, item: str = '') -> list[dict]:
 
 async def _resolve_project(project: str, user_id: str, chat_id: Optional[str] = None, item: str = '',
                            channels: Optional[list] = None):
-    """Find an accessible channel by id or name. Returns (channel, None) or (None, error JSON). Several channels of
+    """Find an accessible channel by id, project code or name. Returns (channel, None) or (None, error JSON). Several channels of
     that exact name: none is chosen (the first one in the database was, silently); the user picks one by its id.
     channels: search these instead of the ones the person is in."""
     if channels is None:
@@ -167,6 +175,12 @@ async def _resolve_project(project: str, user_id: str, chat_id: Optional[str] = 
     by_id = next((c for c in channels if c.id == str(project or '').strip()), None)
     if by_id:
         return by_id, None
+    from open_webui.tracker import projects
+
+    project_codes = await projects.codes_of([c.id for c in channels])
+    by_code = next((c for c in channels if key and code_key(project_codes.get(c.id)) == code_key(project)), None)
+    if by_code:
+        return by_code, None
     named = [c for c in channels if key and normalize_key(c.name) == key]
     if len(named) == 1:
         return named[0], None
@@ -196,7 +210,7 @@ async def _resolve_project(project: str, user_id: str, chat_id: Optional[str] = 
         {
             'error': 'Project not found',
             'message': (
-                f'Không có dự án tên "{project}" trong các kênh người dùng này được xem. Có thể tìm bằng từ khóa '
+                f'Không có dự án tên hay mã "{project}" trong các kênh người dùng này được xem. Có thể tìm bằng từ khóa '
                 '(khách hàng, địa điểm, sản phẩm) với list_my_projects(query=...) hoặc search_channel_messages. '
                 'Vẫn không có thì trả lời là không tìm thấy (người dùng có thể chưa được thêm vào kênh); '
                 'không thay bằng một dự án khác.'
@@ -217,7 +231,7 @@ async def get_project_timeline(
     Get what happened in a project over the last N days, as a chronological list of update summaries.
     Use it for questions like "what was done last week".
 
-    :param project: Channel ID or channel name of the project
+    :param project: Channel ID, project code or channel name of the project
     :param days: Number of past days to cover (default: 7, max: 90)
     :return: JSON list of {time, summary, message_ids}
     """
@@ -283,7 +297,7 @@ async def get_project_timesheet(
     read all timesheets see everyone's in every project, in its channel or not. Time spent is only here: the other
     project tools do not have it. For a month: date_from="12/2026", date_to="12/2026".
 
-    :param project: Channel ID or channel name of the project; empty for all projects
+    :param project: Channel ID, project code or channel name of the project; empty for all projects
     :param date_from: First day: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY. Default: Monday of this week
     :param date_to: Last day: YYYY-MM-DD, DD/MM/YYYY or MM/YYYY (end of that month). Default: the Sunday after date_from
     :param everyone: Only when project is empty: true for the time of all people in all projects (monthly timekeeping,
@@ -423,7 +437,7 @@ async def search_project_evidence(
     Matching ignores Vietnamese accents. Returns the best matching updates with their source message ids,
     which can be opened with view_channel_message.
 
-    :param project: Channel ID or channel name of the project
+    :param project: Channel ID, project code or channel name of the project
     :param query: Words to look for, e.g. "thanh toán" or "server lỗi"
     :param count: Maximum number of results (default: 10)
     :return: JSON list of matching updates with time, summary and sources
@@ -482,7 +496,7 @@ async def list_my_projects(
     only items whose name or details name it; items that may be about another one are reported apart as unclear.
 
     :param query: Optional words to find (customer, place, product, project code…). A project matches when its
-        name, description, overview or one work item contains every word, in any order (words typed without
+        name, project code, description, overview or one work item contains every word, in any order (words typed without
         accents match any accents). With a query, each project lists only its matching work items with their
         owners, status, progress, due date and blocker, not the status of the whole project.
     :param only_with_issues: If true, only return projects with blocked/overdue items or high risks
@@ -492,15 +506,18 @@ async def list_my_projects(
         return JSONCodec.dumps({'error': 'User context not available'})
 
     try:
+        from open_webui.tracker import projects
+
         channels = await _accessible_channels(__user__.get('id'), __chat_id__)
         states = {s.channel_id: s for s in await Trackers.get_states([c.id for c in channels])}
         loaded = [(c, load_state(states[c.id].state if c.id in states else None)) for c in channels]
+        project_codes = await projects.codes_of([c.id for c in channels])
         words = query_words(query or '')
         matching = {}
         if query:
             found = []
             for channel, state in loaded:
-                hit, items = project_matches(words, channel, state)
+                hit, items = project_matches(words, channel, state, project_codes.get(channel.id))
                 if hit:
                     found.append((channel, state))
                     matching[channel.id] = items
@@ -515,7 +532,7 @@ async def list_my_projects(
 
             found_projects = []
             for channel, state in loaded:
-                entry = {'id': channel.id, 'name': channel.name}
+                entry = {'id': channel.id, 'project_code': project_codes.get(channel.id), 'name': channel.name}
                 if getattr(channel, 'description', None):
                     entry['description'] = channel.description
                 items = matching.get(channel.id) or []
@@ -529,7 +546,7 @@ async def list_my_projects(
                         for item in items
                     ]
                 else:
-                    entry['matched_in'] = 'tên, mô tả hoặc tổng quan của dự án (không có việc nào chứa các từ này)'
+                    entry['matched_in'] = 'tên, mã dự án, mô tả hoặc tổng quan của dự án (không có việc nào chứa các từ này)'
                 found_projects.append(entry)
             if not found_projects:
                 return JSONCodec.dumps({'projects': [], 'message': nothing_found('dự án', query)}, ensure_ascii=False)
@@ -546,6 +563,7 @@ async def list_my_projects(
             projects.append(
                 {
                     'id': channel.id,
+                    'project_code': project_codes.get(channel.id),
                     'name': channel.name,
                     **({'description': channel.description} if getattr(channel, 'description', None) else {}),
                     'overview': state.tong_quan,
@@ -1004,13 +1022,13 @@ async def user_evidence(messages: Optional[list], files: Optional[list] = None,
     return f' {normalize_key(raw)} ' + raw
 
 
-def named_by_user(channel, evidence: Optional[str]) -> bool:
-    """The user (or a file they sent) gave this channel: its name (accents, case, dashes aside) or its id. Checked
+def named_by_user(channel, evidence: Optional[str], code: Optional[str] = None) -> bool:
+    """The user (or a file they sent) gave this channel: its name or project code (accents, case, dashes aside) or its id. Checked
     by code, because the model picked a channel itself when the user named none (dự-án-1, 14/12/2026)."""
     if evidence is None:
         return True
-    name = normalize_key(getattr(channel, 'name', '') or '')
-    return bool(name and f' {name} ' in evidence) or bool(channel.id and channel.id in evidence)
+    names = [normalize_key(n) for n in (getattr(channel, 'name', None), code) if n]
+    return any(n and f' {n} ' in evidence for n in names) or bool(channel.id and channel.id in evidence)
 
 
 async def _channels_with_item(ref: str, user_id: str, chat_id: Optional[str]) -> list[str]:
@@ -1135,7 +1153,7 @@ async def update_project_work(
     cannot be applied (an owner not found among the channel's members, an item not found), nothing is saved: tell the
     user and ask, never save the rest without it. Never guess a value the user did not give.
 
-    :param project: Channel ID or channel name of the project
+    :param project: Channel ID, project code or channel name of the project
     :param action: update | add | close | cancel | delete | reopen (delete: the item is not real work)
     :param item: The work item's exact name or id (not for add)
     :param items: Several items' exact names or ids, for close / cancel / delete of all of them at once (at most 50)
@@ -1197,8 +1215,11 @@ async def update_project_work(
         match, error = await _resolve_project(project, __user__.get('id'), __chat_id__, item or title or '')
         if error:
             return error
-        if not in_channel and not named_by_user(match, await user_evidence(__messages__, __files__, __chat_id__)):
-            return _answer(error='Chưa lưu gì: người dùng chưa nêu kênh (dự án). Bắt buộc người dùng tự nêu tên kênh; '
+        from open_webui.tracker import projects
+
+        if not in_channel and not named_by_user(match, await user_evidence(__messages__, __files__, __chat_id__),
+                                                (await projects.codes_of([match.id])).get(match.id)):
+            return _answer(error='Chưa lưu gì: người dùng chưa nêu kênh (dự án). Bắt buộc người dùng tự nêu tên kênh hoặc mã dự án; '
                                  'không tự chọn kênh. Hỏi lại việc này thuộc kênh nào (bằng ask_user với các kênh gợi '
                                  'ý làm lựa chọn, hoặc hỏi trong câu trả lời), rồi gọi lại khi người dùng đã chọn hay '
                                  'viết tên kênh.',

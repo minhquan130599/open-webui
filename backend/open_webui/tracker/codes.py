@@ -5,11 +5,12 @@ are merged. What people record against the work (tracker.timesheet) therefore po
 the row points to the item:
 
     ma        the code people see. goc 'nguoi_dung': written in a message, a file or by hand (WorkItem.ma);
-              goc 'k9': given here, "<project code>-012" (channel_config.ma_du_an, "CV" until it is set)
+              goc 'k9': given here, "<project code>-CV012" (tracker.projects), following the project's code when that
+              is changed
     item_id   the item it is on. An id found neither in the progress, the waiting list nor the archive: the code waits
               for its work ("chưa gắn"), with everything recorded against it kept
     item_ref  the item's name and sources when last seen, to find it again after a rebuild
-    ma_cu     codes the work had before (a K9 code replaced by the user's own): still found
+    ma_cu     codes the work had before (a K9 code replaced by the user's own, or by the project's new code): still found
     vao       the row this one was merged into, when the tracker found two items to be one work
 
 `sync` runs in the transaction that stores the state, under its row lock, so nobody sees new items without their
@@ -26,11 +27,10 @@ from typing import Optional
 from sqlalchemy import JSON, BigInteger, Column, Integer, Text, UniqueConstraint, select
 
 from open_webui.internal.db import Base, get_async_db_context
+from open_webui.tracker import projects
 from open_webui.tracker.schema import clean_code, code_key
 
 log = logging.getLogger(__name__)
-
-DEFAULT_PREFIX = 'CV'
 
 
 class WorkCode(Base):
@@ -138,12 +138,25 @@ async def _rows(db, channel_id: str) -> list[WorkCode]:
     return list((await db.execute(query)).scalars().all())
 
 
-async def _prefix(db, channel_id: str) -> str:
-    from open_webui.tracker import channel_config
-    from open_webui.tracker.models import TrackerItem
+def _renamed(row: WorkCode, project: str, keys: dict[str, WorkCode]) -> Optional[str]:
+    """The code a K9 row should have now, None when it has it, or when people gave that very code to other work. A code
+    merged into another one stays as people knew it."""
+    if row.goc != 'k9' or row.vao or row.so is None:
+        return None
+    new = projects.work_code(project, row.so)
+    return new if row.ma != new and keys.get(code_key(new), row) is row else None
 
-    row = await db.get(TrackerItem, channel_config._id(channel_id))
-    return clean_code((row.data or {}).get('ma_du_an')) if row and (row.data or {}).get('ma_du_an') else DEFAULT_PREFIX
+
+def _follow_project(rows: list[WorkCode], project: str, now: int) -> None:
+    """The K9 codes start with the project's code of now; the ones they had still lead to their work."""
+    keys = _keys(rows)
+    for row in rows:
+        new = _renamed(row, project, keys)
+        if new is None:
+            continue
+        row.ma_cu = [c for c in dict.fromkeys([*(row.ma_cu or []), row.ma]) if c != new]
+        row.ma, row.ma_khoa, row.updated_at = new, code_key(new), now
+        keys[row.ma_khoa] = row
 
 
 async def sync(
@@ -169,6 +182,8 @@ async def sync(
 async def _sync(db, channel_id: str, state: dict, archive, merges: dict, found: dict, rebuilt: bool) -> dict:
     now = time.time_ns()
     rows = await _rows(db, channel_id)
+    project = await projects.ensure(db, channel_id)
+    _follow_project(rows, project, now)
     by_id = {r.id: r for r in rows}
     items = [i for i in state.get('hang_muc') or [] if i.get('id')]
     present = _present_ids(state, archive)
@@ -199,7 +214,6 @@ async def _sync(db, channel_id: str, state: dict, archive, merges: dict, found: 
     for item in items:
         if item.get('ma'):
             stated[code_key(item['ma'])] = stated.get(code_key(item['ma']), 0) + 1
-    prefix = None
     number = max((r.so or 0 for r in rows), default=0)
     output = []
     for item in state.get('hang_muc') or []:
@@ -220,11 +234,10 @@ async def _sync(db, channel_id: str, state: dict, archive, merges: dict, found: 
             if own and holder is None:
                 row = WorkCode(ma=own, ma_khoa=code_key(own), goc='nguoi_dung')
             else:
-                prefix = prefix or await _prefix(db, channel_id)
                 number += 1
-                while code_key(f'{prefix}-{number:03d}') in keys:
+                while code_key(projects.work_code(project, number)) in keys:
                     number += 1
-                code = f'{prefix}-{number:03d}'
+                code = projects.work_code(project, number)
                 row = WorkCode(ma=code, ma_khoa=code_key(code), goc='k9', so=number)
             row.id, row.channel_id, row.item_id, row.created_at = str(uuid.uuid4()), channel_id, item_id, now
             db.add(row)
@@ -280,12 +293,22 @@ async def label(db, channel_id: str, state: dict, archive: Optional[list]) -> di
 
 
 async def ensure(channel_id: str) -> None:
-    """Codes for a channel whose items have none yet (summed up before codes existed). Cheap when nothing is missing."""
+    """Codes for a channel whose items have none yet (summed up before codes existed), or K9 codes that do not start with
+    the project's code of now. Cheap when nothing is missing."""
     from open_webui.tracker.models import Trackers
 
     row = await Trackers.get_state(channel_id)
-    if row and any(not i.get('ma_viec') for i in (row.state or {}).get('hang_muc') or []):
-        await Trackers.sync_codes(channel_id)
+    items = (row.state or {}).get('hang_muc') or [] if row else []
+    if not items:
+        return
+    if all(i.get('ma_viec') for i in items):
+        async with get_async_db_context() as db:
+            rows = await _rows(db, channel_id)
+            project = (await projects.codes_of([channel_id], db=db)).get(channel_id)
+        keys = _keys(rows)
+        if project and not any(_renamed(r, project, keys) for r in rows):
+            return
+    await Trackers.sync_codes(channel_id)
 
 
 async def holder_of(channel_id: str, code: str, item_id: Optional[str] = None) -> Optional[str]:
@@ -356,40 +379,12 @@ async def bind(channel_id: str, code_id: str, item_id: str) -> bool:
     return True
 
 
-async def project_code(channel_id: str) -> Optional[str]:
-    from open_webui.tracker import channel_config
-
-    return (await channel_config.get(channel_id))['ma_du_an']
-
-
 async def set_project_code(channel_id: str, code: Optional[str]) -> str:
-    """The project code K9 codes start with. The codes already given follow it ("CV-012" -> "DA3826037-012"); the old
-    ones still lead to their work."""
-    from open_webui.tracker import channel_config
-    from open_webui.tracker.models import Trackers
-
-    code = clean_code(code)
-    await channel_config.update(channel_id, lambda config: config.update(ma_du_an=code))
-    prefix = code or DEFAULT_PREFIX
-    async with get_async_db_context() as db:
-        state_row = await Trackers._locked_row(db, channel_id)
-        rows = await _rows(db, channel_id)
-        keys = _keys(rows)
-        for row in rows:
-            if row.goc != 'k9':
-                continue
-            new = f'{prefix}-{row.so:03d}'
-            holder = keys.get(code_key(new))
-            if row.ma == new or (holder is not None and holder.id != row.id):
-                continue
-            row.ma_cu = [c for c in dict.fromkeys([*(row.ma_cu or []), row.ma]) if c != new]
-            row.ma, row.ma_khoa = new, code_key(new)
-        await db.flush()
-        if state_row and state_row.state:
-            state_row.state = await _sync(db, channel_id, state_row.state, state_row.archive, {}, {}, False)
-            state_row.version = (state_row.version or 0) + 1
-        await db.commit()
-    return prefix
+    """The project's new code (projects.ProjectCodeError when another channel has it). The K9 codes already given follow
+    it ("7M4QX-K9-CV012" -> "DA3826037-CV012"); the old ones still lead to their work."""
+    code = await projects.set_code(channel_id, code)
+    await ensure(channel_id)
+    return code
 
 
 def describe(rows: list[WorkCode], state: Optional[dict], archive: Optional[list], minutes: dict[str, int]) -> list[dict]:

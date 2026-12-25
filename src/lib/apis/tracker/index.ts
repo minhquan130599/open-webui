@@ -582,5 +582,5 @@ export const bindWorkCode = async (token: string, channelId: string, codeId: str
 		item_id: itemId
 	});
 
-export const setProjectCode = async (token: string, channelId: string, ma: string | null) =>
+export const setProjectCode = async (token: string, channelId: string, ma: string) =>
 	request(token, `${channelPath(channelId)}/project-code`, 'POST', { ma });

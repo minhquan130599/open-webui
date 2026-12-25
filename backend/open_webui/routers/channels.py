@@ -381,6 +381,7 @@ class ChannelListItemResponse(ChannelModel):
 
     last_message_at: Optional[int] = None  # timestamp in epoch (time_ns)
     unread_count: int = 0
+    project_code: Optional[str] = None
 
 
 @router.get('/', response_model=list[ChannelListItemResponse])
@@ -405,6 +406,8 @@ async def get_channels(
     all_dm_users = await Users.get_users_by_user_ids(
         list({user_id for user_ids in dm_member_user_ids.values() for user_id in user_ids}), db=db
     )
+
+    project_codes = await tracker_hooks.get_project_codes(channel_ids)
 
     channel_list = []
     for channel in channels:
@@ -433,6 +436,7 @@ async def get_channels(
                 last_message_at=last_message_times.get(channel.id),
                 unread_count=unread_counts.get(channel.id, 0) if channel_member else 0,
                 is_channel_muted=channel_member.is_channel_muted if channel_member else False,
+                project_code=project_codes.get(channel.id),
             )
         )
 
@@ -533,6 +537,8 @@ async def create_new_channel(
         form_data.access_grants,
         resource_type='channel',
     )
+    if form_data.type != 'dm':
+        form_data.project_code = await tracker_hooks.check_project_code(form_data.project_code)
 
     try:
         if form_data.type == 'dm':
@@ -561,6 +567,8 @@ async def create_new_channel(
         channel = await Channels.insert_new_channel(form_data, user.id, db=db)
 
         if channel:
+            if channel.type != 'dm':
+                await tracker_hooks.on_channel_created(channel.id, form_data.project_code)
             participant_ids = [member.user_id for member in await Channels.get_members_by_channel_id(channel.id, db=db)]
 
             await emit_to_users(

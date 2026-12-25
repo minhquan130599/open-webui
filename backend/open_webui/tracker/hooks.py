@@ -81,6 +81,50 @@ async def on_channel_members_changed(channel_id: Optional[str]) -> None:
         log.exception('Tracker: failed to link owners again in channel %s', channel_id)
 
 
+async def check_project_code(code: Optional[str]) -> Optional[str]:
+    """The project code given to a new channel, when it may have it. The one hook that refuses: a channel is not made
+    without a code, or with another channel's."""
+    if not ENABLE_PROJECT_TRACKER:
+        return None
+    from fastapi import HTTPException
+
+    from open_webui.tracker import projects
+
+    try:
+        return await projects.check(code)
+    except projects.ProjectCodeError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+async def on_channel_created(channel_id: Optional[str], code: Optional[str]) -> None:
+    """The new channel gets its project code. Taken by another channel since it was checked: a random one, which its
+    managers can change, rather than losing the channel."""
+    if not ENABLE_PROJECT_TRACKER or not channel_id:
+        return
+    try:
+        from open_webui.tracker import projects
+
+        try:
+            await projects.set_code(channel_id, code)
+        except projects.ProjectCodeError:
+            await projects.of(channel_id)
+    except Exception:
+        log.exception('Tracker: failed to give channel %s its project code', channel_id)
+
+
+async def get_project_codes(channel_ids: list[str]) -> dict[str, str]:
+    """{channel id: project code}, to show and to look channels up by."""
+    if not ENABLE_PROJECT_TRACKER:
+        return {}
+    try:
+        from open_webui.tracker import projects
+
+        return await projects.codes_of(channel_ids)
+    except Exception:
+        log.exception('Tracker: failed to read the project codes')
+        return {}
+
+
 async def on_channel_deleted(channel_id: Optional[str]) -> None:
     """The channel is gone: its progress and update history go with it (file readings shared by content stay)."""
     if not ENABLE_PROJECT_TRACKER or not channel_id:
