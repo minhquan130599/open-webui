@@ -234,6 +234,36 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
     return out
 
 
+OUTSIDE = 'ngoai:'  # before the key of a person without an account, in user_id
+
+
+def outside_id(name: str, email: str) -> str:
+    """Who a line of someone without an account is under: their e-mail, else their name."""
+    from open_webui.tracker.assign import display_name
+    from open_webui.tracker.schema import normalize_key
+
+    return OUTSIDE + ((email or '').strip().casefold() or normalize_key(display_name(name or '')))
+
+
+async def outside_names(user_ids: list[str]) -> dict[str, str]:
+    ids = {i for i in user_ids if i.startswith(OUTSIDE)}
+    if not ids:
+        return {}
+    async with get_async_db_context() as db:
+        rows = await db.execute(select(TimesheetEntry.user_id, TimesheetEntry.nguon).where(TimesheetEntry.user_id.in_(ids)))
+        return {i: i[len(OUTSIDE):] for i in ids} | {i: told['nguoi'] for i, told in rows.all() if (told or {}).get('nguoi')}
+
+
+async def adopt(channel_id: str, outside: str, user_id: str) -> None:
+    """Someone recorded without an account is now a member: their lines in this project become the account's."""
+    async with get_async_db_context() as db:
+        rows = (await db.execute(select(TimesheetEntry).where(
+            TimesheetEntry.channel_id == channel_id, TimesheetEntry.user_id == outside))).scalars().all()
+        for row in rows:
+            row.user_id, row.updated_at = user_id, time.time_ns()
+        await db.commit()
+
+
 async def withdraw_deleted(channel_id: str) -> int:
     """Lines read from the file of a message deleted since go too, but those people changed."""
     from open_webui.tracker.models import Trackers

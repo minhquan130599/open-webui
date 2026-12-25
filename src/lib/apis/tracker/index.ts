@@ -48,6 +48,7 @@ export type TrackerPendingItem = TrackerWorkItem & {
 	phu_trach_doc_duoc: string[]; // owners as the AI read them
 	ly_do?: string; // why it waits ("Bước dự kiến trong tệp X, chưa triển khai")
 	de_nghi_huy?: string; // a message asked to cancel it, on these grounds
+	gio_cho?: { msg?: string; dong?: unknown[] }; // hours of a file to approve (no lines: only told)
 };
 
 export type TrackerProjectState = {

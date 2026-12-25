@@ -356,11 +356,34 @@ def _person(line: dict, ctx, workers: dict) -> Optional[str]:
     return alias if alias in workers else match_person(line['nguoi'], people)
 
 
+def _doubtful(line: dict, ctx, workers: dict) -> bool:
+    """A name without an e-mail that is also the name of members, more than one of them: nobody knows whose hours."""
+    from open_webui.tracker.people import _name_key
+
+    tokens = _name_key(line['nguoi'])
+    return not line['email'] and bool(tokens) and any(
+        _name_key(p.name)[-len(tokens):] == tokens for p in ctx.people if p.id in workers)
+
+
+async def _account(line: dict) -> str:
+    """Someone who is not in the channel: their account by its e-mail, else a key of their own (timesheet.outside_id)."""
+    from open_webui.models.users import Users
+    from open_webui.tracker import timesheet
+
+    user = await Users.get_user_by_email(line['email']) if line['email'] else None
+    return user.id if user else timesheet.outside_id(line['nguoi'], line['email'])
+
+
+def _hours(minutes: int) -> str:
+    return f'{minutes / 60:.2f}'.rstrip('0').rstrip('.').replace('.', ',') + ' giờ'
+
+
 async def apply(channel, message, result: dict, state, ctx, sender_id: Optional[str], day: str, archive: list, review: list,
                 hours: list, context: str = '') -> str:
     """Put the works of a time sheet in the progress and its lines in `hours`, to be recorded once the run is stored.
     What cannot be recorded goes to the waiting list, with why. Returns the line told to the update model."""
-    from open_webui.tracker import extract, filerows, team
+    from open_webui.tracker import extract, filerows, team, timesheet
+    from open_webui.tracker.assign import display_name
     from open_webui.tracker.edits import today
     from open_webui.tracker.schema import PendingItem, _add_sources, new_item_id, set_code
     from open_webui.tracker.service import _candidate
@@ -372,21 +395,26 @@ async def apply(channel, message, result: dict, state, ctx, sender_id: Optional[
             return f'{name}: bảng ghi giờ làm, tin nói không ghi nên không ghi vào bảng giờ.'
     workers = await team.workers(channel)
     manages = sender_id in {ctx.owner_id, *ctx.manager_ids, *ctx.admin_ids}
-    good, problems = [], {}
+    good, asked, problems = [], [], {}
     for line in found['dong']:
         who = line['nguoi'] or line['email']
         user_id = _person(line, ctx, workers) if who else None
+        member = user_id is not None
+        if who and not member and not _doubtful(line, ctx, workers):
+            user_id = await _account(line)
         reason = (
             'không đọc được người làm' if not who else
             'không đọc được ngày' if not line['ngay'] else
             'không đọc được số giờ' if not line['phut'] or not 0 < line['phut'] <= 1440 else
             'không đọc được việc nào' if not line['viec'] else
             'ngày chưa tới' if line['ngay'] > today() else
-            f'{who} không phải thành viên kênh (hoặc trùng tên)' if not user_id else
-            f'{message.user_name} không có quyền ghi giờ cho {who}, cần quản lý kênh gửi' if user_id != sender_id and not manages
-            else None)
+            f'trùng tên {who} với nhiều thành viên' if not user_id else None)
         if reason:
             problems.setdefault(reason, []).append(line['noi'])
+        elif not member or user_id != sender_id and not manages:
+            why = (f'{display_name(who)} không phải thành viên kênh' if not member else
+                   f'{message.user_name} không có quyền ghi giờ cho {display_name(who)}')
+            asked.append({**line, 'user_id': user_id, 'vi': why})
         else:
             good.append({**line, 'user_id': user_id})
 
@@ -398,20 +426,31 @@ async def apply(channel, message, result: dict, state, ctx, sender_id: Optional[
     for line in found['dong']:
         person = workers.get(_person(line, ctx, workers)) or line['nguoi']
         if line['viec'] and person:
-            people.setdefault(line['viec'], []).append(person)
+            # One e-mail is one person, however each line writes the name (a cut line drops the group after it).
+            key = line['email'].casefold() or normalize_key(person)
+            people.setdefault(line['viec'], {}).setdefault(key, person)
     item_of = await _place(channel, message, result, works, people, state, ctx, sender_id, day, archive, context,
                            _candidate, filerows, _add_sources, set_code)
-    lines = [{'viec': item_of[line['viec']], 'ma': line['ma'], 'ten': line['ten'], 'user_id': line['user_id'], 'ngay': line['ngay'],
-              'phut': line['phut'], 'ghi_chu': line['mo_ta'] + (' (OT)' if line['ot'] else '')} for line in good]
+    def kept(line: dict) -> dict:
+        return {'viec': item_of[line['viec']], 'ma': line['ma'], 'ten': line['ten'], 'user_id': line['user_id'],
+                'nguoi': display_name(line['nguoi'] or line['email']), 'khoa_ngoai': timesheet.outside_id(line['nguoi'], line['email']),
+                'ngay': line['ngay'], 'phut': line['phut'], 'ghi_chu': line['mo_ta'] + (' (OT)' if line['ot'] else '')}
+
+    lines = [kept(line) for line in good]
+    source = {'msg': message.id, 'luc': message.created_at, 'file_id': result.get('file_id'), 'tep': name}
     if lines:
-        hours.append({'msg': message.id, 'luc': message.created_at, 'file_id': result.get('file_id'), 'tep': name,
-                      'boi': sender_id, 'dong': lines})
-    if problems:
+        hours.append({**source, 'boi': sender_id, 'dong': lines})
+    if asked or problems:
         told = '; '.join(f'{len(where)} dòng {why} ({", ".join(where[:5])}{"…" if len(where) > 5 else ""})'
                          for why, where in list(problems.items())[:PROBLEMS_SHOWN])
+        who = ', '.join(dict.fromkeys(display_name(a['nguoi'] or a['email']) for a in asked))
+        reasons = '; '.join(dict.fromkeys(a['vi'] for a in asked))
+        title = (f'Ghi giờ từ tệp {name} gửi {day[8:]}/{day[5:7]}: {who}, {len(asked)} dòng, {_hours(sum(a["phut"] for a in asked))}'
+                 if asked else f'Giờ chưa ghi được trong tệp {name} gửi {day[8:]}/{day[5:7]}')
+        why = '. '.join(p for p in (reasons, f'Không ghi được {told}: cần ghi tay trong Bảng giờ' if told else '') if p)
         review.append(PendingItem(
-            id=new_item_id(), ten=f'Chưa ghi được giờ trong tệp {name}'[:200], chua_giao=True, tao_luc=day, cap_nhat_luc=day,
-            tin_lien_quan=[f'msg:{message.id}'], ly_do=f'{told}. Hãy ghi các dòng này trong bảng giờ, rồi bỏ mục này.'[:900],
+            id=new_item_id(), ten=title[:300], chua_giao=True, tao_luc=day, cap_nhat_luc=day,
+            tin_lien_quan=[f'msg:{message.id}'], ly_do=f'{why}.'[:900], gio_cho={**source, 'dong': [kept(a) for a in asked]},
         ).model_dump())
     return (f'{name}: bảng ghi giờ làm, {len(lines)}/{len(found["dong"])} dòng giờ được ghi vào bảng giờ, {len(works)} việc trong bảng đã có trong danh sách. '
             'Nội dung làm từng ngày không phải việc mới, không tạo hay đổi việc theo tệp này.')
@@ -430,7 +469,7 @@ async def _place(channel, message, result, works, people, state, ctx, sender_id,
     items = {i.id: i for i in state.hang_muc}
     out, left = {}, []
     for number, work in enumerate(works, 1):
-        who = list(dict.fromkeys(people.get(work['khoa']) or []))
+        who = list(dict.fromkeys((people.get(work['khoa']) or {}).values()))
         row = _candidate({'ten': work['ten'], 'phu_trach': who, 'ma_viec': work['ma'], 'trich_dan':
                           f'{work["ma"] or ""} {work["ten"]}'.strip(), 'trang_thai_tu_tep': False}, result)
         row['trang_thai_neu_moi'] = 'dang_lam'  # hours were spent on it
@@ -478,7 +517,7 @@ async def record(channel) -> None:
 
 
 async def _record(channel) -> None:
-    from open_webui.tracker import codes, timesheet, worklog
+    from open_webui.tracker import timesheet
     from open_webui.tracker.models import TrackerItem, Trackers
 
     row = await Trackers.get_state(channel.id)
@@ -493,6 +532,25 @@ async def _record(channel) -> None:
     waiting = [(row_id, files) for row_id, files, done in rows if files and not done]
     if not waiting:
         return
+    totals = await _put(channel, [file for _, files in waiting for file in files])
+    for row_id, _ in waiting:
+        async with get_async_db_context() as db:
+            row = await db.get(TrackerItem, row_id)
+            if row is not None:
+                row.data = {**(row.data or {}), DONE_KEY: time.time_ns()}
+                await db.commit()
+    await _tell(channel, totals)
+
+
+async def approve(channel, file: dict, user) -> None:
+    """Hours a manager approved (PendingItem.gio_cho): recorded, and the channel told."""
+    await _tell(channel, await _put(channel, [{**file, 'boi': user.id}]))
+
+
+async def _put(channel, files: list[dict]) -> dict[str, dict]:
+    """Put the lines of these files in the timesheet. Returns, by who records them, what was recorded and what was not."""
+    from open_webui.tracker import codes, timesheet, worklog
+
     # Items merged since the file was read, whatever the run.
     merges = {gone: change['id'] for _, _, change in await worklog._runs(channel.id) for gone in change.get('gop') or []}
     listed, roots = await codes.register(channel.id)
@@ -515,29 +573,27 @@ async def _record(channel) -> None:
                 or (named[0] if len(named) == 1 else None))
 
     totals: dict[str, dict] = {}
-    for row_id, files in waiting:
-        for file in files:
-            by_person: dict[str, list] = {}
-            told = totals.setdefault(file['boi'], {'tep': {}, 'loi': []})
-            for line in file['dong']:
-                code = code_of(line)
-                if code:
-                    by_person.setdefault(line['user_id'], []).append({**line, 'code_id': roots.get(code, code)})
-                else:
-                    told['loi'].append(f'ngày {line["ngay"][8:]}/{line["ngay"][5:7]}: không còn việc để ghi')
+    for file in files:
+        by_person: dict[str, list] = {}
+        told = totals.setdefault(file['boi'], {'tep': {}, 'loi': []})
+        for line in file['dong']:
+            code = code_of(line)
+            if code:
+                by_person.setdefault(line['user_id'], []).append({**line, 'code_id': roots.get(code, code)})
+            else:
+                told['loi'].append(f'ngày {line["ngay"][8:]}/{line["ngay"][5:7]}: không còn việc để ghi')
+        for user_id, lines in by_person.items():
             source = {k: file.get(k) for k in ('msg', 'file_id', 'tep', 'luc')}
-            for user_id, lines in by_person.items():
-                counts = await timesheet.put_lines(channel.id, user_id, lines, roots, by=file['boi'], source=source, lost=lost)
-                told['loi'] += counts.pop('loi')
-                kept = told['tep'].setdefault(file['tep'], {}).setdefault(user_id, {})
-                for key, value in counts.items():
-                    kept[key] = kept.get(key, 0) + value
-        async with get_async_db_context() as db:
-            row = await db.get(TrackerItem, row_id)
-            if row is not None:
-                row.data = {**(row.data or {}), DONE_KEY: time.time_ns()}
-                await db.commit()
-    await _tell(channel, totals)
+            if user_id.startswith(timesheet.OUTSIDE):
+                source['nguoi'] = lines[0]['nguoi']  # the name shown: there is no account to take it from
+            for outside in {line.get('khoa_ngoai') for line in lines} - {None, user_id}:
+                await timesheet.adopt(channel.id, outside, user_id)
+            counts = await timesheet.put_lines(channel.id, user_id, lines, roots, by=file['boi'], source=source, lost=lost)
+            told['loi'] += counts.pop('loi')
+            kept = told['tep'].setdefault(file['tep'], {}).setdefault(user_id, {})
+            for key, value in counts.items():
+                kept[key] = kept.get(key, 0) + value
+    return totals
 
 
 async def _tell(channel, totals: dict[str, dict]) -> None:
@@ -552,8 +608,7 @@ async def _tell(channel, totals: dict[str, dict]) -> None:
             for user_id, c in by_user.items():
                 if not (c['ghi'] or c['sua'] or c['lech']):
                     continue
-                hours = f'{c["phut"] / 60:.2f}'.rstrip('0').rstrip('.').replace('.', ',')
-                parts = [f'ghi {c["ghi"]} dòng, {hours} giờ' if c['ghi'] else '',
+                parts = [f'ghi {c["ghi"]} dòng, {_hours(c["phut"])}' if c['ghi'] else '',
                          f'cập nhật {c["sua"]} dòng' if c['sua'] else '', f'{c["co_roi"]} dòng đã có sẵn' if c['co_roi'] else '',
                          f'{c["lech"]} dòng khác với giờ đã sửa tay, giữ giờ đã sửa' if c['lech'] else '']
                 lines.append(f'- {names.get(user_id) or "?"} («{file}»): ' + '; '.join(p for p in parts if p))

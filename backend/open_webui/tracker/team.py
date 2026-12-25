@@ -141,8 +141,11 @@ async def _names(user_ids: list[str], channel_id: Optional[str] = None) -> dict[
     users = await Users.get_users_by_user_ids(list(dict.fromkeys(user_ids))) if user_ids else []
     from open_webui.tracker.people import Person
 
+    from open_webui.tracker import timesheet
+
     known = {p.id: p for p in people}
-    return {
+    outside = await timesheet.outside_names(user_ids)  # people with hours but no account
+    return outside | {
         u.id: shown_name(known.get(u.id) or Person(id=u.id, name=u.name or ''), people or [Person(id=u.id, name=u.name or '')])
         for u in users
     }

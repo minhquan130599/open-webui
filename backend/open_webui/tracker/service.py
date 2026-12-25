@@ -876,8 +876,8 @@ def _clip_text(text: Optional[str], limit: int) -> str:
 def _promote_waiting(state, delta) -> set[str]:
     """Waiting entries a message gave an owner, a due date or progress (the model wrote a task with the entry's id):
     they join the progress, with their sources, and the change is applied to them like to any item."""
-    waiting = {entry.id: entry for entry in state.cho_xac_nhan if not entry.de_nghi_sua}
-    proposals = [entry for entry in state.cho_xac_nhan if entry.de_nghi_sua]
+    waiting = {entry.id: entry for entry in state.cho_xac_nhan if not (entry.de_nghi_sua or entry.gio_cho)}
+    proposals = [entry for entry in state.cho_xac_nhan if entry.de_nghi_sua or entry.gio_cho]
     promoted = set()
     for change in delta.cap_nhat:
         entry = waiting.pop(change.id, None)
@@ -1947,8 +1947,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             )
             closed = await _closed_for_prompt(
                 archive_by_id, texts, frozenset(m.id for m in group) if rebuilding else frozenset())
-            # A proposed change of an open item (tracker.permits) is not work a message could give details to.
-            askable = [e for e in state.cho_xac_nhan if not e.de_nghi_sua]
+            # A proposed change of an open item (tracker.permits), or hours to record, is not work a message could give
+            # details to.
+            askable = [e for e in state.cho_xac_nhan if not (e.de_nghi_sua or e.gio_cho)]
             waiting_shown = await _closest(askable, [item_text(e) for e in askable], texts, WAITING_SHOWN, CLOSED_MIN_SCORE)
             llm.note_time('embedding', time.monotonic() - matching)
             shown_ids: list[str] = []
@@ -2040,7 +2041,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             )
             for ref in unread:
                 message = readable[ref]
-                if any(h['msg'] == message.id for h in hours):
+                if any(h['msg'] == message.id for h in [*hours, *(p['gio_cho'] for p in pending if p.get('gio_cho'))]):
                     continue  # a time sheet: its lines are its outcome
                 pending.append(PendingItem(
                     id=new_item_id(), ten=f'Tin nhắn chưa được ghi nhận: {_clip_text(message.content, 120)}',

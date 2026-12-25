@@ -21,6 +21,7 @@ message sent after the edit is among the sources of that value (WorkItem.bang_ch
 never undoes it. An edit whose item cannot be found again (a rebuild read the work differently) waits for a manager.
 """
 
+import asyncio
 import contextvars
 import logging
 import time
@@ -33,6 +34,7 @@ from open_webui.internal.db import get_async_db_context
 from open_webui.models.messages import Message
 from open_webui.tracker.models import TrackerItem
 from open_webui.tracker.schema import (
+    hours_source,
     PendingItem,
     ProjectState,
     VALUE_FIELDS,
@@ -250,6 +252,14 @@ def new_item(fields: dict, day: str, source: str, item_id: Optional[str] = None)
     return item
 
 
+def _same_waiting(entry: PendingItem, sources: set, name: str, ref: dict) -> bool:
+    """Whether this waiting entry is the one an edit was about. Hours waiting are told by the file of the message they
+    were read from: work read from the same message is something else."""
+    if entry.gio_cho or ref.get('gio_cho'):
+        return hours_source(entry.gio_cho) == ref.get('gio_cho')
+    return bool(sources & set(entry.tin_lien_quan) or (name and normalize_key(entry.ten) == name))
+
+
 def apply(state: ProjectState, edit: dict, msg_times: dict[str, int], archived_ids: set[str]) -> Optional[bool]:
     """Apply one logged edit again to a recomputed state. True: applied; False: nothing to do (already so, or a later
     message said otherwise); None: its work could not be found (the caller lets a manager see it)."""
@@ -258,10 +268,9 @@ def apply(state: ProjectState, edit: dict, msg_times: dict[str, int], archived_i
     if action in ('them', 'duyet_cho'):
         if action == 'duyet_cho':
             # The waiting entry it came from is read again by a rebuild: it leaves the waiting list again.
-            sources = set((edit.get('item_ref') or {}).get('nguon') or [])
-            name = normalize_key((edit.get('item_ref') or {}).get('ten') or '')
-            state.cho_xac_nhan = [p for p in state.cho_xac_nhan
-                                  if not (sources & set(p.tin_lien_quan) or (name and normalize_key(p.ten) == name))]
+            ref = edit.get('item_ref') or {}
+            sources, name = set(ref.get('nguon') or []), normalize_key(ref.get('ten') or '')
+            state.cho_xac_nhan = [p for p in state.cho_xac_nhan if not _same_waiting(p, sources, name, ref)]
             if locate(state, {'item_ref': {'ten': fields.get('ten'), 'nguon': list(sources)}}) is not None:
                 return False  # the messages made it an item this time
         item_id = edit.get('item_id')
@@ -273,11 +282,10 @@ def apply(state: ProjectState, edit: dict, msg_times: dict[str, int], archived_i
         state.hang_muc.append(item)
         return True
     if action in ('bo_cho', 'huy_cho'):
-        sources = set((edit.get('item_ref') or {}).get('nguon') or [])
-        name = normalize_key((edit.get('item_ref') or {}).get('ten') or '')
+        ref = edit.get('item_ref') or {}
+        sources, name = set(ref.get('nguon') or []), normalize_key(ref.get('ten') or '')
         before = len(state.cho_xac_nhan)
-        state.cho_xac_nhan = [p for p in state.cho_xac_nhan
-                              if not (sources & set(p.tin_lien_quan) or (name and normalize_key(p.ten) == name))]
+        state.cho_xac_nhan = [p for p in state.cho_xac_nhan if not _same_waiting(p, sources, name, ref)]
         return len(state.cho_xac_nhan) != before
     if action == 'gop':
         # Two items found to be one work (service: the gate for new items, the look over the whole list): merged
@@ -783,7 +791,7 @@ async def cancel_pending(channel_id: str, item_id: str, *, user, via: str = 'ui'
 
     row = await Trackers.get_state(channel_id)
     entry = next((p for p in load_state(row.state if row else None).cho_xac_nhan if p.id == item_id), None)
-    if entry is None or not await Trackers.cancel_pending(channel_id, item_id, user.id):
+    if entry is None or entry.gio_cho or not await Trackers.cancel_pending(channel_id, item_id, user.id):
         return False
     edit = await record(channel_id, 'huy_cho', user_id=user.id, user_name=user.name or '', item_id=item_id,
                         ref=item_ref(entry), via=via, chat_id=chat_id)
@@ -803,6 +811,8 @@ async def resolve_pending(channel_id: str, item_id: str, confirm: bool, *, user,
     if entry is not None and entry.de_nghi_sua.get('id'):
         return await _resolve_proposal(channel_id, entry, confirm, user=user, via=via, chat_id=chat_id, notify=notify,
                                        out=out)
+    if entry is not None and entry.gio_cho:
+        return await _resolve_hours(channel_id, item_id, confirm, user=user, via=via, chat_id=chat_id)
     result = await Trackers.resolve_pending(channel_id, item_id, confirm, user.id)
     if result is None or entry is None:
         return result
@@ -846,6 +856,35 @@ async def _resolve_proposal(channel_id: str, entry: PendingItem, confirm: bool, 
     if notify and shown:
         await announce(channel_id, shown, user)
     return proposal['id'] if confirm else ''
+
+
+_hours_locks: dict[str, asyncio.Lock] = {}
+
+
+async def _resolve_hours(channel_id: str, item_id: str, confirm: bool, *, user, via: str, chat_id: Optional[str]) -> Optional[str]:
+    """Hours read from a file, approved by a channel manager: recorded in the timesheet, also for people outside the
+    channel or without an account. The entry never becomes work; it leaves the list either way, logged by its file (a
+    rebuild that reads the file again leaves it out). Returns '' when done, None when it is not waiting."""
+    from open_webui.models.channels import Channels
+    from open_webui.tracker import team, timelog
+    from open_webui.tracker.models import Trackers
+
+    channel = await Channels.get_channel_by_id(channel_id)
+    if channel is None:
+        return None
+    if confirm and not await team.can_manage(channel, user):
+        raise EditError('Chỉ quản lý kênh được duyệt giờ của người khác')
+    async with _hours_locks.setdefault(channel_id, asyncio.Lock()):  # pressed twice: recorded once
+        row = await Trackers.get_state(channel_id)
+        entry = next((p for p in load_state(row.state if row else None).cho_xac_nhan if p.id == item_id), None)
+        if entry is None:
+            return None
+        if confirm and entry.gio_cho.get('dong'):
+            await timelog.approve(channel, entry.gio_cho, user)
+        await Trackers.resolve_pending(channel_id, item_id, False, user.id)
+        await record(channel_id, 'bo_cho', user_id=user.id, user_name=user.name or '', item_id=item_id,
+                     ref={'ten': entry.ten, 'nguon': [], 'gio_cho': hours_source(entry.gio_cho)}, via=via, chat_id=chat_id)
+    return ''
 
 
 async def log_merges(channel_id: str, merged: dict[str, str], items: dict) -> None:

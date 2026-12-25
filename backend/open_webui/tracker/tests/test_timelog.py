@@ -1,11 +1,13 @@
 """Time sheets sent as a picture or a spreadsheet: every line is recorded once, for the right person, on its work."""
+import asyncio
 import json
 import uuid
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
 
-from open_webui.tracker import channel_config, codes, edits, extract, filerows, llm, media, router, timelog, timesheet
+from open_webui.tracker import channel_config, codes, edits, extract, filerows, llm, media, router, team, timelog, timesheet
 from open_webui.tracker.tests.test_edits import _channel, _items, _post, _run
 from open_webui.tracker.tests.test_timesheet import _user
 
@@ -273,7 +275,6 @@ async def test_hours_follow_work_merged_during_a_rebuild(owner, monkeypatch, mod
 
 async def test_a_real_spreadsheet_and_a_picture_reach_the_hours(owner, monkeypatch, model, tmp_path):
     import datetime as dt
-    from types import SimpleNamespace
 
     import openpyxl
     from PIL import Image
@@ -317,15 +318,18 @@ async def test_a_picture_of_hours_of_someone_outside_the_channel_still_gives_its
     from open_webui.tracker.models import Trackers
 
     channel = await _channel(owner)
-    text = 'Issue | User | Working date | Effort\nBHXH24015-359: Bổ sung rules | Nguyễn Minh Nhật | Nov 27, 2026 | 8'
+    text = ('Issue | User | Email | Working date | Effort\nBHXH24015-359: Bổ sung rules | Nguyễn Minh Nhật (PURPLE) | nhat@x.vn | Nov 27, 2026 | 8'
+            '\nBHXH24015-359: Bổ sung rules | Nguyễn Minh Nhật | nhat@x.vn | Nov 28, 2026 | 8')
 
     async def answer(messages, **kwargs):
         asked = messages[-1]['content']
         if isinstance(asked, list):
             return text
         if 'Chép lại MỌI dòng' in asked:
-            return json.dumps({'dong': [{'nguoi': 'Nguyễn Minh Nhật', 'ngay_goc': 'Nov 27, 2026', 'ngay': '2026-11-27', 'gio_goc': '8',
-                                         'gio': 8, 'ma_viec': 'BHXH24015-359', 'ten_viec': 'Bổ sung rules'}]})
+            return json.dumps({'dong': [
+                {'nguoi': name, 'email': 'nhat@x.vn', 'ngay_goc': f'Nov {day}, 2026', 'ngay': f'2026-11-{day}', 'gio_goc': '8', 'gio': 8,
+                 'ma_viec': 'BHXH24015-359', 'ten_viec': 'Bổ sung rules'}
+                for name, day in (('Nguyễn Minh Nhật (PURPLE)', 27), ('Nguyễn Minh Nhật', 28))]})
         return json.dumps({'ghi_gio': True, 'khong_ghi': False})
 
     monkeypatch.setattr(llm, 'generate_text', answer)
@@ -340,7 +344,70 @@ async def test_a_picture_of_hours_of_someone_outside_the_channel_still_gives_its
     await _run(channel.id, {}, monkeypatch)
     items = list((await _items(channel.id)).values())
     assert [(i['ma_viec'], i['ten'], i['trang_thai']) for i in items] == [('BHXH24015-359', 'Bổ sung rules', 'dang_lam')]
-    assert items[0]['phu_trach'] == ['Nguyễn Minh Nhật']
+    assert items[0]['phu_trach'] == ['Nguyễn Minh Nhật (PURPLE)']  # one e-mail: one person, not two
     waiting = (await Trackers.get_state(channel.id)).state['cho_xac_nhan']
-    told = {w['ten']: w['ly_do'] for w in waiting}
-    assert 'không phải thành viên kênh' in told['Chưa ghi được giờ trong tệp anh.png'] and await _entries(channel) == []
+    assert len(waiting) == 1 and 'không phải thành viên kênh' in waiting[0]['ly_do'] and await _entries(channel) == []
+    assert waiting[0]['ten'].startswith('Ghi giờ từ tệp anh.png') and '2 dòng, 16 giờ' in waiting[0]['ten']
+
+    # Approved: the hours are recorded for that person, who has no account and joins nothing; no work is added.
+    assert await edits.resolve_pending(channel.id, waiting[0]['id'], True, user=owner) == ''
+    who = 'ngoai:nhat@x.vn'
+    expected = [('BHXH24015-359', who, '2026-11-27', 480, ''), ('BHXH24015-359', who, '2026-11-28', 480, '')]
+    assert await _entries(channel) == expected and len(await _items(channel.id)) == 1
+    assert (await Trackers.get_state(channel.id)).state['cho_xac_nhan'] == []
+    assert await team.distinct_names([who], channel.id) == {who: 'Nguyễn Minh Nhật'}
+    told = [m.content for m in await Messages.get_messages_by_channel_id(channel.id, 0, 20) if '⏱️' in (m.content or '')]
+    assert len(told) == 1 and 'Nguyễn Minh Nhật («anh.png»): ghi 2 dòng, 16 giờ' in told[0]
+
+
+async def test_hours_waiting_are_recorded_when_approved(owner, monkeypatch, model):
+    from open_webui.tracker import files_admin
+    from open_webui.tracker.models import Trackers
+
+    channel, nhat, stranger = await _channel(owner), await _user('Trần Bình'), await _user('Người Ngoài')
+    outsider = SimpleNamespace(name='Chưa Có Tài Khoản', email=f'{uuid.uuid4().hex}@x.vn')
+    await _join(channel, nhat)
+    rows = [_row(stranger, '2026-11-27', '8', 'a'), _row(outsider, '2026-11-27', '7', 'b'), _row(outsider, '', '8', 'c')]
+
+    async def waiting():
+        return (await Trackers.get_state(channel.id)).state['cho_xac_nhan']
+
+    async def again():
+        await files_admin.rebuild_channel(channel.id)
+        for _ in range(3):
+            await _run(channel.id, {}, monkeypatch)
+
+    await _send(channel, nhat, rows, monkeypatch)
+    entry = (await waiting())[0]
+    assert len(entry['gio_cho']['dong']) == 2 and 'không đọc được ngày' in entry['ly_do']
+    await again()
+    entry, = await waiting()  # still asked, once
+    with pytest.raises(edits.EditError):
+        await edits.resolve_pending(channel.id, entry['id'], True, user=nhat)
+    assert len(await waiting()) == 1 and await _entries(channel) == []
+
+    results = await asyncio.gather(*(edits.resolve_pending(channel.id, entry['id'], True, user=owner) for _ in range(2)))
+    assert sorted(results, key=str) == ['', None]
+    outside = timesheet.outside_id(outsider.name, outsider.email)
+    expected = {(stranger.id, 480), (outside, 420)}
+    assert {(e[1], e[3]) for e in await _entries(channel)} == expected and len(await _entries(channel)) == 2
+    works = set(await _items(channel.id))
+    await again()  # neither asked nor recorded again
+    assert await waiting() == [] and set(await _items(channel.id)) == works
+    assert {(e[1], e[3]) for e in await _entries(channel)} == expected and len(await _entries(channel)) == 2
+
+    # The person gets an account in the channel: the same lines sent again are theirs, not doubled.
+    member = await _user(outsider.name)
+    await _join(channel, nhat, member)
+    row = _row(outsider, '2026-11-27', '7', 'b')
+    row[4] = member.email
+    monkeypatch.setattr(timesheet, 'outside_id', lambda name, email: outside)
+    await _send(channel, owner, [row], monkeypatch)
+    assert {(e[1], e[3]) for e in await _entries(channel)} == {(stranger.id, 480), (member.id, 420)}
+
+    # Left out: nothing recorded, not asked again.
+    await _send(channel, nhat, [_row(stranger, '2026-11-28', '8', 'd')], monkeypatch)
+    entry, = await waiting()
+    assert await edits.resolve_pending(channel.id, entry['id'], False, user=owner) == ''
+    await again()
+    assert await waiting() == [] and len(await _entries(channel)) == 2

@@ -396,10 +396,13 @@ class PendingItem(WorkItem):
     # (tracker.permits): {'id': the item, 'ten': its name then, 'fields': the values, as a change by hand}. Confirming
     # applies it to that item; the entry never becomes an item of its own.
     de_nghi_sua: dict = Field(default_factory=dict)
+    # Hours read from a file that need a manager's word (tracker.timelog): {'msg', 'file_id', 'tep', 'luc', 'dong': lines}.
+    # Confirming records them in the timesheet; the entry never becomes an item.
+    gio_cho: dict = Field(default_factory=dict)
 
 
 # Fields of a waiting entry that are not part of the work item it becomes.
-PENDING_ONLY = frozenset({'tin_lien_quan', 'phu_trach_doc_duoc', 'ly_do', 'de_nghi_huy', 'de_nghi_sua'})
+PENDING_ONLY = frozenset({'tin_lien_quan', 'phu_trach_doc_duoc', 'ly_do', 'de_nghi_huy', 'de_nghi_sua', 'gio_cho'})
 
 
 def to_review(item: 'WorkItem', reason: str, cancel_reason: str = '') -> dict:
@@ -1365,6 +1368,11 @@ def reconcile(new_state: dict, current_state: Optional[dict], archive: Optional[
     return {**new_state, 'hang_muc': items}
 
 
+def hours_source(waiting: Optional[dict]) -> Optional[list]:
+    """The message and file of hours waiting for approval (PendingItem.gio_cho)."""
+    return [waiting.get('msg'), waiting.get('file_id')] if waiting else None
+
+
 def merge_pending(
     current: Optional[dict], merged: dict, archive: Optional[list], new: list[dict], promoted: Optional[set] = None
 ) -> list[dict]:
@@ -1373,9 +1381,10 @@ def merge_pending(
     promoted: entries a message of this run gave an owner or a due date to (now open items). Never cut to a size:
     an entry leaves only when a person adds or deletes it, or it became an open item."""
     open_names = {normalize_key(item.get('ten') or '') for item in merged.get('hang_muc') or []}
+    again = [hours_source(entry['gio_cho']) for entry in new if entry.get('gio_cho')]  # hours of a file read again
     waiting = [
         entry for entry in (current or {}).get('cho_xac_nhan') or []
-        if entry.get('id') not in (promoted or set()) and normalize_key(entry.get('ten') or '') not in open_names
+        if entry.get('id') not in (promoted or set()) and (not entry.get('gio_cho') or hours_source(entry['gio_cho']) not in again) and normalize_key(entry.get('ten') or '') not in open_names
     ]
     seen = {normalize_key(entry.get('ten') or '') for entry in [*waiting, *(merged.get('hang_muc') or [])]}
     closed = {normalize_key(entry.get('ten') or '') for entry in archive or []}

@@ -587,6 +587,17 @@
 			() => cancelPendingTrackerItem(localStorage.token, channel.id, itemId),
 			$i18n.t('Work item cancelled')
 		);
+	// Hours read from a file: recorded in the timesheet, also for people outside the channel; never a work item.
+	const approveHours = (itemId: string) =>
+		act(
+			() => confirmPendingTrackerItem(localStorage.token, channel.id, itemId),
+			$i18n.t('Hours recorded in the timesheet')
+		);
+	const dismissHours = (itemId: string) =>
+		act(
+			() => deletePendingTrackerItem(localStorage.token, channel.id, itemId),
+			$i18n.t('Hours left out')
+		);
 	const deletePending = (itemId: string) =>
 		act(
 			() => deletePendingTrackerItem(localStorage.token, channel.id, itemId),
@@ -1076,6 +1087,9 @@
 						{$i18n.t(
 							'These work items are not counted in the progress yet. Add the ones to follow (then assign who and when), or delete them. A message that assigns one also adds it.'
 						)}
+						{#if waiting.some((entry) => entry.gio_cho?.dong?.length)}
+							{$i18n.t('Approving hours records them in the timesheet; it adds no work item.')}
+						{/if}
 					</p>
 					{#each waitingGroups as group (group.reason)}
 						<section
@@ -1085,7 +1099,7 @@
 								<span class="min-w-0 text-xs font-medium text-violet-800 dark:text-violet-200"
 									>{group.reason} ({group.entries.length})</span
 								>
-								{#if group.entries.length > 1 && !group.entries.some((e) => e.de_nghi_huy)}
+								{#if group.entries.length > 1 && !group.entries.some((e) => e.de_nghi_huy || e.gio_cho?.msg)}
 									<span class="flex shrink-0 gap-1 text-xs">
 										<button
 											type="button"
@@ -1118,7 +1132,9 @@
 											<div
 												class="mt-0.5 flex flex-wrap items-center gap-1.5 text-gray-500 dark:text-gray-400"
 											>
-												{#if (entry.phu_trach?.length ? entry.phu_trach : entry.phu_trach_doc_duoc)?.length}
+												{#if entry.gio_cho?.msg}
+													<!-- Hours, not work: no owner nor due date -->
+												{:else if (entry.phu_trach?.length ? entry.phu_trach : entry.phu_trach_doc_duoc)?.length}
 													<span
 														>{$i18n.t('Assigned to')}: {(entry.phu_trach?.length
 															? entry.phu_trach
@@ -1130,14 +1146,16 @@
 														>{$i18n.t('Unassigned')}</span
 													>
 												{/if}
-												<button
-													type="button"
-													class="underline decoration-dotted hover:text-gray-800 dark:hover:text-gray-200"
-													on:click={() => openDue(entry)}
-													>{entry.han
-														? `${$i18n.t('Due')} ${dayjs(entry.han).format('DD/MM/YYYY')}`
-														: $i18n.t('Set due date')}</button
-												>
+												{#if !entry.gio_cho?.msg}
+													<button
+														type="button"
+														class="underline decoration-dotted hover:text-gray-800 dark:hover:text-gray-200"
+														on:click={() => openDue(entry)}
+														>{entry.han
+															? `${$i18n.t('Due')} ${dayjs(entry.han).format('DD/MM/YYYY')}`
+															: $i18n.t('Set due date')}</button
+													>
+												{/if}
 												{#each sourceIds(entry.tin_lien_quan).slice(-3) as messageId, index}
 													<button
 														type="button"
@@ -1154,7 +1172,26 @@
 											</div>
 										</div>
 										<div class="flex shrink-0 gap-1">
-											{#if entry.de_nghi_huy}
+											{#if entry.gio_cho?.msg}
+												{#if entry.gio_cho.dong?.length && canManage}
+													<button
+														type="button"
+														class="rounded-md bg-gray-900 px-2 py-0.5 text-white hover:bg-gray-700 disabled:opacity-50 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200"
+														disabled={busy}
+														on:click={() => approveHours(entry.id ?? '')}
+													>
+														{$i18n.t('Approve, record hours')}
+													</button>
+												{/if}
+												<button
+													type="button"
+													class="rounded-md px-1.5 py-0.5 text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white"
+													disabled={busy}
+													on:click={() => dismissHours(entry.id ?? '')}
+												>
+													{$i18n.t('Leave out')}
+												</button>
+											{:else if entry.de_nghi_huy}
 												<button
 													type="button"
 													class="rounded-md bg-gray-900 px-2 py-0.5 text-white hover:bg-gray-700 disabled:opacity-50 dark:bg-white dark:text-gray-900 dark:hover:bg-gray-200"
