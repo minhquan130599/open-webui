@@ -706,7 +706,7 @@ async def _hold_due(channel_id: str, item_id: str, fields: dict, *, user, via: s
     from open_webui.tracker import sla, team
     from open_webui.tracker.models import Trackers
 
-    start = await sla.lock_start() if 'han' in fields else None
+    start = await sla.lock_start(channel_id) if 'han' in fields else None
     if not start:
         return None
     row = await Trackers.get_state(channel_id)
@@ -915,7 +915,7 @@ async def _resolve_proposal(channel_id: str, entry: PendingItem, confirm: bool, 
         from open_webui.models.channels import Channels
         from open_webui.tracker import sla, team
 
-        start = await sla.lock_start()
+        start = await sla.lock_start(channel_id)
         row = await Trackers.get_state(channel_id) if start else None
         item = next((i for i in load_state(row.state if row else None).hang_muc if i.id == proposal['id']), None)
         if sla.due_locked(item, today(), start):

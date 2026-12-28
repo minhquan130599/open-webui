@@ -548,7 +548,9 @@ async def list_my_projects(
 ) -> str:
     """
     List projects (channels) the user can access with a short status: overview, number of work items,
-    blocked items, overdue items and risks. Use it for questions spanning several projects, and with query to find a
+    blocked items, overdue items and risks. Without a query it gives totals only, not who is in charge: never conclude
+    from it that a project names nobody. Work per person over all projects: build_project_report with project empty. SLA
+    (who missed it, pass rate): get_sla_report. Use it for questions spanning several projects, and with query to find a
     project the user names (by customer, place, product or a short name) that is not found by its name.
     A project is the one asked about only when the result shows it (a short name or another spelling included); unsure:
     say what was found, by its real name, and ask; nothing: say it was not found among the user's channels. Never give a

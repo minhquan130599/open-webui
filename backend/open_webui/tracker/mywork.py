@@ -77,6 +77,24 @@ def classify(entry: WorkEntry, day: str) -> None:
         entry.bucket = 'later'
 
 
+def owners_of(item: dict, people: list, aliases: dict) -> tuple[list[str], list[dict]]:
+    """(the accounts in charge of this work, one entry per owner name: {'name', 'id', 'status'})."""
+    outside_company = [n for n in item.get('ben_ngoai') or [] if isinstance(n, str)]
+    teams = [n for n in item.get('doi_nhom') or [] if isinstance(n, str)]
+    links = item.get('phu_trach_links') if isinstance(item.get('phu_trach_links'), dict) else {}
+    owner_ids = [i for i in item.get('phu_trach_ids') or [] if isinstance(i, str)]
+    owners = []
+    for name in (n for n in item.get('phu_trach') or [] if isinstance(n, str)):
+        if name in outside_company or name in teams:
+            owners.append({'name': name, 'id': None, 'status': 'external' if name in outside_company else 'team'})
+            continue
+        user_id = links.get(name) or aliases.get(normalize_key(name)) or match_person(name, people)
+        if user_id and user_id not in owner_ids:
+            owner_ids.append(user_id)
+        owners.append({'name': name, 'id': user_id, 'status': 'linked' if user_id else 'outside'})
+    return owner_ids, owners
+
+
 async def collect(channels: list) -> list[WorkEntry]:
     """Every open (not closed or cancelled) work item of the channels, with resolved owner ids."""
     by_id = {c.id: c for c in channels}
@@ -100,23 +118,9 @@ async def collect(channels: list) -> list[WorkEntry]:
                 continue
             names = [n for n in item.get('phu_trach') or [] if isinstance(n, str)]
             outside_company = [n for n in item.get('ben_ngoai') or [] if isinstance(n, str)]
-            teams = [n for n in item.get('doi_nhom') or [] if isinstance(n, str)]
-            owner_ids = [i for i in item.get('phu_trach_ids') or [] if isinstance(i, str)]
             if people is None:
                 people = await channel_people(channel)
-            owners = []
-            for name in names:
-                if name in outside_company:
-                    owners.append({'name': name, 'id': None, 'status': 'external'})
-                    continue
-                if name in teams:
-                    owners.append({'name': name, 'id': None, 'status': 'team'})
-                    continue
-                links = item.get('phu_trach_links') if isinstance(item.get('phu_trach_links'), dict) else {}
-                user_id = links.get(name) or aliases.get(normalize_key(name)) or match_person(name, people)
-                if user_id and user_id not in owner_ids:
-                    owner_ids.append(user_id)
-                owners.append({'name': name, 'id': user_id, 'status': 'linked' if user_id else 'outside'})
+            owner_ids, owners = owners_of(item, people, aliases)
             entry = WorkEntry(
                 channel_id=channel.id,
                 channel_name=channel.name,

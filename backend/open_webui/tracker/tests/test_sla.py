@@ -270,5 +270,5 @@ async def test_off_before_the_start_day_and_once_a_day(owner, monkeypatch, clock
         counts.append(len(calls))
     assert counts == [0, 1, 1, 2, 2, 2]  # not yet, failed, wait 15 min, again, done for today, a Saturday
     await Config.upsert({sla.ENABLE_KEY: False})
-    assert await sla.lock_start() is None and await sla.run_if_due(at('2027-01-06T09:00')) is None
+    assert await sla.lock_start('any') is None and await sla.run_if_due(at('2027-01-06T09:00')) is None
     await Config.upsert({sla.ENABLE_KEY: True})

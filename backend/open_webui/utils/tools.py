@@ -928,6 +928,7 @@ async def get_builtin_tools(
         and config.get('channels.enable')
         and await has_user_permission('channels')
     ):
+        from open_webui.tracker.sla_tools import get_sla_report, schedule_sla_report
         from open_webui.tracker.tools import (
             build_project_report,
             export_project_report,
@@ -950,6 +951,8 @@ async def get_builtin_tools(
                 list_my_work,
                 get_project_timeline,
                 get_project_timesheet,
+                get_sla_report,
+                schedule_sla_report,
                 search_project_evidence,
             ]
         )

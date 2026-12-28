@@ -1608,7 +1608,7 @@ async def _gate(channel, state, new_ids: set[str], outside: tuple, counts: dict,
         return {}, [], {}
     guard = None
     level = await edits_rights.edit_level(channel.id)
-    if permits.checked(level, await sla.lock_start()):
+    if permits.checked(level, await sla.lock_start(channel.id)):
         people = await permits.senders(channel, level, messages or [])
         await permits.add_users(channel, people, added_by.values())
         guard = permits.merge_guard(people, added_by, today)
@@ -1911,7 +1911,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         from open_webui.tracker import edits as edits_rights, permits, sla
 
         level = await edits_rights.edit_level(channel_id)
-        rights_checked = permits.checked(level, await sla.lock_start())
+        rights_checked = permits.checked(level, await sla.lock_start(channel_id))
         while groups:
             group = groups.pop(0)
             # The day these messages were sent: "today" for the model (relative dates such as "thứ 6 tuần này") and

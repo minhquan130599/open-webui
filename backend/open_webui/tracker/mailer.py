@@ -11,6 +11,7 @@ Settings live in the config table and are edited on the monitor page.
 """
 
 import asyncio
+import base64
 import html
 import logging
 import os
@@ -86,6 +87,9 @@ USER_OPT_OUT = 'trackerEmailReminders'
 _token: dict = {}  # {'key': (tenant, client_id), 'value': str, 'expires': float}
 
 
+MAX_ATTACHED = 2_900_000  # bytes: Microsoft Graph takes a request of 4 MB, and base64 adds a third
+
+
 class MailError(RuntimeError):
     def __init__(self, message: str, transient: bool = False):
         super().__init__(message)
@@ -158,7 +162,7 @@ def _html_to_text(body: str) -> str:
     return re.sub(r'\n{3,}', '\n\n', '\n'.join(line.strip() for line in text.splitlines())).strip()
 
 
-def _send_smtp(s: dict, to: list[str], subject: str, html_body: str, bcc: list[str] = ()) -> list[str]:
+def _send_smtp(s: dict, to: list[str], subject: str, html_body: str, bcc: list[str] = (), attachments: list[tuple] = ()) -> list[str]:
     """Blocking SMTP send (run in a thread); returns the recipients the server refused while taking the others.
     Raises MailError with a readable reason."""
     message = EmailMessage()
@@ -168,6 +172,9 @@ def _send_smtp(s: dict, to: list[str], subject: str, html_body: str, bcc: list[s
     message['Message-ID'] = make_msgid(domain=s['sender'].rsplit('@', 1)[-1] or None)
     message.set_content(_html_to_text(html_body) or subject)
     message.add_alternative(html_body, subtype='html')
+    for name, data, content_type in attachments:
+        main, _, sub = content_type.partition('/')
+        message.add_attachment(data, maintype=main, subtype=sub, filename=name)
 
     context = ssl.create_default_context()
     if not s.get('smtp_verify_tls', True):
@@ -267,9 +274,11 @@ async def _access_token(s: dict) -> str:
 
 
 async def send(
-    to: str | list[str], subject: str, html_body: str, s: Optional[dict] = None, bcc: Optional[list[str]] = None
+    to: str | list[str], subject: str, html_body: str, s: Optional[dict] = None, bcc: Optional[list[str]] = None,
+    attachments: Optional[list[tuple[str, bytes, str]]] = None,
 ) -> list[str]:
     """Send one HTML email from the shared mailbox, to one or several addresses (bcc: hidden from the others).
+    attachments: (file name, bytes, content type) each.
 
     Returns the addresses an SMTP server refused while taking the others. Raises MailError with a readable reason.
     """
@@ -278,9 +287,11 @@ async def send(
     if lacking:
         raise MailError(f'Chưa cấu hình: {", ".join(lacking)}')
     to = [to] if isinstance(to, str) else list(to)
-    bcc = list(bcc or [])
+    bcc, attachments = list(bcc or []), list(attachments or [])
+    if sum(len(data) for _, data, _ in attachments) > MAX_ATTACHED:
+        raise MailError('Tệp đính kèm quá lớn để gửi qua email')
     if s.get('method') == 'smtp':
-        return await asyncio.to_thread(_send_smtp, s, to, subject, html_body, bcc)
+        return await asyncio.to_thread(_send_smtp, s, to, subject, html_body, bcc, attachments)
     token = await _access_token(s)
     payload = {
         'message': {
@@ -288,6 +299,9 @@ async def send(
             'body': {'contentType': 'HTML', 'content': html_body},
             'toRecipients': [{'emailAddress': {'address': a}} for a in to],
             **({'bccRecipients': [{'emailAddress': {'address': a}} for a in bcc]} if bcc else {}),
+            **({'attachments': [{'@odata.type': '#microsoft.graph.fileAttachment', 'name': name, 'contentType': content_type,
+                                 'contentBytes': base64.b64encode(data).decode()}
+                                for name, data, content_type in attachments]} if attachments else {}),
         },
         'saveToSentItems': False,
     }

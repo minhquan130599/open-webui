@@ -25,6 +25,7 @@
 	import Plus from '$lib/components/icons/Plus.svelte';
 	import I18nSettings from './I18nSettings.svelte';
 	import TrackerReminderSettings from './TrackerReminderSettings.svelte';
+	import TrackerSlaSettings from './TrackerSlaSettings.svelte';
 	import { updateI18n } from '$lib/i18n';
 	import { entriesToI18n, i18nToEntries, type I18nEntry } from '$lib/utils/translationDictionary';
 
@@ -33,6 +34,7 @@
 	export let saveHandler: Function;
 
 	let trackerReminders: TrackerReminderSettings;
+	let trackerSla: TrackerSlaSettings;
 
 	let updateAvailable: boolean | null = null;
 	let version = {
@@ -100,6 +102,7 @@
 				return;
 			}
 			await trackerReminders?.save();
+			await trackerSla?.save();
 			await updateI18n(res.I18N ?? cleaned);
 			await updateBanners();
 			await config.set(await getBackendConfig());
@@ -433,6 +436,7 @@
 					</AdminSettingRow>
 					{#if $config?.features?.enable_project_tracker ?? false}
 						<TrackerReminderSettings bind:this={trackerReminders} />
+						<TrackerSlaSettings bind:this={trackerSla} />
 					{/if}
 				{/if}
 				<AdminSettingRow

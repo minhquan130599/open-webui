@@ -95,7 +95,7 @@ async def senders(channel, level: str, messages: list) -> Senders:
     from open_webui.tracker import sla, team
     from open_webui.tracker.service import _attached_file_ids
 
-    result = Senders(level=level, due_from=await sla.lock_start())
+    result = Senders(level=level, due_from=await sla.lock_start(channel.id))
     for message in messages:
         user_id = getattr(message, 'user_id', None)
         if not user_id or (message.meta or {}).get('model_id'):

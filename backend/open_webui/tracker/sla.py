@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 ENABLE_KEY = 'tracker.sla.enable'
 START_KEY = 'tracker.sla.start'
 TIME_KEY = 'tracker.sla.time'
+CHANNELS_KEY = 'tracker.sla.channels'  # the channels the SLA is for; empty: every project
 LAST_RUN_KEY = 'tracker.sla.last_run'
 RETRY_KEY = 'tracker.sla.retry_at'
 DEFAULT_TIME = '08:30'
@@ -108,11 +109,11 @@ def _date(value) -> Optional[dt.date]:
 
 
 async def get_settings() -> dict:
-    """{'enable', 'start', 'time'}. Switched on without a start day (or with one that is not a date), it starts today, kept from then on."""
+    """{'enable', 'start', 'time', 'channels'}. Switched on without a start day (or with one that is not a date), it starts today, kept from then on."""
     from open_webui.models.config import Config
     from open_webui.tracker import mywork, reminders
 
-    values = await Config.get_many(ENABLE_KEY, START_KEY, TIME_KEY)
+    values = await Config.get_many(ENABLE_KEY, START_KEY, TIME_KEY, CHANNELS_KEY)
     enable = values.get(ENABLE_KEY) is True
     start = _date(values.get(START_KEY))
     if enable and start is None:
@@ -120,7 +121,32 @@ async def get_settings() -> dict:
         await Config.upsert({START_KEY: start.isoformat()})
     at = str(values.get(TIME_KEY) or '').strip()
     hour, _, minute = (at if reminders.valid_time(at) else DEFAULT_TIME).partition(':')
-    return {'enable': enable, 'start': start.isoformat() if start else None, 'time': f'{int(hour):02d}:{minute}'}
+    only = values.get(CHANNELS_KEY)
+    return {'enable': enable, 'start': start.isoformat() if start else None, 'time': f'{int(hour):02d}:{minute}',
+            'channels': [c for c in only if isinstance(c, str)] if isinstance(only, list) else []}
+
+
+async def save_settings(enable: bool, start: Optional[str], at: str, channels: list[str]) -> dict:
+    """From the admin settings page."""
+    from open_webui.models.channels import Channels
+    from open_webui.models.config import Config
+    from open_webui.tracker import mywork, reminders
+
+    if (start or '').strip() and _date(start) is None:
+        raise SlaError('Ngày bắt đầu không hợp lệ (YYYY-MM-DD)')
+    if not reminders.valid_time(at):
+        raise SlaError('Giờ gửi phải có dạng HH:MM')
+    known = {c.id for c in mywork.project_channels(await Channels.get_channels())}
+    kept = [c for c in dict.fromkeys(channels) if c in known]
+    if channels and not kept:
+        raise SlaError('Các kênh đã chọn không còn')  # an empty list would mean every project
+    await Config.upsert({ENABLE_KEY: enable, START_KEY: (start or '').strip(), TIME_KEY: at, CHANNELS_KEY: kept})
+    return await get_settings()
+
+
+def covered(settings: dict, channels: list) -> list:
+    """The channels among these the SLA is for."""
+    return [c for c in channels if not settings['channels'] or c.id in settings['channels']]
 
 
 async def _holidays() -> list[str]:
@@ -129,10 +155,11 @@ async def _holidays() -> list[str]:
     return (await remind_settings())['remind.holidays']
 
 
-async def lock_start() -> Optional[str]:
-    """The day from which an overdue deadline is a manager's to move, None while the SLA is off."""
+async def lock_start(channel_id: str) -> Optional[str]:
+    """The day from which an overdue deadline of this channel is a manager's to move, None where there is no SLA."""
     settings = await get_settings()
-    return settings['start'] if settings['enable'] else None
+    applies = settings['enable'] and (not settings['channels'] or channel_id in settings['channels'])
+    return settings['start'] if applies else None
 
 
 def due_locked(item, day: str, start: Optional[str]) -> bool:
@@ -167,7 +194,8 @@ async def run(day: dt.date, keep_lease=None) -> dict:
         return result
     today = day.isoformat()
     by_channel: dict[str, list] = {}
-    for entry in await _overdue(settings['start'], today, mywork.project_channels(await Channels.get_channels())):
+    channels = covered(settings, mywork.project_channels(await Channels.get_channels()))
+    for entry in await _overdue(settings['start'], today, channels):
         if entry.owner_ids:
             by_channel.setdefault(entry.channel_id, []).append(entry)
 
@@ -313,6 +341,14 @@ async def sla_loop() -> None:
             raise
         except Exception:
             log.exception('SLA run failed')
+        try:
+            from open_webui.tracker import sla_send
+
+            await sla_send.send_due(dt.datetime.now(TZ))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception('SLA reports could not be sent')
 
 
 # ---- The email ----
@@ -442,7 +478,8 @@ async def view(user, month: Optional[str] = None) -> dict:
 
     uncounted = []
     if current and settings['enable']:
-        for entry in await _overdue(settings['start'], today, [c for c in channels.values() if sees_all or c.id in managed]):
+        looked_at = covered(settings, [c for c in channels.values() if sees_all or c.id in managed])
+        for entry in await _overdue(settings['start'], today, looked_at):
             if not entry.owner_ids:
                 uncounted.append({'channel_id': entry.channel_id, 'kenh': entry.channel_name, 'ten': entry.ten, 'han': entry.han,
                                   'phu_trach': entry.phu_trach})

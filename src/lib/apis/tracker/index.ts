@@ -561,6 +561,50 @@ export const getSla = async (token: string, month?: string): Promise<SlaView> =>
 export const exemptSla = async (token: string, id: string, reason: string) =>
 	request(token, `/sla/${encodeURIComponent(id)}/exempt`, 'POST', { ly_do: reason });
 
+// The month's report as an Excel file, as far as the viewer may see.
+export const getSlaFile = async (token: string, month?: string): Promise<Blob> => {
+	const res = await fetch(
+		`${WEBUI_API_BASE_URL}/tracker/sla/report${month ? `?month=${encodeURIComponent(month)}` : ''}`,
+		{ headers: { authorization: `Bearer ${token}` } }
+	);
+	if (!res.ok) throw await res.json().catch(() => ({ detail: res.statusText }));
+	return await res.blob();
+};
+
+// A report to be emailed on a day the viewer asked Knight for.
+export type SlaSend = {
+	id: string;
+	lich: string;
+	thang: string; // 'previous' | 'current' | YYYY-MM
+	den: string[];
+	dang_bat: boolean;
+	lan_toi: number | null; // ns
+	loi: string | null;
+};
+
+export const getSlaSends = async (token: string): Promise<SlaSend[]> =>
+	request(token, '/sla/sends');
+
+export const cancelSlaSend = async (token: string, id: string) =>
+	request(token, `/sla/sends/${encodeURIComponent(id)}`, 'DELETE');
+
+export type SlaSettings = {
+	enable: boolean;
+	start: string | null;
+	time: string;
+	channels: string[]; // empty: every project
+	known: { id: string; name: string }[];
+};
+
+export const getSlaSettings = async (token: string): Promise<SlaSettings> =>
+	request(token, '/sla/settings');
+
+export const updateSlaSettings = async (
+	token: string,
+	{ enable, start, time, channels }: SlaSettings
+): Promise<SlaSettings> =>
+	request(token, '/sla/settings', 'POST', { enable, start, time, channels });
+
 export const runSlaNow = async (
 	token: string
 ): Promise<{ sent: number; failed: number; skipped: number; missed: number }> =>

@@ -78,3 +78,23 @@ Kiểm tra lượt chạy tự động và ngày nghỉ. Đặt lại giờ gử
 | 3 | Tài khoản HR thuộc nhóm có quyền "Bảng giờ mọi dự án", không ở trong kênh | Tab SLA thấy việc không đạt của mọi dự án, không có nút Miễn trừ |
 | 4 | Bỏ quyền của nhóm đó | HR chỉ còn thấy việc của mình |
 | 5 | Tắt SLA | Không gửi email SLA. Thành viên lại dời được hạn việc quá hạn. Kết quả đã ghi vẫn xem được |
+
+## Phần D. Báo cáo, file Excel và gửi theo yêu cầu
+
+Dùng dữ liệu sau khi làm xong phần A. Hỏi Knight trong **chat riêng**, trừ D7.
+
+| # | Thao tác | Kết quả đúng |
+|---|---|---|
+| D1 | Admin vào Cài đặt quản trị → Cài đặt chung, xem phần SLA việc quá hạn | Có công tắc, ngày bắt đầu, giờ gửi, kênh áp dụng. Chọn "Chỉ các kênh được chọn" mà không chọn kênh nào thì không lưu được |
+| D2 | Chỉ chọn kênh `test-sla`, lưu, rồi tạo việc quá hạn ở kênh khác và bấm Chạy ngay | Việc ở kênh khác không có email và không bị ghi nhận |
+| D3 | Lan mở tab SLA, bấm **Xuất Excel** | Tải về `bao-cao-sla-YYYY-MM.xlsx` có 6 sheet. Dòng Tổng ở "Theo nhân viên" bằng số dòng tương ứng ở "Chi tiết" |
+| D4 | An bấm Xuất Excel | File chỉ có việc và giờ của An |
+| D5 | Lan hỏi Knight: "Ai không đạt SLA tháng này?" | Số khớp tab SLA. Knight không tự tính từ hạn |
+| D6 | Lan: "Xuất Excel báo cáo SLA tháng này" | Knight gửi đúng file của hệ thống, cùng số với D3 |
+| D7 | Lan hỏi câu D5 **trong kênh** | Chỉ có SLA của Lan, Knight hướng dẫn hỏi ở chat riêng |
+| D8 | Lan gửi file mẫu Excel của mình: "Điền số SLA tháng này vào mẫu này" | Mẫu được điền từ số của hệ thống. Cột không có dữ liệu để trống và được nêu tên. Tổng khớp D3 |
+| D9 | Lan: "10 phút nữa gửi báo cáo SLA cho tôi qua email" | Lưu ngay, hiện ở tab SLA. Đến giờ Lan nhận đúng 1 email kèm Excel, sau đó lịch biến mất |
+| D10 | Lan: "Ngày 3 hằng tháng gửi báo cáo SLA cho An" | Knight cho xem lại người nhận, ngày, tháng báo cáo và hỏi đồng ý. Đồng ý rồi mới lưu |
+| D11 | Lan nhờ gửi tới một địa chỉ ngoài công ty, không có tài khoản | Không lưu, Knight nói rõ địa chỉ không gửi được |
+| D12 | Lan bấm Hủy bỏ ở tab SLA, hoặc nhờ Knight hủy lịch D10 | Lịch biến mất, không gửi nữa |
+| D13 | Không nhờ gửi gì, để qua ngày 1 và ngày 3 | Không có báo cáo nào tự gửi |

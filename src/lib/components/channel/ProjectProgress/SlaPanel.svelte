@@ -4,7 +4,17 @@
 	import { getContext } from 'svelte';
 	import { toast } from 'svelte-sonner';
 
-	import { exemptSla, getSla, runSlaNow, type SlaLine, type SlaView } from '$lib/apis/tracker';
+	import {
+		cancelSlaSend,
+		exemptSla,
+		getSla,
+		getSlaFile,
+		getSlaSends,
+		runSlaNow,
+		type SlaLine,
+		type SlaSend,
+		type SlaView
+	} from '$lib/apis/tracker';
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import { shortDay } from './timesheet';
@@ -32,6 +42,41 @@
 		}
 	};
 	$: load(month);
+
+	let sends: SlaSend[] = [];
+	const loadSends = async () => {
+		sends = await getSlaSends(localStorage.token).catch(() => []);
+	};
+	loadSends();
+
+	const dropSend = async (id: string) => {
+		busy = true;
+		try {
+			await cancelSlaSend(localStorage.token, id);
+		} catch (error: any) {
+			toast.error(`${error?.detail ?? error}`);
+		} finally {
+			await loadSends();
+			busy = false;
+		}
+	};
+
+	const exportFile = async () => {
+		busy = true;
+		try {
+			const wanted = month || view?.thang || '';
+			const url = URL.createObjectURL(await getSlaFile(localStorage.token, wanted));
+			const link = document.createElement('a');
+			link.href = url;
+			link.download = `bao-cao-sla-${wanted}.xlsx`;
+			link.click();
+			setTimeout(() => URL.revokeObjectURL(url), 10_000);
+		} catch (error: any) {
+			toast.error(`${error?.detail ?? error}`);
+		} finally {
+			busy = false;
+		}
+	};
 
 	const saveExemption = async (line: SlaLine, text: string) => {
 		busy = true;
@@ -122,10 +167,16 @@
 				{/each}
 			</select>
 		{/if}
+		<button
+			type="button"
+			class="{box} ml-auto hover:bg-gray-50 disabled:opacity-50 dark:hover:bg-gray-800"
+			disabled={busy || !view}
+			on:click={exportFile}>{$i18n.t('Export Excel')}</button
+		>
 		{#if view?.can_run && view.enable}
 			<button
 				type="button"
-				class="{box} ml-auto hover:bg-gray-50 disabled:opacity-50 dark:hover:bg-gray-800"
+				class="{box} hover:bg-gray-50 disabled:opacity-50 dark:hover:bg-gray-800"
 				disabled={busy}
 				on:click={() => (confirmRun = true)}>{$i18n.t('Run now')}</button
 			>
@@ -147,6 +198,38 @@
 				{$i18n.t('The SLA is switched off.')}
 			{/if}
 		</p>
+
+		{#if sends.length}
+			<h2 class="text-sm font-medium text-gray-900 dark:text-gray-100">
+				{$i18n.t('Reports to be emailed')} ({sends.length})
+			</h2>
+			{#each sends as send (send.id)}
+				<div class="{card} flex items-start justify-between gap-3">
+					<div class="min-w-0">
+						<div class="text-sm text-gray-900 dark:text-gray-100">{send.lich}</div>
+						<div class="break-words text-gray-500 dark:text-gray-400">
+							{send.thang === 'previous'
+								? $i18n.t('Report of the month before')
+								: send.thang === 'current'
+									? $i18n.t('Report of that month')
+									: $i18n.t('Report of {{month}}', { month: send.thang })} · {send.den.join(', ')}
+						</div>
+						{#if send.loi}
+							<div class="text-red-600 dark:text-red-400">
+								{$i18n.t('Not sent: {{reason}}', { reason: send.loi })}
+							</div>
+						{/if}
+					</div>
+					<button
+						type="button"
+						class="shrink-0 text-blue-600 hover:underline disabled:opacity-50 dark:text-blue-400"
+						disabled={busy}
+						on:click={() => dropSend(send.id)}
+						>{send.dang_bat ? $i18n.t('Cancel') : $i18n.t('Remove')}</button
+					>
+				</div>
+			{/each}
+		{/if}
 
 		<h2 class="text-sm font-medium text-gray-900 dark:text-gray-100">
 			{$i18n.t('SLA missed')} ({missed.filter((l) => !l.mien_tru).length})
@@ -173,7 +256,9 @@
 				</div>
 				{#if !line.mien_tru && (line.thieu_email || line.xong_truoc)}
 					<div class="mt-1 text-amber-700 dark:text-amber-400">
-						{#if line.thieu_email}{$i18n.t('Fewer than 3 emails were sent: consider an exemption.')}{/if}
+						{#if line.thieu_email}{$i18n.t(
+								'Fewer than 3 emails were sent: consider an exemption.'
+							)}{/if}
 						{#if line.xong_truoc}{$i18n.t(
 								'It is now reported done before the last day: consider an exemption.'
 							)}{/if}
@@ -237,7 +322,9 @@
 			</h2>
 			{#each view.khong_tinh as item, i (i)}
 				<div class={card}>
-					<a class="text-gray-500 hover:underline" href="/channels/{item.channel_id}">#{item.kenh}</a>
+					<a class="text-gray-500 hover:underline" href="/channels/{item.channel_id}"
+						>#{item.kenh}</a
+					>
 					<div class="text-sm text-gray-900 dark:text-gray-100">{item.ten}</div>
 					<div class="text-gray-500">
 						{item.phu_trach.join(', ')}

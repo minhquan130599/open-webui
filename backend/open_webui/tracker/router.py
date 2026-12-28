@@ -2,13 +2,13 @@ import datetime as dt
 import time
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel
 
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.models.channels import Channels
 from open_webui.models.users import Users
-from open_webui.tracker import codes, edits, media, mywork, projects, reminders, sla, team, timesheet, worklog
+from open_webui.tracker import codes, edits, media, mywork, projects, reminders, sla, sla_report, sla_send, team, timesheet, worklog
 from open_webui.tracker.config import EDIT_LEVELS, ENABLE_PROJECT_TRACKER
 from open_webui.tracker.models import TrackerItemModel, Trackers
 from open_webui.tracker.schema import drop_marked_files, load_state, render_state_markdown
@@ -784,6 +784,60 @@ async def get_sla(month: Optional[str] = None, user=Depends(get_verified_user)):
     _require_tracker()
     try:
         return await sla.view(user, month)
+    except sla.SlaError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+
+
+@router.get('/sla/report')
+async def get_sla_file(month: Optional[str] = None, user=Depends(get_verified_user)):
+    """The month's SLA report as an Excel file, as far as the viewer may see."""
+    _require_tracker()
+    try:
+        data = await sla_report.figures(user, month)
+    except sla.SlaError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+    return Response(await sla_report.workbook(data), media_type=sla_report.XLSX,
+                    headers={'Content-Disposition': f'attachment; filename="{sla_report.file_name(data)}"'})
+
+
+@router.get('/sla/sends')
+async def get_sla_sends(user=Depends(get_verified_user)):
+    """The SLA reports the viewer asked to be emailed on some day."""
+    _require_tracker()
+    return await sla_send.listed(user)
+
+
+@router.delete('/sla/sends/{send_id}')
+async def cancel_sla_send(send_id: str, user=Depends(get_verified_user)):
+    _require_tracker()
+    if not await sla_send.cancel(user, send_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+    return {'status': True}
+
+
+class SlaSettingsForm(BaseModel):
+    enable: bool
+    start: Optional[str] = None  # empty: the day it is switched on
+    time: str
+    channels: list[str] = []  # empty: every project
+
+
+async def _sla_settings(settings: dict) -> dict:
+    known = sorted(mywork.project_channels(await Channels.get_channels()), key=lambda c: (c.name or '').lower())
+    return {**settings, 'known': [{'id': c.id, 'name': c.name} for c in known]}
+
+
+@router.get('/sla/settings')
+async def get_sla_settings(user=Depends(get_admin_user)):
+    _require_tracker()
+    return await _sla_settings(await sla.get_settings())
+
+
+@router.post('/sla/settings')
+async def update_sla_settings(form: SlaSettingsForm, user=Depends(get_admin_user)):
+    _require_tracker()
+    try:
+        return await _sla_settings(await sla.save_settings(form.enable, form.start, form.time, form.channels))
     except sla.SlaError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
 
