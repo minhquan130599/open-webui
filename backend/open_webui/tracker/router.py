@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.models.channels import Channels
 from open_webui.models.users import Users
-from open_webui.tracker import codes, edits, media, mywork, projects, reminders, team, timesheet, worklog
+from open_webui.tracker import codes, edits, media, mywork, projects, reminders, sla, team, timesheet, worklog
 from open_webui.tracker.config import EDIT_LEVELS, ENABLE_PROJECT_TRACKER
 from open_webui.tracker.models import TrackerItemModel, Trackers
 from open_webui.tracker.schema import drop_marked_files, load_state, render_state_markdown
@@ -225,7 +225,8 @@ async def _edit(channel_id: str, item_id: str, fields: dict, user) -> dict:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
     except LookupError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
-    return {'status': True, 'edit': edit}
+    # cho_duyet: the new deadline waits for a manager (overdue work under the SLA), the other changes are saved
+    return {'status': True, 'edit': edit, 'cho_duyet': (edit or {}).get('cho_duyet')}
 
 
 class ItemEditForm(BaseModel):
@@ -772,6 +773,50 @@ async def set_edit_level(form: EditLevelForm, user=Depends(get_admin_user)):
     await Config.upsert({'tracker.edit_level': form.edit_level or None})
     reset_runtime_cache()
     return await get_edit_level(user)
+
+
+# ---- SLA of overdue work (tracker.sla) ----
+
+
+@router.get('/sla')
+async def get_sla(month: Optional[str] = None, user=Depends(get_verified_user)):
+    """The SLA missed in a month (YYYY-MM) and the overdue work being reminded of, as far as the viewer may see."""
+    _require_tracker()
+    try:
+        return await sla.view(user, month)
+    except sla.SlaError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+
+
+class SlaExemptForm(BaseModel):
+    ly_do: str = ''  # empty: take the exemption back
+
+
+@router.post('/sla/{row_id}/exempt')
+async def exempt_sla(row_id: str, form: SlaExemptForm, user=Depends(get_verified_user)):
+    """Exempt one person's missed SLA, with a reason (the channel's managers)."""
+    _require_tracker()
+    try:
+        return await sla.exempt(row_id, form.ly_do, user)
+    except PermissionError:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=ERROR_MESSAGES.ACCESS_PROHIBITED)
+    except LookupError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.NOT_FOUND)
+
+
+@router.post('/sla/run')
+async def run_sla_now(user=Depends(get_admin_user)):
+    """Do today's SLA run now (real emails); what was already sent or recorded is not done again."""
+    _require_tracker()
+    if not (await sla.get_settings())['enable']:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='SLA đang tắt')
+    day = dt.date.fromisoformat(mywork.today())
+    if not sla.is_working_day(day, await sla._holidays()):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Hôm nay không phải ngày làm việc')
+    result = await sla.run_locked(day)
+    if result is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail='Lượt chạy SLA khác đang diễn ra')
+    return result
 
 
 @router.get('/reminders/settings')

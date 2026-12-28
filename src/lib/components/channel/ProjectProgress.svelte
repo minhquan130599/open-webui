@@ -145,8 +145,17 @@
 		if (!dueFor?.id) return;
 		busy = true;
 		try {
-			await setTrackerItemDue(localStorage.token, channel.id, dueFor.id, dueValue || null);
-			toast.success($i18n.t('Due date saved'));
+			const saved = await setTrackerItemDue(
+				localStorage.token,
+				channel.id,
+				dueFor.id,
+				dueValue || null
+			);
+			if (saved?.cho_duyet)
+				toast.info(
+					$i18n.t('The work is overdue: the new due date waits for a channel manager to approve it.')
+				);
+			else toast.success($i18n.t('Due date saved'));
 			dueFor = null;
 			await load();
 		} catch (error: any) {

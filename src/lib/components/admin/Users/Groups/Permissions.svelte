@@ -1233,7 +1233,7 @@
 			<Tooltip
 				className="flex w-full justify-between my-1"
 				content={$i18n.t(
-					"Read everyone's recorded time in every project, even without being in the channel, for the monthly timekeeping. Shows work names, hours and notes, not messages."
+					"Read everyone's recorded time and missed SLA in every project, even without being in the channel, for the monthly reports. Shows work names, hours and notes, not messages."
 				)}
 				placement="top-start"
 			>

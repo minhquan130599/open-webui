@@ -1598,7 +1598,7 @@ async def _gate(channel, state, new_ids: set[str], outside: tuple, counts: dict,
     Returns ({merged away: kept}, waiting entries, the items as they were before, for the merge log). messages: this
     run's messages, whose senders' rights a merge must respect at a level that checks them (permits.merge_guard)."""
     from open_webui.tracker import edits as edits_rights
-    from open_webui.tracker import gate, permits
+    from open_webui.tracker import gate, permits, sla
     from open_webui.tracker.config import TRACKER_NEW_ITEM_GATE
 
     added, confirmed, added_by = outside
@@ -1608,7 +1608,7 @@ async def _gate(channel, state, new_ids: set[str], outside: tuple, counts: dict,
         return {}, [], {}
     guard = None
     level = await edits_rights.edit_level(channel.id)
-    if permits.checked(level):
+    if permits.checked(level, await sla.lock_start()):
         people = await permits.senders(channel, level, messages or [])
         await permits.add_users(channel, people, added_by.values())
         guard = permits.merge_guard(people, added_by, today)
@@ -1908,9 +1908,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         promoted: set[str] = set()
         answers: list[dict] = []
         # Below the 'moi_nguoi' level, what a message changes without its sender's right waits for a manager.
-        from open_webui.tracker import edits as edits_rights, permits
+        from open_webui.tracker import edits as edits_rights, permits, sla
 
         level = await edits_rights.edit_level(channel_id)
+        rights_checked = permits.checked(level, await sla.lock_start())
         while groups:
             group = groups.pop(0)
             # The day these messages were sent: "today" for the model (relative dates such as "thứ 6 tuần này") and
@@ -2053,7 +2054,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 looking = time.monotonic()
                 await _second_look(channel.name, delta, readable, raw, counts, answers, day)
                 llm.note_time('xem_lai_tin', time.monotonic() - looking)
-            before_rights = {i.id: i.model_copy(deep=True) for i in state.hang_muc} if permits.checked(level) else None
+            before_rights = {i.id: i.model_copy(deep=True) for i in state.hang_muc} if rights_checked else None
             promoted |= _promote_waiting(state, delta)
             ref_sources, ref_days, sender_of = {}, {}, {}
             for ref, source in ref_map.items():

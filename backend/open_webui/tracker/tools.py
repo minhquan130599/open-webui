@@ -1379,7 +1379,9 @@ async def update_project_work(
             if edit is None:
                 return _answer(ok=True, note='Việc đã có đúng các giá trị này, không cần sửa.')
             await tag(f'sua:{target["id"]}', 'da_luu', edits.describe(edit))
-            return _answer(ok=True, project=match.name, done=edits.describe(edit), note='Đã lưu và thông báo trong kênh.')
+            note = ('Hạn mới CHƯA áp dụng: việc đã quá hạn nên chờ quản lý kênh duyệt ở mục chờ duyệt; nói rõ điều này với '
+                    'người dùng.' if edit.get('cho_duyet') else 'Đã lưu và thông báo trong kênh.')
+            return _answer(ok=True, project=match.name, done=edits.describe(edit), note=note)
         key = f'{kind}:{target["id"]}'
         if kind == 'mo_lai':
             edit = await edits.reopen(match.id, target['id'], user=user, via='chat', chat_id=__chat_id__)

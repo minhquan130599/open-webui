@@ -489,6 +489,10 @@ async def lifespan(app: FastAPI):
         from open_webui.tracker.reminders import reminder_loop
 
         app.state.tracker_reminder_loop = asyncio.create_task(reminder_loop())
+        # SLA of overdue work: its own emails (working days 1, 3, 5) and record, apart from the reminders above.
+        from open_webui.tracker.sla import sla_loop
+
+        app.state.tracker_sla_loop = asyncio.create_task(sla_loop())
         # Scheduled reports read the progress tables, so they run with the tracker.
         from open_webui.reports.service import report_loop
 
@@ -598,6 +602,8 @@ async def lifespan(app: FastAPI):
         app.state.answer_load_loop.cancel()
     if hasattr(app.state, 'tracker_reminder_loop'):
         app.state.tracker_reminder_loop.cancel()
+    if hasattr(app.state, 'tracker_sla_loop'):
+        app.state.tracker_sla_loop.cancel()
     if hasattr(app.state, 'report_loop'):
         app.state.report_loop.cancel()
     if hasattr(app.state, 'remind_loop'):

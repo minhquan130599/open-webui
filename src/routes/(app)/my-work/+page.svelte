@@ -18,6 +18,7 @@
 	import ConfirmDialog from '$lib/components/common/ConfirmDialog.svelte';
 	import SidebarIcon from '$lib/components/icons/Sidebar.svelte';
 	import EllipsisHorizontal from '$lib/components/icons/EllipsisHorizontal.svelte';
+	import SlaPanel from '$lib/components/channel/ProjectProgress/SlaPanel.svelte';
 	import TimesheetPanel from '$lib/components/channel/ProjectProgress/TimesheetPanel.svelte';
 	import SearchIcon from '$lib/components/layout/Sidebar/icons/Search.svelte';
 
@@ -132,8 +133,8 @@
 		localStorage.setItem(VIEW_KEY, JSON.stringify({ mode, open, openMember }));
 	} catch {}
 
-	// My time in every project, in place of the list of work.
-	let timesheet = false;
+	// In place of the list of work: my time in every project, or the SLA of overdue work.
+	let panel: '' | 'timesheet' | 'sla' = '';
 
 	let board: Board | null = null;
 	let loading = true;
@@ -555,8 +556,8 @@
 						role="group"
 						aria-label={$i18n.t('View')}
 					>
-						{#each [['mine', $i18n.t('Mine')], ...(board?.can_view_team || mode === 'team' ? [['team', $i18n.t('Members')]] : []), ['timesheet', $i18n.t('Timesheet')]] as [value, label]}
-							{@const active = value === 'timesheet' ? timesheet : !timesheet && mode === value}
+						{#each [['mine', $i18n.t('Mine')], ...(board?.can_view_team || mode === 'team' ? [['team', $i18n.t('Members')]] : []), ['timesheet', $i18n.t('Timesheet')], ['sla', 'SLA']] as [value, label]}
+							{@const active = panel ? panel === value : mode === value}
 							<button
 								type="button"
 								class="px-2.5 py-1 rounded-lg transition {active
@@ -564,8 +565,8 @@
 									: 'text-gray-500 hover:text-gray-800 dark:hover:text-gray-200'}"
 								aria-pressed={active}
 								on:click={() => {
-									timesheet = value === 'timesheet';
-									if (!timesheet) setMode(value as Mode);
+									panel = value === 'timesheet' || value === 'sla' ? value : '';
+									if (!panel) setMode(value as Mode);
 								}}
 							>
 								{label}
@@ -583,7 +584,12 @@
 				<div class="mt-10 text-center text-sm text-gray-500 dark:text-gray-400">
 					{$i18n.t('Work tracking is not enabled on this server.')}
 				</div>
-			{:else if timesheet}
+			{:else if panel === 'sla'}
+				<h1 class="mt-2 text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">
+					{$i18n.t('SLA of overdue work')}
+				</h1>
+				<SlaPanel />
+			{:else if panel === 'timesheet'}
 				<h1 class="mt-2 text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">
 					{$i18n.t('My timesheet')}
 				</h1>

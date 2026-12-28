@@ -52,7 +52,7 @@ SOURCE_TYPE = 'edit'
 # Fields a person can change by hand; phu_trach comes with the accounts it was given to.
 FIELDS = ('ten', 'bat_dau', 'han', 'han_gio', 'trang_thai', 'tien_do', 'vuong_mac', 'phu_trach', 'ma')
 LINKED = {'trang_thai': ('trang_thai', 'tien_do'), 'tien_do': ('trang_thai', 'tien_do'), 'han_gio': ('han',)}
-ACTIONS = ('sua', 'sua_cho', 'them', 'dong', 'huy', 'xoa', 'mo_lai', 'duyet_cho', 'bo_cho', 'huy_cho', 'gop')
+ACTIONS = ('sua', 'sua_cho', 'them', 'dong', 'huy', 'xoa', 'mo_lai', 'duyet_cho', 'bo_cho', 'huy_cho', 'gop', 'de_nghi')
 LABELS = {'ten': 'tên', 'bat_dau': 'ngày bắt đầu', 'han': 'hạn', 'han_gio': 'giờ', 'trang_thai': 'trạng thái', 'tien_do': 'tiến độ',
           'vuong_mac': 'vướng mắc', 'phu_trach': 'người phụ trách', 'ma': 'mã việc'}
 STATUS_WORDS = {'chua_bat_dau': 'chưa bắt đầu', 'dang_lam': 'đang làm', 'bi_chan': 'bị chặn', 'tam_dung': 'tạm dừng',
@@ -60,6 +60,7 @@ STATUS_WORDS = {'chua_bat_dau': 'chưa bắt đầu', 'dang_lam': 'đang làm', 
 ACTION_WORDS = {'them': 'thêm việc', 'dong': 'đóng việc', 'huy': 'hủy việc', 'xoa': 'xóa việc', 'mo_lai': 'mở lại việc',
                 'duyet_cho': 'đưa vào tiến độ việc chờ duyệt', 'bo_cho': 'bỏ việc chờ duyệt',
                 'huy_cho': 'xác nhận hủy việc chờ duyệt'}
+DUE_WAITS = 'đổi hạn chờ quản lý kênh duyệt vì việc đã quá hạn, hạn cũ vẫn có hiệu lực'
 
 
 def today() -> str:
@@ -96,7 +97,12 @@ def describe(edit: dict) -> str:
         before, after = edit.get('before') or {}, edit.get('fields') or {}
         changes = [f'{LABELS.get(f, f)} {_shown(f, before.get(f))} → {_shown(f, v)}'
                    for f, v in after.items() if f in LABELS and f not in ('phu_trach_ids', 'phu_trach_links')]
+        if edit.get('cho_duyet'):
+            changes.append(edit['cho_duyet'])
         return f'sửa «{name}»: ' + '; '.join(changes)
+    if action == 'de_nghi':
+        before, after = (edit.get('before') or {}).get('han'), (edit.get('fields') or {}).get('han')
+        return f'đề nghị đổi hạn «{name}» {_shown("han", before)} → {_shown("han", after)} ({DUE_WAITS})'
     if action == 'gop':
         return f'gộp «{name}» vào «{(edit.get("fields") or {}).get("vao_ten") or ""}» (cùng một việc)'
     return f'{ACTION_WORDS.get(action, action)} «{name}»'
@@ -298,6 +304,17 @@ def apply(state: ProjectState, edit: dict, msg_times: dict[str, int], archived_i
 
         merge(keep, drop)
         state.hang_muc = [i for i in state.hang_muc if i is not drop]
+        return True
+    if action == 'de_nghi':
+        # A change of an overdue deadline waiting for a manager (sla): on the waiting list again until it is resolved
+        # (the later 'bo_cho' takes it out by its name).
+        item = locate(state, edit)
+        if item is None or item.han == fields.get('han'):
+            return False
+        entry = _due_proposal(item, fields, edit.get('user_id') or '', edit.get('user_name') or '', day)
+        if any(p.ten == entry.ten for p in state.cho_xac_nhan):
+            return False
+        state.cho_xac_nhan.append(entry)
         return True
     if action != 'sua':
         return False  # closing, cancelling, deleting and reopening live in the archive, which every run keeps
@@ -515,7 +532,8 @@ async def can_set_level(channel, user, level: Optional[str]) -> bool:
 # ---- The channel is told: one message per action, so its members follow changes made outside the conversation. ----
 
 COUNT_WORDS = {'them': 'thêm', 'sua': 'sửa', 'sua_cho': 'sửa', 'dong': 'đóng', 'huy': 'hủy', 'xoa': 'xóa',
-               'mo_lai': 'mở lại', 'duyet_cho': 'duyệt', 'bo_cho': 'bỏ', 'huy_cho': 'xác nhận hủy'}
+               'mo_lai': 'mở lại', 'duyet_cho': 'duyệt', 'bo_cho': 'bỏ', 'huy_cho': 'xác nhận hủy',
+               'de_nghi': 'đề nghị đổi hạn'}
 # A notice of more changes than this shows the first SHOWN_CHANGES and folds the rest (closed), so closing 50 items at
 # once is a few lines in the channel, not 50.
 FOLD_AFTER = 5
@@ -671,6 +689,50 @@ async def _check_code(channel_id: str, code: Optional[str], item_id: Optional[st
         raise EditError(f'Mã {code} đang là của việc «{other}»')
 
 
+def _due_proposal(item: WorkItem, fields: dict, user_id: str, user_name: str, day: str) -> PendingItem:
+    """The waiting entry for a deadline a member asks to move, the same as one read from a message (permits)."""
+    from open_webui.tracker import permits
+
+    asked = item.model_copy(deep=True)
+    asked.han, asked.han_gio = fields.get('han'), fields.get('han_gio')
+    people = permits.Senders(level='', names={user_id: user_name})
+    return PendingItem(**permits._proposal(item, asked, ['han'], [user_id], people, day))
+
+
+async def _hold_due(channel_id: str, item_id: str, fields: dict, *, user, via: str, chat_id: Optional[str]) -> Optional[dict]:
+    """The deadline of overdue work under the SLA is a manager's to move: a member's change goes to the waiting list and
+    is logged ('de_nghi'). Returns the logged edit, None when the change may be made at once."""
+    from open_webui.models.channels import Channels
+    from open_webui.tracker import sla, team
+    from open_webui.tracker.models import Trackers
+
+    start = await sla.lock_start() if 'han' in fields else None
+    if not start:
+        return None
+    row = await Trackers.get_state(channel_id)
+    item = next((i for i in load_state(row.state if row else None).hang_muc if i.id == item_id), None)
+    day = today()
+    if not sla.due_locked(item, day, start) or fields['han'] == item.han:
+        return None
+    channel = await Channels.get_channel_by_id(channel_id)
+    if channel is None or await team.can_manage(channel, user):
+        return None
+    asked = {'han': fields['han'], 'han_gio': fields.get('han_gio')}
+    entry = _due_proposal(item, asked, user.id, user.name or '', day)
+
+    def change(state) -> bool:
+        if any(p.ten == entry.ten for p in state.cho_xac_nhan):
+            return False  # asked already
+        state.cho_xac_nhan.append(entry)
+        return True
+
+    edit = {'action': 'de_nghi', 'item_id': item_id, 'fields': asked, 'before': {'han': item.han}, 'item_ref': item_ref(item), 'via': via}
+    if await Trackers.edit_state(channel_id, change):
+        edit = await record(channel_id, 'de_nghi', user_id=user.id, user_name=user.name or '', item_id=item_id, fields=asked,
+                            before={'han': item.han}, ref=item_ref(item), via=via, chat_id=chat_id)
+    return {**edit, 'cho_duyet': DUE_WAITS}
+
+
 async def edit_item(channel_id: str, item_id: str, fields: dict, *, user, via: str = 'ui',
                     chat_id: Optional[str] = None, notify: bool = True) -> Optional[dict]:
     """Change fields of an open item, or of a waiting entry (logged as 'sua_cho', not applied again: a waiting list is
@@ -679,6 +741,15 @@ async def edit_item(channel_id: str, item_id: str, fields: dict, *, user, via: s
 
     if not any(f in FIELDS for f in fields or {}):
         raise EditError('Không có gì để sửa')
+    held = await _hold_due(channel_id, item_id, fields, user=user, via=via, chat_id=chat_id)
+    if held is not None:
+        rest = {k: v for k, v in fields.items() if k not in ('han', 'han_gio')}
+        done = (await edit_item(channel_id, item_id, rest, user=user, via=via, chat_id=chat_id, notify=False)
+                if any(f in FIELDS for f in rest) else None)
+        result = {**done, 'cho_duyet': DUE_WAITS} if done else held
+        if notify and result.get('id'):  # asked again for the same day: the channel was told already
+            await announce(channel_id, [result], user)
+        return result
     await _check_code(channel_id, fields.get('ma'), item_id)
     day, source, found = today(), f'edit:{uuid.uuid4()}', {}
 
@@ -840,6 +911,17 @@ async def _resolve_proposal(channel_id: str, entry: PendingItem, confirm: bool, 
 
     proposal = entry.de_nghi_sua
     applied = None
+    if confirm and 'han' in (proposal.get('fields') or {}):
+        from open_webui.models.channels import Channels
+        from open_webui.tracker import sla, team
+
+        start = await sla.lock_start()
+        row = await Trackers.get_state(channel_id) if start else None
+        item = next((i for i in load_state(row.state if row else None).hang_muc if i.id == proposal['id']), None)
+        if sla.due_locked(item, today(), start):
+            channel = await Channels.get_channel_by_id(channel_id)
+            if channel is None or not await team.can_manage(channel, user):
+                raise EditError('Việc đã quá hạn: chỉ quản lý kênh được duyệt đổi hạn')
     if confirm:
         try:
             applied = await edit_item(channel_id, proposal['id'], dict(proposal.get('fields') or {}), user=user, via=via,

@@ -91,8 +91,12 @@
 					onClose();
 					return;
 				}
-				await editTrackerItem(localStorage.token, channelId, item.id, fields);
-				toast.success($i18n.t('Work item updated'));
+				const saved = await editTrackerItem(localStorage.token, channelId, item.id, fields);
+				if (saved?.cho_duyet)
+					toast.info(
+						$i18n.t('The work is overdue: the new due date waits for a channel manager to approve it.')
+					);
+				else toast.success($i18n.t('Work item updated'));
 			} else {
 				if (!ten.trim()) {
 					toast.error($i18n.t('The work item needs a name'));

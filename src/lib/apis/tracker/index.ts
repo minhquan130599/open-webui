@@ -259,7 +259,8 @@ export const setTrackerItemDue = async (
 	channelId: string,
 	itemId: string,
 	han: string | null
-) => request(token, `${channelPath(channelId)}/items/${encodeURIComponent(itemId)}/due`, 'POST', { han });
+): Promise<{ status: boolean; cho_duyet?: string | null }> =>
+	request(token, `${channelPath(channelId)}/items/${encodeURIComponent(itemId)}/due`, 'POST', { han });
 
 // Change only the fields given; logged, announced in the channel, kept when the tracker reads the channel again.
 export const editTrackerItem = async (
@@ -267,7 +268,7 @@ export const editTrackerItem = async (
 	channelId: string,
 	itemId: string,
 	fields: TrackerItemFields
-): Promise<{ status: boolean; edit: TrackerEdit | null }> =>
+): Promise<{ status: boolean; edit: TrackerEdit | null; cho_duyet?: string | null }> => // cho_duyet: the new due date waits for a manager
 	request(token, `${channelPath(channelId)}/items/${encodeURIComponent(itemId)}/edit`, 'POST', fields);
 
 export const addTrackerItem = async (
@@ -512,6 +513,58 @@ export const getMyTimesheet = async (
 	start?: string,
 	end?: string
 ): Promise<Timesheet> => request(token, `/timesheet/mine${period(start, end)}`);
+
+// One person's overdue work under the SLA: missed (khong_dat), or still being reminded of (dang_nhac).
+export type SlaLine = {
+	id: string;
+	channel_id: string;
+	kenh: string;
+	ma: string | null;
+	ten: string;
+	user_id: string;
+	nguoi: string;
+	han: string;
+	han_cuoi: string; // the last working day to finish it
+	email: { moc: number; ngay: string }[];
+	loi: { moc: number; ngay: string; ly_do: string } | null;
+	vi_pham_ngay: string | null;
+	tinh_trang: 'chua_hoan_thanh' | 'hoan_thanh' | 'da_huy';
+	hoan_thanh_luc: string | null;
+	mien_tru: { boi: string; ten: string; luc: number; ly_do: string } | null;
+	can_exempt: boolean;
+	thieu_email: boolean;
+	xong_truoc: boolean;
+};
+
+export type SlaView = {
+	thang: string; // YYYY-MM
+	today: string;
+	enable: boolean;
+	start: string | null;
+	can_run: boolean;
+	khong_dat: SlaLine[];
+	dang_nhac: SlaLine[];
+	khong_tinh: { channel_id: string; kenh: string; ten: string; han: string; phu_trach: string[] }[];
+	theo_nguoi: {
+		user_id: string;
+		nguoi: string;
+		khong_dat: number;
+		mien_tru: number;
+		chua_hoan_thanh: number;
+	}[];
+};
+
+export const getSla = async (token: string, month?: string): Promise<SlaView> =>
+	request(token, `/sla${month ? `?month=${encodeURIComponent(month)}` : ''}`);
+
+// An empty reason takes the exemption back.
+export const exemptSla = async (token: string, id: string, reason: string) =>
+	request(token, `/sla/${encodeURIComponent(id)}/exempt`, 'POST', { ly_do: reason });
+
+export const runSlaNow = async (
+	token: string
+): Promise<{ sent: number; failed: number; skipped: number; missed: number }> =>
+	request(token, '/sla/run', 'POST');
 
 export type WorkField =
 	'ten' | 'trang_thai' | 'tien_do' | 'bat_dau' | 'han' | 'vuong_mac' | 'phu_trach';

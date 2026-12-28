@@ -66,29 +66,36 @@ class Senders:
     by_source: dict[str, str] = field(default_factory=dict)  # 'msg:<id>' / 'file:<id>' -> user id
     rights: dict[str, tuple[bool, bool]] = field(default_factory=dict)  # user id -> (admin, manager)
     names: dict[str, str] = field(default_factory=dict)
+    # The SLA is on from this day (tracker.sla): a deadline overdue on `day` (the day of the messages) is a manager's to move.
+    due_from: Optional[str] = None
+    day: str = ''
 
     def may(self, user_id: str, action: str, item: Optional[WorkItem] = None, fields: Optional[dict] = None) -> bool:
         from open_webui.tracker.edits import allows
+        from open_webui.tracker.sla import due_locked
 
         admin, manager = self.rights.get(user_id, (False, False))
+        if action == 'sua' and 'han' in (fields or {}) and not (admin or manager) and due_locked(item, self.day, self.due_from):
+            return False
         return allows(self.level, admin=admin, manager=manager, user_id=user_id, action=action, item=item, fields=fields)
 
     def who(self, user_ids) -> str:
         return ', '.join(self.names.get(u) or 'người gửi' for u in dict.fromkeys(user_ids))
 
 
-def checked(level: Optional[str]) -> bool:
-    """Whether messages are checked at this level ('moi_nguoi': everyone may change everything)."""
-    return bool(level) and level != 'moi_nguoi'
+def checked(level: Optional[str], due_from: Optional[str] = None) -> bool:
+    """Whether messages are checked at this level ('moi_nguoi': everyone may change everything, but the deadline of
+    overdue work while the SLA is on: due_from, sla.lock_start)."""
+    return bool(level) and (level != 'moi_nguoi' or bool(due_from))
 
 
 async def senders(channel, level: str, messages: list) -> Senders:
     """The senders of these messages (Message rows) and of the files attached to them, with their rights."""
     from open_webui.models.users import Users
-    from open_webui.tracker import team
+    from open_webui.tracker import sla, team
     from open_webui.tracker.service import _attached_file_ids
 
-    result = Senders(level=level)
+    result = Senders(level=level, due_from=await sla.lock_start())
     for message in messages:
         user_id = getattr(message, 'user_id', None)
         if not user_id or (message.meta or {}).get('model_id'):
@@ -128,6 +135,8 @@ def merge_guard(people: Senders, added_by: dict[str, str], day: str):
     merged and the values wait for a manager as a proposed change. Returns guard(kept, item) -> None (merge it all)
     or the waiting entry."""
     from open_webui.tracker.dedupe import merge
+
+    people.day = day
 
     def guard(kept: WorkItem, item: WorkItem) -> Optional[dict]:
         users = [people.by_source[s] for s in item.nguon if s in people.by_source]
@@ -203,7 +212,9 @@ def _proposal(old: WorkItem, new: WorkItem, groups: list[str], users: list[str],
         'tin_lien_quan': sources[-5:],
         'phu_trach_doc_duoc': list(new.phu_trach),
         'cap_nhat_luc': day,
-        'ly_do': (f'Tin của {people.who(users)}: không có quyền ' + ', '.join(WHAT[g] for g in groups)
+        'ly_do': (f'{people.who(users)} đề nghị đổi hạn khi việc đã quá hạn: quản lý kênh duyệt thì mới áp dụng, hạn cũ vẫn có hiệu lực.'
+                  if groups == ['han'] and people.level in ('', 'moi_nguoi') else
+                  f'Tin của {people.who(users)}: không có quyền ' + ', '.join(WHAT[g] for g in groups)
                   + f' ở mức "{LEVEL_WORDS.get(people.level, people.level)}". Duyệt để áp thay đổi.'),
         'de_nghi_sua': {'id': old.id, 'ten': old.ten, 'fields': fields},
     })
@@ -215,6 +226,7 @@ def gate(state, before: dict[str, WorkItem], people: Senders, day: str) -> list[
     before: the open items by id as they were before the call was applied."""
     from open_webui.tracker.edits import LEVEL_WORDS
 
+    people.day = day
     waiting: list[dict] = []
     kept = []
     for item in state.hang_muc:
