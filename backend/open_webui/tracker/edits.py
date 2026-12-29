@@ -962,6 +962,10 @@ async def _resolve_hours(channel_id: str, item_id: str, confirm: bool, *, user, 
         if entry is None:
             return None
         if confirm and entry.gio_cho.get('dong'):
+            works = {line.get('viec') for line in entry.gio_cho['dong']}
+            first = [p.ten for p in load_state(row.state).cho_xac_nhan if p.id in works]
+            if first:  # no code to record on yet
+                raise EditError(f'Hãy duyệt việc «{first[0]}» trước, rồi duyệt giờ của việc đó')
             await timelog.approve(channel, entry.gio_cho, user)
         await Trackers.resolve_pending(channel_id, item_id, False, user.id)
         await record(channel_id, 'bo_cho', user_id=user.id, user_name=user.name or '', item_id=item_id,

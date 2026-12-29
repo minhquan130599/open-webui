@@ -1386,10 +1386,16 @@ def merge_pending(
         entry for entry in (current or {}).get('cho_xac_nhan') or []
         if entry.get('id') not in (promoted or set()) and (not entry.get('gio_cho') or hours_source(entry['gio_cho']) not in again) and normalize_key(entry.get('ten') or '') not in open_names
     ]
-    seen = {normalize_key(entry.get('ten') or '') for entry in [*waiting, *(merged.get('hang_muc') or [])]}
+
+    def key(entry: dict) -> str:
+        # Hours are told apart by their message and file: people send files of one name on one day.
+        name = normalize_key(entry.get('ten') or '')
+        return f'{name} {hours_source(entry["gio_cho"])}' if name and entry.get('gio_cho') else name
+
+    seen = {key(entry) for entry in [*waiting, *(merged.get('hang_muc') or [])]}
     closed = {normalize_key(entry.get('ten') or '') for entry in archive or []}
     for entry in new:
-        name = normalize_key(entry.get('ten') or '')
+        name = key(entry)
         # A new item read without a source that is closed work is not asked about again; an item taken out of the
         # progress (it has a reason) always waits, whatever was closed under its name.
         if name and name not in seen and (entry.get('ly_do') or name not in closed):

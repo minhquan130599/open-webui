@@ -1158,6 +1158,69 @@ async def _file_rows(
     return lines, records
 
 
+async def _read_typed_hours(channel, messages: list[PromptMessage], parents: dict, state, archive: list) -> dict[str, dict]:
+    """The hours people report in their messages (timelog.read_messages), by message, and a line under each message telling
+    the update model they are recorded apart."""
+    from open_webui.tracker import projects
+
+    said = [m for m in messages if not m.deleted and (m.content or '').strip()]
+    if not said:
+        return {}
+    texts = {m.id: m.content or '' for m in [*parents.values(), *messages]}
+    works = [(i.ma or i.ma_viec or '', i.ten) for i in state.hang_muc]
+    works += [(e.get('ma') or e.get('ma_viec') or '', e.get('ten') or '') for e in reversed(archive or []) if e.get('id')]
+    found = await timelog.read_messages(
+        channel.name, said, {m.id: format_time(m.created_at, TZ)[:10] for m in said}, works, await projects.of(channel.id),
+        {m.id: texts.get(m.parent_id, '') for m in said if m.parent_id},
+    )
+    for message in said:
+        if message.id in found:
+            message.attachments = [*message.attachments, timelog.told_to_model(found[message.id])]
+    return found
+
+
+async def _typed_hours(
+    channel, messages: list[PromptMessage], typed: dict[str, dict], raw: dict, state, ctx, archive: list, pending: list,
+    hours: list, level: Optional[str], rights_checked: bool,
+) -> None:
+    """Put the hours typed in the messages on their work, once everything the messages say of the work is applied: the
+    work a message (or one before it) made is there. New work their sender may not add waits, like any (permits), and its
+    hours with it."""
+    from open_webui.tracker import permits
+    from open_webui.tracker.schema import PendingItem
+
+    for message in {m.id: m for m in messages}.values():
+        found, original = typed.get(message.id), raw.get(message.id)
+        source = {'msg': message.id, 'luc': message.created_at, 'file_id': None, 'tep': timelog.TYPED}
+        first = len(hours)
+        if found and original is not None:
+            day = format_time(message.created_at, TZ)[:10]
+            before = {i.id: i.model_copy(deep=True) for i in state.hang_muc}
+            waiting = [*state.cho_xac_nhan, *(PendingItem.model_validate(p) for p in pending)]
+            waiting = [e for e in waiting if e.id and not (e.de_nghi_sua or e.gio_cho)]
+            await timelog.apply(channel, message, {'name': timelog.TYPED, 'gio': found}, state, ctx, original.user_id, day,
+                                archive, pending, hours, '', waiting)
+            if rights_checked:
+                pending += permits.gate(state, before, await permits.senders(channel, level, [original]), day)
+            # Work that waits has no code to record on yet: its hours wait too.
+            open_ids = {i.id for i in state.hang_muc} | {e.get('id') for e in archive}
+            for entry in hours[first:]:
+                held = [d for d in entry['dong'] if d['viec'] not in open_ids]
+                if held:
+                    entry['dong'] = [d for d in entry['dong'] if d['viec'] in open_ids]
+                    names = ', '.join(dict.fromkeys(f'«{d["ten"] or d["ma"]}»' for d in held))
+                    pending.append(PendingItem(
+                        id=new_item_id(), ten=f'Ghi giờ của {message.user_name} cho việc đang chờ duyệt {names}: {_clip_text(message.content, 100)}',
+                        chua_giao=True, tao_luc=day, cap_nhat_luc=day, tin_lien_quan=[f'msg:{message.id}'],
+                        ly_do='Việc chưa được duyệt. Duyệt việc trước, rồi duyệt giờ này.',
+                        gio_cho={**source, 'boi': original.user_id, 'dong': held},
+                    ).model_dump())
+        if message.edited and not message.deleted:
+            if len(hours) == first:
+                hours.append({**source, 'boi': original.user_id if original else None, 'dong': []})
+            hours[-1]['sua'] = True
+
+
 def _unchanged_rows(
     rows: list[dict], state, archive: list, message_id: str, review: Optional[list] = None,
 ) -> tuple[list[dict], set[str], int]:
@@ -1862,6 +1925,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             if parent_ids else {}
         )
 
+        reading = time.monotonic()
+        typed = await _read_typed_hours(channel, prompt_messages, parents, old_state, row.archive or [])
+        llm.note_time('doc_gio', time.monotonic() - reading)
+
         archived_keys = frozenset(normalize_key(e.get('ten', '')) for e in row.archive or [])
         archive_by_id = {e['id']: e for e in row.archive or [] if e.get('id')}
         reopened: set[str] = set()
@@ -2042,7 +2109,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             )
             for ref in unread:
                 message = readable[ref]
-                if any(h['msg'] == message.id for h in [*hours, *(p['gio_cho'] for p in pending if p.get('gio_cho'))]):
+                if message.id in typed or any(h['msg'] == message.id for h in [*hours, *(p['gio_cho'] for p in pending if p.get('gio_cho'))]):
                     continue  # a time sheet: its lines are its outcome
                 pending.append(PendingItem(
                     id=new_item_id(), ten=f'Tin nhắn chưa được ghi nhận: {_clip_text(message.content, 120)}',
@@ -2148,6 +2215,11 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             file_drops += _quoted_drops(delta, [m.content or '' for m in group], counts)
             if delta.tom_tat_lo:
                 summaries.append(delta.tom_tat_lo)
+
+        placing = time.monotonic()
+        await _typed_hours(channel, prompt_messages, typed, raw, state, ctx, row.archive or [], pending, hours, level, rights_checked)
+        worklog.note(seen_sources, state)
+        llm.note_time('dat_gio', time.monotonic() - placing)
 
         # The gate (tracker.gate): every item new to the list, written now from the messages or added outside them
         # (the assistant, by hand, a waiting entry approved) since the last gate, is set against the items there.

@@ -363,6 +363,7 @@ async def _image_extraction(channel_id: str, file, name: str, content_hash: str)
             result = {'kind': 'image', 'items': [], 'quyet_dinh': [], 'rui_ro': [], 'report': {'text_chars': len(text)}}
         else:
             concurrency = (await file_settings())['files.summary.concurrency']
+            extract.READ_CHANNEL.set(channel_id)
             result = await _read_text(name, text, {}, concurrency)
             result = {**result, 'kind': 'image', 'report': {**result['report'], 'text_chars': len(text)}}
         result = {**result, 'file_id': file.id, 'name': name}

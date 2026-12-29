@@ -151,6 +151,14 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
     from open_webui.tracker.schema import normalize_key
 
     now, sent = time.time_ns(), source.get('luc') or 0
+
+    def same_source(told: Optional[dict]) -> bool:
+        """Read from the same file, or typed in the same message."""
+        told = told or {}
+        if source.get('file_id') or told.get('file_id'):
+            return told.get('file_id') == source.get('file_id')
+        return bool(told) and told.get('msg') == source.get('msg')
+
     out = {'ghi': 0, 'sua': 0, 'co_roi': 0, 'lech': 0, 'phut': 0, 'loi': []}
     async with get_async_db_context() as db:
         rows = (await db.execute(select(TimesheetEntry).where(
@@ -162,6 +170,7 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
             if row.deleted_at and (not told or row.deleted_at < sent):
                 continue
             as_read = {k: told.get(k, getattr(row, k)) for k in ('code_id', 'ngay', 'phut', 'ghi_chu')}
+            as_read['tin'] = same_source(told)
             key = (roots.get(as_read['code_id'], as_read['code_id']), as_read['ngay'])
             there.setdefault(key, []).append((row, as_read))
 
@@ -187,7 +196,7 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
             same = next(((key, pair) for key, found in there.items() if key[1] == line['ngay'] for pair in found
                          if pair[0].nguon and pair[1]['phut'] == line['phut']
                          and normalize_key(pair[1]['ghi_chu'] or '') == normalize_key(line['ghi_chu'] or '')
-                         and (pair[0].nguon.get('file_id') == source.get('file_id') or key[0] in lost)), None)
+                         and (same_source(pair[0].nguon) or key[0] in lost)), None)
             if same is None:
                 unmoved.append(line)
                 continue
@@ -199,7 +208,9 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
                 pair[0].nguon = {**pair[0].nguon, 'code_id': line['code_id']}
         left, rest = unmoved, []
         for line in left:  # the note read a little differently (a picture, then its spreadsheet)
-            row = take(line, lambda r: r['phut'] == line['phut'])
+            # Two messages with other notes are two pieces of work of that day, also when each took an hour.
+            row = take(line, lambda r: r['phut'] == line['phut'] and (
+                source.get('file_id') or r['tin'] or not r['ghi_chu'] or not line['ghi_chu']))
             if row is None:
                 rest.append(line)
             else:
@@ -232,6 +243,29 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
                 out['loi'].append(str(error))
         await db.commit()
     return out
+
+
+async def withdraw_edited(channel_id: str, message_id: str, keep: list[tuple], roots: dict[str, str]) -> dict[str, int]:
+    """The lines typed in a message that, edited since, no longer says them: gone, but those people changed. keep: (person,
+    code, day, minutes) it says now. Returns {person: how many}. Not kept as deleted lines: the message edited back
+    records them again."""
+    left, gone = list(keep), {}
+    async with get_async_db_context() as db:
+        rows = (await db.execute(select(TimesheetEntry).where(
+            TimesheetEntry.channel_id == channel_id, TimesheetEntry.deleted_at.is_(None)
+        ).order_by(TimesheetEntry.created_at))).scalars().all()
+        for row in rows:
+            told = row.nguon or {}
+            if told.get('msg') != message_id or told.get('file_id') or row.lich_su:
+                continue
+            line = (row.user_id, roots.get(row.code_id, row.code_id), row.ngay, row.phut)
+            if line in left:
+                left.remove(line)
+            else:
+                gone[row.user_id] = gone.get(row.user_id, 0) + 1
+                await db.delete(row)
+        await db.commit()
+    return gone
 
 
 OUTSIDE = 'ngoai:'  # before the key of a person without an account, in user_id

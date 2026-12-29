@@ -46,8 +46,9 @@ log = logging.getLogger(__name__)
 EXTRACT_VERSION = 39
 # Text documents and images only (DOC_PROMPT, timelog), so spreadsheets are not read again for it. 2: the work's own code
 # and the hours people spent. 3: the day work starts. 4, 5: work done within one day (a survey schedule) starts and is
-# due that day, so a schedule sent after a span ("17-21/11") replaces both days of it.
-DOC_VERSION = 5
+# due that day, so a schedule sent after a span ("17-21/11") replaces both days of it. 6: a code with "_" in it, cut from what
+# follows it by "_" too.
+DOC_VERSION = 6
 # What is read of a spreadsheet besides its work (timelog): a change here reads the file again, but the answers about its
 # work are those stored under EXTRACT_VERSION. 1: hours people spent, codes written with the name. 2: the day
 # work starts (its column is read by prompts of its own: the answers about the rows of other sheets are still used).
