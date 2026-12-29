@@ -495,6 +495,16 @@ export type Timesheet = {
 	former?: { id: string; name: string }[];
 	// The viewer's own, in every project
 	channels?: { id: string; name: string }[];
+	week?: TimesheetWeek | null; // null: no weekly hours are asked of the viewer
+};
+
+// The hours a week asks for, in minutes. le: a public holiday.
+export type TimesheetWeek = {
+	tuan: string; // its Monday
+	can: number;
+	da: number;
+	thieu: number; // up to today
+	ngay: { ngay: string; can: number; da: number; le: boolean; thieu: number }[];
 };
 
 const period = (start?: string, end?: string) =>
@@ -513,6 +523,36 @@ export const getMyTimesheet = async (
 	start?: string,
 	end?: string
 ): Promise<Timesheet> => request(token, `/timesheet/mine${period(start, end)}`);
+
+export type TimesheetWeekSettings = {
+	enable: boolean;
+	hours: number;
+	when: 'fri' | 'mon'; // Friday, for that week | Monday, for the week before
+	time: string;
+	channels: string[]; // empty: every project
+	known: { id: string; name: string }[];
+};
+
+export const getTimesheetWeekSettings = async (token: string): Promise<TimesheetWeekSettings> =>
+	request(token, '/timesheet/week-settings');
+
+export const updateTimesheetWeekSettings = async (
+	token: string,
+	{ enable, hours, when, time, channels }: TimesheetWeekSettings
+): Promise<TimesheetWeekSettings> =>
+	request(token, '/timesheet/week-settings', 'POST', { enable, hours, when, time, channels });
+
+export type TimesheetWeekPreview = {
+	tuan: string;
+	so_nguoi: number;
+	thieu: (TimesheetWeek & { user_id: string; ten: string; email: string; tat_email: boolean })[];
+};
+
+export const previewTimesheetWeek = async (token: string): Promise<TimesheetWeekPreview> =>
+	request(token, '/timesheet/week-preview');
+
+export const testTimesheetWeek = async (token: string): Promise<{ email: string }> =>
+	request(token, '/timesheet/week-test', 'POST');
 
 // One person's overdue work under the SLA: missed (khong_dat), or still being reminded of (dang_nhac).
 export type SlaLine = {

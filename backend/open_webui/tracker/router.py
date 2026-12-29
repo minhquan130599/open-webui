@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from open_webui.constants import ERROR_MESSAGES
 from open_webui.models.channels import Channels
 from open_webui.models.users import Users
-from open_webui.tracker import codes, edits, media, mywork, projects, reminders, sla, sla_report, sla_send, team, timesheet, worklog
+from open_webui.tracker import codes, edits, media, mywork, projects, reminders, sla, sla_report, sla_send, team, timesheet, timesheet_week, worklog
 from open_webui.tracker.config import EDIT_LEVELS, ENABLE_PROJECT_TRACKER
 from open_webui.tracker.models import TrackerItemModel, Trackers
 from open_webui.tracker.schema import drop_marked_files, load_state, render_state_markdown
@@ -703,7 +703,52 @@ async def get_my_timesheet(start: Optional[str] = None, end: Optional[str] = Non
     return {
         'start': first, 'end': last, 'today': mywork.today(), 'user_id': user.id, 'entries': entries, 'codes': listed,
         'channels': [{'id': i, 'name': channels[i].name} for i in {c['channel_id'] for c in listed}],
+        'week': await timesheet_week.week_of(user, first, list(channels)),
     }
+
+
+class TimesheetWeekForm(BaseModel):
+    enable: bool
+    hours: float
+    when: Literal['fri', 'mon']
+    time: str
+    channels: list[str] = []  # empty: every project
+
+
+@router.get('/timesheet/week-settings')
+async def get_timesheet_week_settings(user=Depends(get_admin_user)):
+    _require_tracker()
+    return await _with_projects(await timesheet_week.get_settings())
+
+
+@router.post('/timesheet/week-settings')
+async def update_timesheet_week_settings(form: TimesheetWeekForm, user=Depends(get_admin_user)):
+    _require_tracker()
+    try:
+        return await _with_projects(
+            await timesheet_week.save_settings(form.enable, form.hours, form.when, form.time, form.channels))
+    except timesheet_week.WeekError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+
+
+@router.get('/timesheet/week-preview')
+async def preview_timesheet_week(user=Depends(get_admin_user)):
+    """Who is short of hours now and would be emailed. Sends nothing."""
+    _require_tracker()
+    return await timesheet_week.preview()
+
+
+@router.post('/timesheet/week-test')
+async def test_timesheet_week(user=Depends(get_admin_user)):
+    """One email to the admin asking for it, with their own week."""
+    from open_webui.tracker import mailer
+
+    _require_tracker()
+    try:
+        await timesheet_week.send_sample(user)
+    except mailer.MailError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
+    return {'email': user.email}
 
 
 def _require_tracker():
@@ -822,7 +867,7 @@ class SlaSettingsForm(BaseModel):
     channels: list[str] = []  # empty: every project
 
 
-async def _sla_settings(settings: dict) -> dict:
+async def _with_projects(settings: dict) -> dict:
     known = sorted(mywork.project_channels(await Channels.get_channels()), key=lambda c: (c.name or '').lower())
     return {**settings, 'known': [{'id': c.id, 'name': c.name} for c in known]}
 
@@ -830,14 +875,14 @@ async def _sla_settings(settings: dict) -> dict:
 @router.get('/sla/settings')
 async def get_sla_settings(user=Depends(get_admin_user)):
     _require_tracker()
-    return await _sla_settings(await sla.get_settings())
+    return await _with_projects(await sla.get_settings())
 
 
 @router.post('/sla/settings')
 async def update_sla_settings(form: SlaSettingsForm, user=Depends(get_admin_user)):
     _require_tracker()
     try:
-        return await _sla_settings(await sla.save_settings(form.enable, form.start, form.time, form.channels))
+        return await _with_projects(await sla.save_settings(form.enable, form.start, form.time, form.channels))
     except sla.SlaError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error))
 

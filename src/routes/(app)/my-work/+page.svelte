@@ -134,7 +134,10 @@
 	} catch {}
 
 	// In place of the list of work: my time in every project, or the SLA of overdue work.
-	let panel: '' | 'timesheet' | 'sla' = '';
+	// ?mode=timesheet&week=<its Monday>: the link in the weekly timesheet email.
+	let panel: '' | 'timesheet' | 'sla' = urlMode === 'timesheet' ? 'timesheet' : '';
+	const urlWeek =
+		urlMode === 'timesheet' ? (new URLSearchParams(window.location.search).get('week') ?? '') : '';
 
 	let board: Board | null = null;
 	let loading = true;
@@ -593,7 +596,7 @@
 				<h1 class="mt-2 text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">
 					{$i18n.t('My timesheet')}
 				</h1>
-				<TimesheetPanel />
+				<TimesheetPanel monday={urlWeek} />
 			{:else}
 				<div class="mt-2 flex flex-wrap items-end justify-between gap-3">
 					<div class="min-w-0">

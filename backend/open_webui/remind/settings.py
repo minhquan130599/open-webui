@@ -7,9 +7,16 @@ from open_webui.models.config import Config
 
 WHO = ('managers', 'members', 'admins')
 
-# Fixed-date public holidays of Vietnam, every year. Lunar ones (Tết, Giỗ Tổ) move every year: the admin adds their
-# dates ('YYYY-MM-DD') on the settings page.
-DEFAULT_HOLIDAYS = ['01-01', '04-30', '05-01', '09-01', '09-02']
+# Public holidays of Vietnam: the fixed dates, every year, then the days of one year (lunar holidays, days given in
+# place of a weekend, the second day of 2/9). 2027: the Ministry of Home Affairs' notice 11483/TB-BNV for Tết and 2/9.
+# The next years' dates are added here or on the settings page ('YYYY-MM-DD').
+DEFAULT_HOLIDAYS = [
+    '01-01', '04-30', '05-01', '07-27', '09-02', '11-24',
+    '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10',  # Tết (mùng 1 is Saturday 6/2)
+    '2027-04-16',  # Giỗ Tổ
+    '2027-05-03',  # for Saturday 1/5
+    '2027-09-03',
+]
 
 SETTINGS: list[tuple[str, str, Any]] = [
     ('remind.enable', 'bool', True),

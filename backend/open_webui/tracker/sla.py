@@ -349,6 +349,14 @@ async def sla_loop() -> None:
             raise
         except Exception:
             log.exception('SLA reports could not be sent')
+        try:
+            from open_webui.tracker import timesheet_week
+
+            await timesheet_week.run_if_due(dt.datetime.now(TZ))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception('Weekly timesheet emails could not be sent')
 
 
 # ---- The email ----

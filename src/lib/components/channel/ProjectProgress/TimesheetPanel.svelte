@@ -14,6 +14,7 @@
 	} from '$lib/apis/tracker';
 	import Spinner from '$lib/components/common/Spinner.svelte';
 	import LogTimeModal from './LogTimeModal.svelte';
+	import WeekHours from './WeekHours.svelte';
 	import WorkDetailModal from './WorkDetailModal.svelte';
 	import { addDays, canLog, duration, mondayOf, shortDay, weekOf } from './timesheet';
 
@@ -27,7 +28,8 @@
 
 	let sheet: Timesheet | null = null;
 	let failed = '';
-	let monday = ''; // '': the current week, as the server counts it
+	// The week shown first (its Monday); '': the current week, as the server counts it.
+	export let monday = '';
 	let person = ''; // '': everyone
 	let logging: { codeId: string; day: string } | null = null;
 	let busy = false;
@@ -183,6 +185,10 @@
 
 	{#if failed}
 		<div class="text-xs text-red-600 dark:text-red-400">{failed}</div>
+	{/if}
+
+	{#if sheet.week}
+		<WeekHours week={sheet.week} today={sheet.today} />
 	{/if}
 
 	{#if rows.length}
