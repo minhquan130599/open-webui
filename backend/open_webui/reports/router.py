@@ -285,3 +285,41 @@ async def admin_save_settings(form: SettingsForm, user=Depends(get_admin_user)):
     except ValueError as error:
         _bad(str(error))
     return public(values)
+
+
+# Every user's schedules, for the admin page Settings → Scheduled reports.
+
+
+async def _any_schedule(schedule_id: str):
+    schedule = await Schedules.get(schedule_id)
+    if not schedule:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='Không có lịch báo cáo này')
+    return schedule
+
+
+@router.get('/admin/schedules')
+async def admin_schedules(user=Depends(get_admin_user)):
+    schedules = await Schedules.list()
+    users = {u.id: u for u in await Users.get_users_by_user_ids(list({s.user_id for s in schedules}))} if schedules else {}
+    return [_view(s, users) for s in schedules]
+
+
+@router.post('/admin/schedules/{schedule_id}/enabled')
+async def admin_set_enabled(schedule_id: str, enabled: bool, user=Depends(get_admin_user)):
+    schedule = await _any_schedule(schedule_id)
+    await Schedules.update(
+        schedule_id, enabled=enabled, next_run_at=next_run(schedule.config) if enabled else schedule.next_run_at
+    )
+    await service.cancel_jobs(schedule_id)
+    return {'ok': True}
+
+
+@router.post('/admin/schedules/{schedule_id}/run')
+async def admin_run(schedule_id: str, user=Depends(get_admin_user)):
+    return await service.run(await _any_schedule(schedule_id), force=True)
+
+
+@router.delete('/admin/schedules/{schedule_id}')
+async def admin_delete(schedule_id: str, user=Depends(get_admin_user)):
+    await service.cancel_jobs(schedule_id)
+    return {'ok': await Schedules.delete(schedule_id)}
