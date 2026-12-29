@@ -1196,12 +1196,18 @@ async def _typed_hours(
         if found and original is not None:
             day = format_time(message.created_at, TZ)[:10]
             before = {i.id: i.model_copy(deep=True) for i in state.hang_muc}
+            # The very same words sent again that day are the same report, however the model words its note this time.
+            again = [m.id for m in await Trackers.get_same_messages(channel.id, original.user_id, original.content)
+                     if m.id != message.id and m.parent_id == original.parent_id and is_tracked_message(m)
+                     and format_time(m.created_at, TZ)[:10] == day]
             waiting = [*state.cho_xac_nhan, *(PendingItem.model_validate(p) for p in pending)]
             waiting = [e for e in waiting if e.id and not (e.de_nghi_sua or e.gio_cho)]
             await timelog.apply(channel, message, {'name': timelog.TYPED, 'gio': found}, state, ctx, original.user_id, day,
                                 archive, pending, hours, '', waiting)
             if rights_checked:
                 pending += permits.gate(state, before, await permits.senders(channel, level, [original]), day)
+            for entry in hours[first:] if again else []:
+                entry['lap'] = again
             # Work that waits has no code to record on yet: its hours wait too.
             open_ids = {i.id for i in state.hang_muc} | {e.get('id') for e in archive}
             for entry in hours[first:]:

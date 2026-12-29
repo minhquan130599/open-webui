@@ -138,10 +138,26 @@ async def remove(entry_id: str, *, by: str) -> bool:
         return True
 
 
+SOURCE = ('msg', 'file_id', 'tep', 'luc')
+SOURCES_KEPT = 10
+
+
+def _sources_of(told: dict) -> list[dict]:
+    """The messages and files a line was read from, the one shown last."""
+    return [*(told.get('cung') or []), {k: told.get(k) for k in SOURCE}] if told and told.get('msg') else []
+
+
+def _without(told: dict, gone) -> Optional[dict]:
+    """The line's source without those gone(source) says are; None when none is left."""
+    left = [s for s in _sources_of(told) if not gone(s)]
+    return {**told, **left[-1], 'cung': left[:-1]} if left else None
+
+
 async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dict[str, str], *, by: str, source: dict,
-                    lost: frozenset = frozenset()) -> dict:
+                    lost: frozenset = frozenset(), again: frozenset = frozenset()) -> dict:
     """Record one person's lines of a file (tracker.timelog): [{code_id, ngay, phut, ghi_chu}]; source: {msg, file_id,
     tep, luc: when it was sent}. roots: {code: the code it leads to}. lost: codes whose work was not found again.
+    again: other messages with the very same words, sent the same day.
 
     A line there already is not recorded again: the same person, day, work and minutes, recorded by hand or read from a
     file (as that file gave it, whatever was changed by hand since). The same note with other minutes is the line
@@ -157,7 +173,21 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
         told = told or {}
         if source.get('file_id') or told.get('file_id'):
             return told.get('file_id') == source.get('file_id')
-        return bool(told) and told.get('msg') == source.get('msg')
+        return bool({s.get('msg') for s in _sources_of(told)} & {source.get('msg'), *again})
+
+    def there_too(row) -> None:
+        """This source has the line as well: its latest one is shown, the others are kept, and the line goes only when
+        all of them are gone."""
+        if not row.nguon:
+            return
+        before = _sources_of(row.nguon)
+        if any((s.get('msg'), s.get('file_id')) == (source.get('msg'), source.get('file_id')) for s in before):
+            return
+        if row.nguon.get('msg') in again:
+            out['lap'] = out.get('lap', 0) + 1
+        ordered = sorted([*before, {k: source.get(k) for k in SOURCE}], key=lambda s: s.get('luc') or 0)[-SOURCES_KEPT:]
+        row.nguon = {**row.nguon, **ordered[-1], 'cung': ordered[:-1]}
+
 
     out = {'ghi': 0, 'sua': 0, 'co_roi': 0, 'lech': 0, 'phut': 0, 'loi': []}
     async with get_async_db_context() as db:
@@ -189,8 +219,7 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
                 left.append(line)
             else:
                 out['co_roi'] += 1
-                if row.nguon and (row.nguon.get('luc') or 0) < sent:
-                    row.nguon = {**row.nguon, **source}  # its latest file: deleting the older message leaves it
+                there_too(row)
         unmoved = []
         for line in left:
             same = next(((key, pair) for key, found in there.items() if key[1] == line['ngay'] for pair in found
@@ -215,8 +244,7 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
                 rest.append(line)
             else:
                 out['co_roi'] += 1
-                if row.nguon and (row.nguon.get('luc') or 0) < sent:
-                    row.nguon = {**row.nguon, **source}
+                there_too(row)
         for line in rest:
             told = {**source, **{k: line[k] for k in ('code_id', 'ngay', 'phut', 'ghi_chu')}}
             row = take(line, lambda r: r['ghi_chu'] and normalize_key(r['ghi_chu']) == normalize_key(line['ghi_chu'] or ''))
@@ -256,11 +284,15 @@ async def withdraw_edited(channel_id: str, message_id: str, keep: list[tuple], r
         ).order_by(TimesheetEntry.created_at))).scalars().all()
         for row in rows:
             told = row.nguon or {}
-            if told.get('msg') != message_id or told.get('file_id') or row.lich_su:
+            if row.lich_su or not any(s['msg'] == message_id and not s['file_id'] for s in _sources_of(told)):
                 continue
             line = (row.user_id, roots.get(row.code_id, row.code_id), row.ngay, row.phut)
             if line in left:
                 left.remove(line)
+                continue
+            rest = _without(told, lambda s: s['msg'] == message_id and not s['file_id'])
+            if rest:  # another message says it still
+                row.nguon = rest
             else:
                 gone[row.user_id] = gone.get(row.user_id, 0) + 1
                 await db.delete(row)
@@ -307,9 +339,14 @@ async def withdraw_deleted(channel_id: str) -> int:
         rows = (await db.execute(select(TimesheetEntry).where(
             TimesheetEntry.channel_id == channel_id, TimesheetEntry.deleted_at.is_(None)))).scalars().all()
         rows = [r for r in rows if (r.nguon or {}).get('msg') and not r.lich_su]
-        missing = await Trackers.missing_message_ids(channel_id, {r.nguon['msg'] for r in rows}) if rows else set()
+        missing = await Trackers.missing_message_ids(channel_id, {s['msg'] for r in rows for s in _sources_of(r.nguon)}) if rows else set()
         for row in rows:
-            if row.nguon['msg'] in missing:
+            if row.nguon['msg'] not in missing:
+                continue
+            rest = _without(row.nguon, lambda s: s['msg'] in missing)
+            if rest:  # sent in another message too
+                row.nguon = rest
+            else:
                 row.lich_su = [{'xoa': True, 'boi': 'tracker', 'luc': now}]
                 row.deleted_at = row.updated_at = now
                 gone += 1

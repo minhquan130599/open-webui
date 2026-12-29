@@ -249,6 +249,10 @@ async def _sync(db, channel_id: str, state: dict, archive, merges: dict, found: 
             row.ma_cu = [*(row.ma_cu or []), row.ma]
             row.ma, row.ma_khoa, row.goc = own, code_key(own), 'nguoi_dung'
             keys[row.ma_khoa] = row
+        elif own and holder is row and row.goc == 'nguoi_dung' and code_key(own) in {code_key(c) for c in row.ma_cu or []}:
+            # People gave the work back a code it had before.
+            row.ma_cu = [*(c for c in row.ma_cu if code_key(c) != code_key(own)), row.ma]
+            row.ma, row.ma_khoa = own, code_key(own)
         on_item[item_id] = row
         if row.item_ref != _ref(item):
             row.item_ref = _ref(item)

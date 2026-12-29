@@ -354,6 +354,14 @@ class TrackerTable:
             )
             return list(result.scalars().all())
 
+    async def get_same_messages(
+        self, channel_id: str, user_id: str, content: str, db: Optional[AsyncSession] = None
+    ) -> list[Message]:
+        """The messages of this person in the channel with exactly these words."""
+        async with get_async_db_context(db) as db:
+            return list((await db.execute(select(Message).where(
+                Message.channel_id == channel_id, Message.user_id == user_id, Message.content == content))).scalars().all())
+
     async def get_authors(self, channel_id: str, ids: set[str], db: Optional[AsyncSession] = None) -> dict[str, str]:
         """Who sent each of these messages ({message id: user id})."""
         if not ids:

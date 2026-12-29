@@ -580,6 +580,8 @@ class ItemChange(BaseModel):
     phoi_hop: list[str] = Field(default_factory=list)
     ly_do_huy: Optional[str] = None
     ma: Optional[str] = None
+    # The message changes or corrects the work's code (maybe back to one it had), it does not only name the work by it.
+    doi_ma: bool = False
 
     @field_validator('ma', mode='before')
     @classmethod
@@ -735,7 +737,8 @@ def from_answer(data):
             continue
         if task_id:
             changes.append({**entry, 'id': task_id, 'quan_he': _RELATIONS.get(str(task.get('relation') or '').lower()),
-                            **_present({'ly_do_huy': task.get('cancel_reason')})})
+                            **_present({'ly_do_huy': task.get('cancel_reason')}),
+                            **({'doi_ma': True} if task.get('code_changed') in (True, 'true', 'True') else {})})
         elif str(task.get('status') or '').strip().lower() != 'cancelled':  # a new task cancelled at once: nothing to track
             entry.pop('go_vuong_mac', None)  # new work: a blocker cleared in the same answer is simply not written
             new.append(entry)
@@ -781,6 +784,7 @@ ANSWER_SHAPE = """{"tasks": [{"id": "id of a listed task (open or closed), or th
   "relation": "only with the id of a closed task: same|repeat|reopen",
   "title": "tên việc (new task; for a listed task only to rename it)",
   "code": "mã riêng của chính việc này, chép đúng như trong tin, only when the message writes one",
+  "code_changed": "true when the message says the code of this listed task is changed or corrected to \"code\" (also back to a code it had before: 'trước là'); omit when the message only calls the task by a code",
   "start": "YYYY-MM-DD, only when the message states the day the task starts, or sets the one day it is done (then start = due)",
   "due": "YYYY-MM-DD, only when the message states a deadline",
   "due_time": "HH:MM, only when the deadline has a time",
@@ -1090,10 +1094,10 @@ def newer_than(item: WorkItem, field: str, day: Optional[str]) -> bool:
     return bool(day) and (item.moc.get(field) or '') > day[:10]
 
 
-def set_code(item: WorkItem, code: Optional[str], day: str, sources: list[str]) -> None:
+def set_code(item: WorkItem, code: Optional[str], day: str, sources: list[str], changed: bool = False) -> None:
     """The code a message or a row gives this work. Its own code named again (the one shown, or one it had before)
-    gives nothing new."""
-    known = {code_key(c) for c in (item.ma_viec, item.ma, *item.ma_cu) if c}
+    gives nothing new; changed: the message says the code is changed to this one, which may be one it had before."""
+    known = {code_key(c) for c in (item.ma_viec, item.ma, *(() if changed else item.ma_cu)) if c}
     if code and code_key(code) not in known and not newer_than(item, 'ma', day):
         item.ma = code
         _mark(item, day, 'ma', sources=sources)
@@ -1205,7 +1209,7 @@ def apply_delta(
         elif change.go_vuong_mac:
             item.vuong_mac = None
             _mark(item, day, 'vuong_mac', sources=sources)
-        set_code(item, change.ma, day, sources)
+        set_code(item, change.ma, day, sources, change.doi_ma)
         item.chi_tiet = report_details(item.chi_tiet, day, change.ket_qua, change.tiep_theo, change.phoi_hop, change.dau_ra)
         item.nguon = _add_sources(item.nguon, sources)
         item.cap_nhat_luc = day

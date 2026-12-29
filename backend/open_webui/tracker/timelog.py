@@ -804,7 +804,8 @@ async def _put(channel, files: list[dict]) -> dict[str, dict]:
                 source['nguoi'] = lines[0]['nguoi']  # the name shown: there is no account to take it from
             for outside in {line.get('khoa_ngoai') for line in lines} - {None, user_id}:
                 await timesheet.adopt(channel.id, outside, user_id)
-            counts = await timesheet.put_lines(channel.id, user_id, lines, roots, by=file['boi'], source=source, lost=lost)
+            counts = await timesheet.put_lines(channel.id, user_id, lines, roots, by=file['boi'], source=source, lost=lost,
+                                               again=frozenset(file.get('lap') or []))
             told['loi'] += counts.pop('loi')
             kept = told['tep'].setdefault(file['tep'], {}).setdefault(user_id, {})
             for key, value in counts.items():
@@ -830,11 +831,13 @@ async def _tell(channel, totals: dict[str, dict]) -> None:
         names = await team.distinct_names([u for by_user in told['tep'].values() for u in by_user], channel.id)
         for file, by_user in told['tep'].items():
             for user_id, c in by_user.items():
-                if not (c['ghi'] or c['sua'] or c['lech'] or c.get('bo')):
+                if not (c['ghi'] or c['sua'] or c['lech'] or c.get('bo') or c.get('lap')):
                     continue
                 parts = [f'ghi {c["ghi"]} dòng, {_hours(c["phut"])}' if c['ghi'] else '',
                          f'cập nhật {c["sua"]} dòng' if c['sua'] else '', f'{c["co_roi"]} dòng đã có sẵn' if c['co_roi'] else '',
                          f'{c["lech"]} dòng khác với giờ đã sửa tay, giữ giờ đã sửa' if c['lech'] else '']
+                if c.get('lap'):
+                    parts.append(f'không ghi thêm {c["lap"]} dòng vì tin giống hệt tin đã gửi trong ngày')
                 if c.get('bo'):
                     parts.append(f'bỏ {c["bo"]} dòng tin không còn ghi')
                 if c.get('dong') and c['ghi'] == len(c['dong']) <= PROBLEMS_SHOWN:

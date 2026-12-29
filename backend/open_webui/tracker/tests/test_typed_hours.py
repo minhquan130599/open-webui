@@ -381,3 +381,70 @@ async def test_a_message_without_hours_changes_nothing(owner, monkeypatch, model
     await _post(channel.id, owner.id, f'{code}_004 họp lúc 9h, gửi trước 17h')
     await _run(channel, {'cap_nhat': []}, monkeypatch)
     assert await _entries(channel) == [] and len(await _items(channel.id)) == 2
+
+
+async def test_the_same_message_sent_twice_counts_once(owner, monkeypatch, model, day):
+    """The model words the note otherwise the second time; the line goes only when both messages are gone."""
+    from open_webui.models.messages import MessageForm, Messages
+    from open_webui.tracker import hooks
+    from open_webui.tracker.models import Trackers
+
+    an, binh = await _user('Trần An'), await _user('Lê Bình')
+    channel, code = await _pm_list(owner, monkeypatch, an, binh)
+    text = f'{code}_004 họp với khách 30 phút'
+    line = _line('30 phút', 0.5, None, None, f'{code}_004', None, 'họp với khách')
+    notes = []
+
+    async def send(user, note, said=text):
+        model['lines'] = {'họp với khách': [{**line, 'noi_dung': note}]}
+        message = await _post(channel.id, user.id, said)
+        await _run(channel, {}, monkeypatch)
+        return message
+
+    monkeypatch.setattr(edits, 'post_notice', lambda *a, **k: _noted(notes, a[1]))
+    first = await send(an, 'họp với khách')
+    second = await send(an, 'họp cùng khách hàng')
+    assert [e[1:4] for e in await _entries(channel)] == [(an.id, '2026-12-29', 30)]
+    assert 'giống hệt tin đã gửi' in notes[-1] and len(notes) == 2
+    # Somebody else's, and other words, are other work.
+    await send(binh, 'họp khách')
+    await send(an, 'họp với khách lần hai', text + ', buổi chiều')
+    assert len(await _entries(channel)) == 3
+
+    async def delete(message):
+        await Messages.delete_message_by_id(message.id)
+        await hooks.on_message_deleted(message)
+        await _run(channel, {}, monkeypatch)
+        return len([e for e in await _entries(channel) if e[1] == an.id and 'lần hai' not in e[4]])
+
+    assert await delete(second) == 1  # the first one says it still
+    third = await send(an, 'họp khách hàng')
+    model['lines'] = {}
+    await Messages.update_message_by_id(third.id, MessageForm(content='nhầm, bỏ qua'))
+    await Trackers.mark_dirty(channel.id)
+    await _run(channel, {}, monkeypatch)
+    assert len([e for e in await _entries(channel) if e[1] == an.id]) == 2
+    assert await delete(first) == 0
+
+
+async def _noted(notes, text):
+    notes.append(text)
+
+
+async def test_a_code_is_given_back_only_when_the_message_says_so(owner, monkeypatch, model, day):
+    channel, code = await _pm_list(owner, monkeypatch)
+    item = (await _items(channel.id))['Viết báo cáo']
+
+    async def change(**fields):
+        await _post(channel.id, owner.id, f'{code}_005 / {code}_050')
+        await _run(channel, {'tasks': [{'id': item['id'], 'source': ['m1'], **fields}]}, monkeypatch)
+        now = (await _items(channel.id))['Viết báo cáo']
+        return now['ma_viec'].removeprefix(code), [c.removeprefix(code) for c in now['ma_cu']]
+
+    assert await change(code=f'{code}_050') == ('_050', ['_005'])
+    assert await change(code=f'{code}_005') == ('_050', ['_005'])  # only called by its old code
+    assert await change(code=f'{code}_005', code_changed=True) == ('_005', ['_050'])
+    assert await change(code=f'{code}_050', code_changed=True) == ('_050', ['_005'])
+    # By hand too.
+    await edits.edit_item(channel.id, item['id'], {'ma': f'{code}_005'}, user=owner)
+    assert (await _items(channel.id))['Viết báo cáo']['ma_viec'] == f'{code}_005'
