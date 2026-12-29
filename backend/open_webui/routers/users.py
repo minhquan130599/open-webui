@@ -1021,6 +1021,8 @@ async def update_user_by_id(
                 from open_webui.socket.main import disconnect_user_sessions
 
                 await disconnect_user_sessions(user_id)
+            else:
+                await Auths.add_credential(user_id, user.email, hashed, db=db)
 
         # Build update dict from only the provided fields
         update_data = {}

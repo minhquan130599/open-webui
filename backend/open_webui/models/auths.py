@@ -417,6 +417,12 @@ class AuthsTable:
             await session.commit()
             return True
 
+    async def add_credential(self, user_id: str, email: str, password: str, db: AsyncSession | None = None) -> None:
+        """The login of a user who has none (made without one, or known only from single sign-on): their first password."""
+        async with get_async_db_context(db) as session:
+            session.add(Auth(id=user_id, email=email, password=password, active=True, session_stamp=str(uuid.uuid4())))
+            await session.commit()
+
     async def delete_auth_by_id(
         self,
         id: str,
