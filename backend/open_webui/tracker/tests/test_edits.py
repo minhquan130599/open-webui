@@ -307,7 +307,7 @@ def test_chat_edits_switch_defaults_to_enabled(monkeypatch, setting, enabled):
 async def test_the_system_level_comes_from_the_settings_and_a_channel_may_choose_its_own(owner):
     from open_webui.models.config import Config
     from open_webui.tracker import channel_config
-    from open_webui.tracker.config import reset_runtime_cache
+    from open_webui.tracker.config import TRACKER_EDIT_LEVEL, reset_runtime_cache
 
     channel = await _channel(owner)
     await Config.upsert({'tracker.edit_level': 'admin'})
@@ -321,7 +321,7 @@ async def test_the_system_level_comes_from_the_settings_and_a_channel_may_choose
     assert await edits.edit_level(channel.id) == 'thanh_vien'
     await Config.upsert({'tracker.edit_level': 'nonsense'})
     reset_runtime_cache()
-    assert await edits.edit_level((await _channel(owner)).id) == 'quan_ly'  # not a level: the server's default
+    assert await edits.edit_level((await _channel(owner)).id) == TRACKER_EDIT_LEVEL  # not a level: the server's default
     await Config.upsert({'tracker.edit_level': None})
     reset_runtime_cache()
 

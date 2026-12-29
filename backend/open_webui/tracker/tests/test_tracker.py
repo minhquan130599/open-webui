@@ -259,7 +259,7 @@ async def test_end_to_end(project, monkeypatch):
     context = await service.build_channel_context(channel.id)
     assert 'Module đăng nhập' in context and 'API đăng nhập xong rồi' in context
     assert 'API đăng nhập xong rồi' not in await service.build_channel_context(channel.id, {m5.id})
-    assert (await Trackers.get_state(channel.id)).force, 'asking should prioritise the pending channel'
+    assert not (await Trackers.get_state(channel.id)).force, 'asking does not make a channel run before it is quiet'
 
     # Edit of an already processed message is re-sent, marked as edited
     time.sleep(0.002)
@@ -373,5 +373,5 @@ def test_prompt_lists_channel_members():
         id='a', user_name='quan', content='giao triển làm báo cáo khảo sát, hạn hôm nay', created_at=time.time_ns()
     )
     chat, _ = build_update_messages('dự án x', ProjectState(), [message], TZ, 12000, time.time_ns(), ['Long', 'Triển'])
-    assert 'THÀNH VIÊN KÊNH: Long, Triển' in chat[1]['content']
-    assert 'Triển làm X' in chat[0]['content']
+    assert 'THÀNH VIÊN KÊNH (chỉ để nhận tên): Long, Triển' in chat[1]['content']
+    assert 'không dùng để điền người' in chat[0]['content'], 'the names are for reading, not for filling in who works'

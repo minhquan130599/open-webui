@@ -79,15 +79,16 @@ async def test_fails_over_to_next_connection_and_back(endpoints):
 
 
 @pytest.mark.asyncio
-async def test_listed_model_down_moves_on(endpoints):
+async def test_listed_model_down_moves_on(endpoints, monkeypatch):
     openai_state, runpod_state, settings = endpoints
+    monkeypatch.setattr(llm, '_TRANSIENT_WAITS', (0, 0))
     await llm.generate_text([{'role': 'user', 'content': 'warm'}])  # model lists cached: runpod serves nai
     runpod_state['down'] = True
     assert await llm.generate_text([{'role': 'user', 'content': 'hi'}]) == 'ok from gpt-4o-mini'
     assert runpod_state['calls'][-1] == 'nai', 'tried the preferred connection first'
     # While cooling down, the failed connection is tried last.
     assert await llm.generate_text([{'role': 'user', 'content': 'again'}]) == 'ok from gpt-4o-mini'
-    assert runpod_state['calls'].count('nai') == 2
+    assert runpod_state['calls'].count('nai') == 1 + 3  # the first answer, then three tries of the one call that found it down
 
 
 @pytest.mark.asyncio

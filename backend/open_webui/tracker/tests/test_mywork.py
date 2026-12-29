@@ -12,7 +12,7 @@ import pytest
 from open_webui.tracker import mywork, reminders
 
 
-async def _project(owner, members, items):
+async def _project(owner, members, items, said='nhận việc'):
     from open_webui.models.channels import Channels, CreateChannelForm
     from open_webui.models.messages import MessageForm, Messages
     from open_webui.tracker import llm, service
@@ -24,11 +24,11 @@ async def _project(owner, members, items):
     )
     await Channels.add_members_to_channel(channel.id, owner.id, user_ids=[m.id for m in members])
     for member in members:
-        await Messages.insert_new_message(MessageForm(content=f'{member.name} nhận việc'), channel.id, member.id)
+        await Messages.insert_new_message(MessageForm(content=f'{member.name} {said}'), channel.id, member.id)
     await Trackers.mark_dirty(channel.id)
     time.sleep(0.002)
 
-    async def fake(messages):
+    async def fake(messages, **kwargs):
         return StateDelta.model_validate({'hang_muc_moi': items, 'tom_tat_lo': 's'})
 
     original = llm.generate_state_update
@@ -133,7 +133,7 @@ async def test_close_marks_done_and_reopen_restores():
     from open_webui.tracker.models import Trackers
 
     owner = await Users.insert_new_user(str(uuid.uuid4()), 'Chủ', f'{uuid.uuid4().hex}@t.local', role='user')
-    channel = await _project(owner, [owner], [{'ten': 'Viết báo cáo', 'tien_do': 40, 'trang_thai': 'dang_lam'}])
+    channel = await _project(owner, [owner], [{'ten': 'Viết báo cáo', 'tien_do': 40, 'trang_thai': 'dang_lam'}], 'viết báo cáo được 40%')
     item = (await Trackers.get_state(channel.id)).state['hang_muc'][0]
 
     assert await Trackers.archive_items(channel.id, [item['id']], 'dong', owner.id) == 1
@@ -233,7 +233,7 @@ async def test_reminder_emails_one_per_person(monkeypatch):
         await reminders.send_due_reminders(day_before=True)
         mine = [m for m in sent if m[0] == an.email]
         assert len(mine) == 1, 'all of one person’s reminders go in one email'
-        assert '1 việc đến hạn hôm nay, 1 việc ngày mai' in mine[0][1]
+        assert '1 đến hạn hôm nay, 1 đến hạn ngày mai' in mine[0][1]
         assert 'Chốt hợp đồng &lt;A&amp;B&gt;' in mine[0][2] and 'Gửi báo giá' in mine[0][2]
         assert not [m for m in sent if m[0] == binh.email], 'a person who turned emails off gets none'
         sent.clear()
