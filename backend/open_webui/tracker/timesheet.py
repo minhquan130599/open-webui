@@ -199,8 +199,13 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
             told = row.nguon or {}
             if row.deleted_at and (not told or row.deleted_at < sent):
                 continue
+            # A line a later message corrected stays away from the message that says it, and is nothing to any other.
+            if row.deleted_at and told.get('thay_boi') and source.get('msg') not in {s.get('msg') for s in _sources_of(told)}:
+                continue
             as_read = {k: told.get(k, getattr(row, k)) for k in ('code_id', 'ngay', 'phut', 'ghi_chu')}
             as_read['tin'] = same_source(told)
+            # Typed in another message: without a note nothing says it is the same time told twice.
+            as_read['khac'] = bool(told) and not told.get('file_id') and not source.get('file_id') and not as_read['tin']
             key = (roots.get(as_read['code_id'], as_read['code_id']), as_read['ngay'])
             there.setdefault(key, []).append((row, as_read))
 
@@ -214,7 +219,8 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
         left = []
         for line in lines:
             line = {**line, 'ghi_chu': (line.get('ghi_chu') or '').strip()[:MAX_NOTE] or None}
-            row = take(line, lambda r: r['phut'] == line['phut'] and normalize_key(r['ghi_chu'] or '') == normalize_key(line['ghi_chu'] or ''))
+            row = take(line, lambda r: r['phut'] == line['phut'] and normalize_key(r['ghi_chu'] or '') == normalize_key(line['ghi_chu'] or '')
+                       and (line['ghi_chu'] or not r['khac']))
             if row is None:
                 left.append(line)
             else:
@@ -239,7 +245,7 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
         for line in left:  # the note read a little differently (a picture, then its spreadsheet)
             # Two messages with other notes are two pieces of work of that day, also when each took an hour.
             row = take(line, lambda r: r['phut'] == line['phut'] and (
-                source.get('file_id') or r['tin'] or not r['ghi_chu'] or not line['ghi_chu']))
+                source.get('file_id') or r['tin'] or not r['khac'] and not (r['ghi_chu'] and line['ghi_chu'])))
             if row is None:
                 rest.append(line)
             else:
@@ -247,7 +253,8 @@ async def put_lines(channel_id: str, user_id: str, lines: list[dict], roots: dic
                 there_too(row)
         for line in rest:
             told = {**source, **{k: line[k] for k in ('code_id', 'ngay', 'phut', 'ghi_chu')}}
-            row = take(line, lambda r: r['ghi_chu'] and normalize_key(r['ghi_chu']) == normalize_key(line['ghi_chu'] or ''))
+            # Two messages: which one corrects the other is what the reader said (timelog, 'thay'), not the note.
+            row = take(line, lambda r: r['ghi_chu'] and not r['khac'] and normalize_key(r['ghi_chu']) == normalize_key(line['ghi_chu'] or ''))
             try:
                 if row is not None and (row.nguon or {}).get('luc', 0) > sent:
                     out['co_roi'] += 1  # an older version of the file, read again
@@ -330,11 +337,53 @@ async def adopt(channel_id: str, outside: str, user_id: str) -> None:
         await db.commit()
 
 
+async def replace(channel_id: str, line: dict, by_message: str) -> Optional[bool]:
+    """A line a later message says was wrong ({msg, file_id, user_id, ngay, phut} as read) goes, whoever else sent it too.
+    False when people changed it by hand (it stays), None when it is not there."""
+    now = time.time_ns()
+    async with get_async_db_context() as db:
+        rows = (await db.execute(select(TimesheetEntry).where(
+            TimesheetEntry.channel_id == channel_id, TimesheetEntry.user_id == line['user_id'], TimesheetEntry.deleted_at.is_(None)
+        ))).scalars().all()
+        for row in rows:
+            told = row.nguon or {}
+            if (told.get('ngay'), told.get('phut')) != (line['ngay'], line['phut']) or not any(
+                    (s.get('msg'), s.get('file_id')) == (line['msg'], line.get('file_id')) for s in _sources_of(told)):
+                continue
+            if row.lich_su:
+                return False
+            row.nguon, row.deleted_at, row.updated_at = {**told, 'thay_boi': by_message}, now, now
+            await db.commit()
+            return True
+    return None
+
+
+async def put_back(channel_id: str, messages: set[str]) -> int:
+    """The lines these messages corrected, when they no longer do (deleted, edited, not recorded)."""
+    back = 0
+    async with get_async_db_context() as db:
+        rows = (await db.execute(select(TimesheetEntry).where(
+            TimesheetEntry.channel_id == channel_id, TimesheetEntry.deleted_at.is_not(None)))).scalars().all()
+        for row in rows:
+            if (row.nguon or {}).get('thay_boi') in messages:
+                row.nguon = {k: v for k, v in row.nguon.items() if k != 'thay_boi'}
+                row.deleted_at, row.updated_at = None, time.time_ns()
+                back += 1
+        await db.commit()
+    return back
+
+
 async def withdraw_deleted(channel_id: str) -> int:
     """Lines read from the file of a message deleted since go too, but those people changed."""
     from open_webui.tracker.models import Trackers
 
     now, gone = time.time_ns(), 0
+    async with get_async_db_context() as db:
+        replaced = (await db.execute(select(TimesheetEntry.nguon).where(
+            TimesheetEntry.channel_id == channel_id, TimesheetEntry.deleted_at.is_not(None)))).scalars().all()
+    correcting = {told['thay_boi'] for told in replaced if (told or {}).get('thay_boi')}
+    if correcting:
+        await put_back(channel_id, await Trackers.missing_message_ids(channel_id, correcting))
     async with get_async_db_context() as db:
         rows = (await db.execute(select(TimesheetEntry).where(
             TimesheetEntry.channel_id == channel_id, TimesheetEntry.deleted_at.is_(None)))).scalars().all()

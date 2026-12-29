@@ -88,8 +88,9 @@ Mặc định mỗi dòng trên là MỘT việc. Chỉ liệt kê các ngoại 
   chung của các bước ("Ký hợp đồng, giao hàng và thu tạm ứng với X"), không chép gạch đầu dòng hay ngày (các bước vẫn
   được giữ trong chi tiết của việc). Tên ngắn tối đa 15 từ, bắt đầu bằng động từ, có tên ngắn của đối tượng của dòng
   (khách hàng, dự án, tỉnh, sản phẩm) khi dòng ghi đối tượng, viết cùng ngôn ngữ với dòng; không thêm thông tin không
-  có trong dòng. Dòng không đánh dấu mà ô tên không nêu rõ việc (một ghi chú như "- Tuần sau ký HĐ", một bước bắt đầu
-  bằng gạch đầu dòng, chỉ tên dự án / khách hàng) cũng ghi "ten" như vậy; ô tên đã nêu rõ việc thì không ghi.
+  có trong dòng. Ô trống ở cột mã, người, hạn không phải là việc cần làm: dòng "| Đào tạo người dùng | …" chưa có mã việc vẫn là việc
+  "Đào tạo người dùng", không phải "Tạo mã công việc". Dòng không đánh dấu mà ô tên không nêu rõ việc (một ghi chú như
+  "- Tuần sau ký HĐ", một bước bắt đầu bằng gạch đầu dòng, chỉ tên dự án / khách hàng) cũng ghi "ten" như vậy; ô tên đã nêu rõ việc thì không ghi.
 - "cung_viec": các nhóm dòng ghi CÙNG MỘT việc, mỗi dòng chỉ khác người làm / người phối hợp (bảng ghi mỗi người một
   dòng, cùng tên việc, cùng hạn): [[12, 13, 14]]. Dòng của dự án, khách hàng, địa bàn, tuần, đợt khác nhau là các việc
   khác nhau, không ghép; không chắc thì không ghép.
@@ -137,6 +138,17 @@ ONE_COLUMN_ROLES = {  # roles a row has one value of: with several columns, the 
 }
 # The columns of a role not chosen: an object column left out still says something about the work (kept as details).
 ONE_COLUMN_OTHERS = {'doi_tuong': 'ghi_chu'}
+FIT_PROMPT = """File bảng tính "{name}", sheet "{sheet}". Vai trò các cột: {roles}
+Mỗi dòng sau giao một việc; dưới dòng là tên việc ghi trong ô và một tên đặt lại:
+<tai_lieu>
+{rows}
+</tai_lieu>
+Với TỪNG dòng, tên đặt lại nói:
+- "cung_viec": vẫn việc của dòng, chỉ viết lại đủ chữ, viết tắt thành chữ đầy đủ, từ đồng nghĩa hay tiếng Anh sang tiếng Việt, thêm khách
+  hàng ("- Tuần sau ký HĐ" -> "Ký hợp đồng với HCTech"; "Fix bug" -> "Sửa lỗi").
+- "viec_khac": một việc khác mà dòng không giao, như điền ô còn trống của bảng (mã, người làm, người duyệt, hạn: "Ký hợp đồng" chưa có mã -> "Tạo mã công việc").
+Trả về đúng một JSON, mỗi dòng một mục: {{"12": "cung_viec", "15": "viec_khac"}}"""
+
 NAMES_PROMPT = """File bảng tính "{name}", sheet "{sheet}". Vai trò các cột: {roles}
 <tai_lieu>
 {rows}
@@ -171,7 +183,7 @@ MEMORY_ROWS = 5000  # rows remembered per sheet structure, the latest
 def _prompts_digest() -> str:
     """What was learnt holds for the questions as they were asked: a change of a prompt (how dates are read: bd3's
     December plan kept "06/12" read as 12 June from a reading made before the fix) makes it be asked again."""
-    return _digest(STRUCTURE_PROMPT, DOC_QUESTION, ROWS_PROMPT, VALUES_PROMPT, ONE_COLUMN_PROMPT, OWNER_COLUMNS_PROMPT,
+    return _digest(STRUCTURE_PROMPT, DOC_QUESTION, ROWS_PROMPT, FIT_PROMPT, VALUES_PROMPT, ONE_COLUMN_PROMPT, OWNER_COLUMNS_PROMPT,
                    BLOCKER_RULE, NAMES_PROMPT, sorted(ONE_COLUMN_ROLES.items()))
 
 
@@ -530,6 +542,7 @@ async def _read_sheet(
             gaps.append({'sheet': sheet, 'dong': number, 'ten': gap.get('ten', ''), 'yeu_cau': gap.get('yeu_cau', '')})
     first_new_gap = len(gaps)
     answered: set[int] = set()
+    doubted: list[tuple] = []
     for chunk, answer in zip(chunks, answers):
         mine = {n for n, _ in chunk}
         if not answer:  # unread part: read the full way
@@ -548,6 +561,11 @@ async def _read_sheet(
         for key, value in (answer.get('ten') or {}).items() if isinstance(answer.get('ten'), dict) else []:
             if str(key).strip().isdigit() and int(key) in mine and str(value).strip():
                 titles[int(key)] = _title(' '.join(str(value).split()))
+        for number, row in chunk:
+            words = normalize_key(titles.get(number) or '').split()
+            there = set(normalize_key(' '.join(str(v or '') for v in row)).split())
+            if named[number] and sum(w not in there for w in words) * 2 > len(words):
+                doubted.append((number, row))
         for key, value in (answer.get('vuong_mac') or {}).items() if isinstance(answer.get('vuong_mac'), dict) else []:
             if str(key).strip().isdigit() and int(key) in mine and str(value).strip():
                 blockers[int(key)] = ' '.join(str(value).split())[:300]
@@ -559,6 +577,15 @@ async def _read_sheet(
             title = _title(str(raw.get('ten') or '').strip())
             if number in mine and request and title:
                 gaps.append({'sheet': sheet, 'dong': number, 'ten': title, 'yeu_cau': request})
+    # A name mostly of words its row does not have is asked about: "Ký hợp đồng với HCTech" for "- Tuần sau ký HĐ" is the
+    # work, "Tạo mã công việc" for "Nghiệm thu dự án", whose code cell is empty, is not. The cell's own name stands then.
+    for i in range(0, len(doubted), ROWS_PER_CALL):
+        part = doubted[i : i + ROWS_PER_CALL]
+        said = await ask(FIT_PROMPT.format(name=name, sheet=sheet, roles=roles_line, rows='\n'.join(
+            f'{_render(n, r)}\n  tên trong ô: "{str(named[n])[:200]}"; tên đặt lại: "{titles[n]}"' for n, r in part)), 1000)
+        for number, _ in part:
+            if (said or {}).get(str(number)) == 'viec_khac':
+                del titles[number]
     # Every row marked for a name of its own gets one: the model sometimes answered "ten": {} for a whole part (bd2's OPP
     # sheet: cells listing a deal's steps "- Ký hợp đồng … - Đốc thúc giao hàng …" became the names as written). The
     # rows still without a name are asked once more, alone; code only checks which rows got one.

@@ -441,9 +441,10 @@ class TrackerTable:
             return True
 
     async def get_edited_messages(
-        self, channel_id: str, watermark: int, edit_watermark: int, limit: int, db: Optional[AsyncSession] = None
+        self, channel_id: str, watermark: int, edit_watermark: int, limit: int, until: Optional[int] = None,
+        db: Optional[AsyncSession] = None,
     ) -> list[Message]:
-        """Already-processed messages edited after the last run."""
+        """Already-processed messages edited after the last run (until: up to then)."""
         async with get_async_db_context(db) as db:
             result = await db.execute(
                 select(Message)
@@ -452,6 +453,7 @@ class TrackerTable:
                     Message.created_at <= watermark,
                     Message.updated_at > edit_watermark,
                     Message.updated_at > Message.created_at,
+                    *([Message.updated_at <= until] if until is not None else []),
                 )
                 .order_by(Message.updated_at)
                 .limit(limit)

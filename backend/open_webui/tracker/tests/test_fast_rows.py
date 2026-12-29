@@ -224,3 +224,17 @@ def test_the_day_work_starts_is_read_from_its_column_or_from_a_span_of_days():
     # The same sheet again: what its values read as is remembered, the span too.
     out = asyncio.run(fastrows.read_sheet('d.xlsx', 'KH bắt đầu', rows, 2, roles, ask, '2026-12-04', {}))
     assert (out['tasks'][1]['bat_dau'], len(seen)) == ('2026-12-05', 1)
+
+
+def test_a_name_that_is_not_the_work_of_the_row_leaves_the_one_in_its_cell():
+    # The row's code cell is empty: the model named the work "Tạo mã công việc".
+    rows = [(1, ['Mã công việc', 'Tên công việc', 'Người']), (2, ['', 'Đào tạo người dùng', 'Chi'])]
+
+    async def ask(prompt: str, max_tokens: int) -> dict:
+        if 'tên đặt lại: "Tạo mã công việc"' in prompt:
+            return {'2': 'viec_khac'}
+        return {'phu_trach': {'1': ['Chi']}} if 'Các giá trị khác nhau' in prompt else {'khong_phai_viec': [], 'ten': {'2': 'Tạo mã công việc'}}
+
+    fastrows._memory.clear()
+    out = asyncio.run(fastrows.read_sheet('t.xlsx', 'S', rows, 2, {'A': 'ma_viec', 'B': 'ten_viec', 'C': 'phu_trach'}, ask, '2026-12-04', {}))
+    assert [t['ten'] for t in out['tasks']] == ['Đào tạo người dùng']

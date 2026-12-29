@@ -1158,20 +1158,29 @@ async def _file_rows(
     return lines, records
 
 
-async def _read_typed_hours(channel, messages: list[PromptMessage], parents: dict, state, archive: list) -> dict[str, dict]:
+async def _read_typed_hours(channel, messages: list[PromptMessage], parents: dict, state, archive: list,
+                            in_use: list = ()) -> dict[str, dict]:
     """The hours people report in their messages (timelog.read_messages), by message, and a line under each message telling
-    the update model they are recorded apart."""
+    the update model they are recorded apart. in_use: during a rebuild, the work of the summary in use: the new one has
+    none yet when its first messages are read, and "003 hôm nay 2h" was not told whose code that is."""
+    import datetime as dt
+
     from open_webui.tracker import projects
 
     said = [m for m in messages if not m.deleted and (m.content or '').strip()]
     if not said:
         return {}
     texts = {m.id: m.content or '' for m in [*parents.values(), *messages]}
-    works = [(i.ma or i.ma_viec or '', i.ten) for i in state.hang_muc]
-    works += [(e.get('ma') or e.get('ma_viec') or '', e.get('ten') or '') for e in reversed(archive or []) if e.get('id')]
+    days = {m.id: format_time(m.created_at, TZ)[:10] for m in said}
+    since = (dt.date.fromisoformat(min(days.values())) - dt.timedelta(days=timelog.RECORDED_DAYS)).isoformat()
+    senders = await Trackers.get_authors(channel.id, set(days))
+    recorded = await timelog.told_before(channel.id, [e for e in state.cho_xac_nhan if e.gio_cho], set(senders.values()), set(days), since)
+    works = timelog.works_of(state.hang_muc, archive)
+    there = {k for w in works for k in (w['ma'], normalize_key(w['ten'])) if k}
+    works += [w for w in timelog.works_of(in_use, []) if w['ma'] not in there and normalize_key(w['ten']) not in there]
     found = await timelog.read_messages(
-        channel.name, said, {m.id: format_time(m.created_at, TZ)[:10] for m in said}, works, await projects.of(channel.id),
-        {m.id: texts.get(m.parent_id, '') for m in said if m.parent_id},
+        channel.name, said, days, works, await projects.of(channel.id),
+        {m.id: texts.get(m.parent_id, '') for m in said if m.parent_id}, recorded, senders,
     )
     for message in said:
         if message.id in found:
@@ -1181,14 +1190,23 @@ async def _read_typed_hours(channel, messages: list[PromptMessage], parents: dic
 
 async def _typed_hours(
     channel, messages: list[PromptMessage], typed: dict[str, dict], raw: dict, state, ctx, archive: list, pending: list,
-    hours: list, level: Optional[str], rights_checked: bool, rebuilding: bool = False,
-) -> None:
+    hours: list, level: Optional[str], rights_checked: bool, rebuilding: bool = False, parents: Optional[dict] = None,
+) -> set[str]:
     """Put the hours typed in the messages on their work, once everything the messages say of the work is applied: the
     work a message (or one before it) made is there. New work their sender may not add waits, like any (permits), and its
-    hours with it."""
+    hours with it. Returns the waiting entries settled: of messages deleted, read again, sent again or corrected since."""
     from open_webui.tracker import permits
     from open_webui.tracker.schema import PendingItem
 
+    texts = {m.id: m.content or '' for m in [*(parents or {}).values(), *messages]}
+    open_waiting = [e for e in state.cho_xac_nhan if e.id and not (e.de_nghi_sua or e.gio_cho)]
+    typed = await timelog.settle_works(channel, {m.id: m for m in messages}, typed, state, archive, open_waiting, texts)
+    typed = timelog.corrected_now(typed, {i: m.user_id for i, m in raw.items()},
+                                  {m.id: m.created_at for m in messages}, ctx)
+    asked = {e.id: e.gio_cho for e in state.cho_xac_nhan if e.id and e.gio_cho.get('msg')}
+    gone = await Trackers.missing_message_ids(channel.id, {h['msg'] for h in asked.values()})
+    read = {m.id for m in messages if not m.deleted}
+    settled = {i for i, h in asked.items() if h['msg'] in gone or h['msg'] in read and not h.get('file_id')}
     for message in {m.id: m for m in messages}.values():
         found, original = typed.get(message.id), raw.get(message.id)
         source = {'msg': message.id, 'luc': message.created_at, 'file_id': None, 'tep': timelog.TYPED}
@@ -1202,8 +1220,12 @@ async def _typed_hours(
                      and format_time(m.created_at, TZ)[:10] == day]
             waiting = [*state.cho_xac_nhan, *(PendingItem.model_validate(p) for p in pending)]
             waiting = [e for e in waiting if e.id and not (e.de_nghi_sua or e.gio_cho)]
+            corrected = {d['thay']['cho'] for d in found['dong'] if (d.get('thay') or {}).get('cho')
+                         and timelog.may_correct(d, original.user_id, ctx)}
+            settled |= corrected | {i for i, h in asked.items() if h['msg'] in again and not h.get('file_id')}
+            pending[:] = [p for p in pending if not ((p.get('gio_cho') or {}).get('msg') in again and not p['gio_cho'].get('file_id'))]
             await timelog.apply(channel, message, {'name': timelog.TYPED, 'gio': found}, state, ctx, original.user_id, day,
-                                archive, pending, hours, '', waiting)
+                                archive, pending, hours, texts.get(message.parent_id, ''), waiting)
             if rights_checked:
                 pending += permits.gate(state, before, await permits.senders(channel, level, [original]), day)
             for entry in hours[first:] if again else []:
@@ -1227,6 +1249,7 @@ async def _typed_hours(
             if len(hours) == first:
                 hours.append({**source, 'boi': original.user_id if original else None, 'dong': []})
             hours[-1]['sua'] = True
+    return settled
 
 
 def _unchanged_rows(
@@ -1748,6 +1771,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         rebuilding = row is not None and row.rebuild is not None
         llm.background.set(rebuilding)
         run_started = time.monotonic()
+        in_use = (row.state or {}).get('hang_muc') or [] if rebuilding else []
         if row is not None and row.rebuild is not None:
             # A rebuild works on its own copy (Trackers.complete stores the result there); deletions recorded meanwhile
             # do not concern it, the deleted messages are simply not read again.
@@ -1800,13 +1824,12 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
             watermark = _watermark_before(new_messages, stop, row.watermark)
         retry_after_ns = FILE_RETRY_NS if waiting else AI_REPLY_RETRY_NS if held else 0
 
-        edited = [
-            m
-            for m in await Trackers.get_edited_messages(
-                channel_id, row.watermark, row.edit_watermark, MAX_EDITED_PER_BATCH
-            )
-            if is_tracked_message(m)
-        ]
+        # A rebuild reads an edit among the messages sent around it. Read after all of them, as every edit since the
+        # channel began was, what an old one says undid what later messages said ("chưa test được" reopened work done).
+        changed = await Trackers.get_edited_messages(
+            channel_id, row.watermark, row.edit_watermark, MAX_EDITED_PER_BATCH, watermark if rebuilding else None
+        )
+        edited = [m for m in changed if is_tracked_message(m)]
         # Edited messages are read in the order they were edited. One whose files are still being read waits like a
         # new message does: it and the edits after it are left for a later run, and the edit mark stops before it.
         ready = []
@@ -1820,8 +1843,11 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 if result.extractions:
                     extractions[message.id] = result.extractions
             ready.append(message)
+        all_ready = len(ready) == len(edited) and len(changed) < MAX_EDITED_PER_BATCH
         edited = ready
         edit_watermark = max([row.edit_watermark] + [m.updated_at for m in edited])
+        if rebuilding and all_ready:  # the others edited before the last of these messages are read with them, as they are now
+            edit_watermark = max(edit_watermark, watermark)
         held_by = await claims_log.of(channel_id, [m.id for m in edited])
         edited = [m for m in edited if not left_to_ai(m, held_by.get(m.id), now_ns)]
         # Messages the assistant held whose wait ran out (the sender never answered, or the reply never finished):
@@ -1934,7 +1960,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         )
 
         reading = time.monotonic()
-        typed = await _read_typed_hours(channel, prompt_messages, parents, old_state, row.archive or [])
+        typed = await _read_typed_hours(channel, prompt_messages, parents, old_state, row.archive or [], in_use)
         llm.note_time('doc_gio', time.monotonic() - reading)
 
         archived_keys = frozenset(normalize_key(e.get('ten', '')) for e in row.archive or [])
@@ -2225,8 +2251,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 summaries.append(delta.tom_tat_lo)
 
         placing = time.monotonic()
-        await _typed_hours(channel, prompt_messages, typed, raw, state, ctx, row.archive or [], pending, hours, level, rights_checked,
-                           rebuilding)
+        promoted |= await _typed_hours(channel, prompt_messages, typed, raw, state, ctx, row.archive or [], pending, hours, level,
+                                       rights_checked, rebuilding, parents)
         worklog.note(seen_sources, state)
         llm.note_time('dat_gio', time.monotonic() - placing)
 
