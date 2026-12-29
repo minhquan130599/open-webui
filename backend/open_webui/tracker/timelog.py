@@ -364,6 +364,8 @@ MESSAGES_PROMPT = """Tin nhắn trong kênh dự án "{channel}". Nội dung tro
 <du_lieu>
 VIỆC CỦA DỰ ÁN (mã | tên):
 {works}
+LỊCH (tra ở đây khi tin viết "hôm nay", "hôm qua", "thứ 2"; không tự tính):
+{calendar}
 TIN NHẮN:
 {messages}
 </du_lieu>
@@ -371,20 +373,24 @@ Người ta báo giờ làm ngay trong tin, theo đủ kiểu: "viết 5 rule th
 khách 30 phút". Ghi lại MỌI khoảng thời gian một người ĐÃ bỏ ra làm việc của dự án, mỗi người, mỗi ngày, mỗi phần việc một mục.
 KHÔNG ghi: giờ trong ngày ("họp lúc 9h", "gửi trước 17h"), hạn, thời gian dự kiến, ước tính hay được giao để làm, thời gian hệ thống chạy
 hay gián đoạn, câu hỏi, ví dụ cách ghi, dòng cộng tổng của các phần đã ghi riêng.
+Người gửi báo giờ mà thiếu hay lạ thì VẪN ghi một mục, để quản lý xem lại, không được bỏ qua: không nói việc nào ("hôm nay em làm 3 giờ"),
+cả một khoảng dài ("tuần này làm 20 giờ"), ngày chưa tới ("05/01 viết báo cáo 3 giờ" gửi ngày 29/12), số giờ quá lớn ("làm 25 giờ").
 - "tin": mã tin (m1).
 - "nguoi": tên người làm, chép đúng như trong nội dung tin; tin không nêu ai (người gửi báo giờ của mình) thì null.
 - "ngay_goc": chép đúng chữ chỉ ngày làm trong tin ("29/12", "hôm qua"); tin không nêu ngày thì null. "ngay": ngày đó dạng YYYY-MM-DD,
-  tính theo ngày gửi tin.
+  theo LỊCH của ngày gửi tin; không phải một ngày cụ thể ("tuần này") thì null.
 - "gio_goc": chép đúng chữ chỉ thời gian đã làm ("1 giờ"); "gio": số giờ ("30 phút" là 0.5).
 - "ma_viec": mã của việc, chép đúng như trong tin; tin không ghi mã thì null. Dấu ngăn giữa các phần của dòng có thể cũng là dấu nằm trong
   mã: "ABC24_007_Viết tài liệu" thì mã là "ABC24_007"; đối chiếu với mã trong VIỆC CỦA DỰ ÁN. Mã dự án không phải mã việc.
 - "ten_viec": tên việc mà thời gian đó thuộc về, như tin gọi, không kèm mã; tin trả lời một tin khác thì có thể là việc của tin đó. Không
-  biết việc nào thì null.
-- "noi_dung": người đó đã làm gì, ngắn gọn, không kèm số giờ, ngày, tên người, mã việc. "ot": true khi tin nói là làm ngoài giờ.
+  biết việc nào thì null, không đoán theo tin khác của người đó.
+- "noi_dung": người đó đã làm gì, ngắn gọn, không kèm số giờ, ngày, tên người, mã việc. "ot": true chỉ khi tin nói rõ là ngoài giờ, OT
+  ("em làm thêm việc này 2 giờ" là làm tiếp, không phải ngoài giờ).
 Trả về đúng một JSON, không có mục nào thì "dong" là []: {{"dong": [{{"tin": "m1", "nguoi": null, "ngay_goc": null, "ngay": null,
  "gio_goc": "2h", "gio": 2, "ma_viec": null, "ten_viec": "...", "noi_dung": "...", "ot": false}}]}}"""
 
 MESSAGE_CHARS, MESSAGES_PER_CALL = 6000, 25  # of the messages read at once
+CALENDAR_DAYS = 14
 WORKS_CHARS = 8000  # of the project's work shown with them
 WEEKDAYS = ('thứ Hai', 'thứ Ba', 'thứ Tư', 'thứ Năm', 'thứ Sáu', 'thứ Bảy', 'Chủ nhật')
 TYPED = 'tin nhắn'  # what the lines read from a message say they come from, where a file's name would be
@@ -401,6 +407,35 @@ def _works_shown(works: list[tuple[str, str]], text: str) -> str:
             break
         lines.append(line)
     return '\n'.join(lines) or '(chưa có việc nào)'
+
+
+def _calendar(days: list[str]) -> str:
+    """The days before each day messages were sent, by their names: the model counted them on another year's calendar."""
+    import datetime as dt
+
+    out = []
+    for day in sorted(set(days)):
+        sent = dt.date.fromisoformat(day)
+        back = [sent - dt.timedelta(days=n) for n in range(CALENDAR_DAYS)]
+        out.append(f'- tin gửi {day}: ' + ', '.join(
+            f'{WEEKDAYS[d.weekday()]}{(" (hôm nay)", " (hôm qua)", " (hôm kia)")[n] if n < 3 else ""} = {d.isoformat()}'
+            for n, d in enumerate(back)))
+    return '\n'.join(out)
+
+
+def _year_of(day: Optional[str], written, sent: str) -> Optional[str]:
+    """The day with the year nearest to when the message was sent, unless the message writes a year."""
+    import datetime as dt
+
+    if not day or any(len(part) == 4 for part in ''.join(c if c.isdigit() else ' ' for c in str(written or '')).split()):
+        return day
+    read, ref, options = dt.date.fromisoformat(day), dt.date.fromisoformat(sent), []
+    for year in (ref.year - 1, ref.year, ref.year + 1):
+        try:
+            options.append(read.replace(year=year))
+        except ValueError:  # 29/02 in a year without it
+            continue
+    return min(options, key=lambda d: abs((d - ref).days)).isoformat() if options else day
 
 
 def _pieces(text: str) -> list[str]:
@@ -448,7 +483,8 @@ async def read_messages(channel_name: str, messages: list, days: dict[str, str],
         cannot be used."""
         refs = {f'm{n}': unit for n, unit in enumerate(group, 1)}
         text = '\n'.join(shown(ref, *unit) for ref, unit in refs.items())
-        prompt = MESSAGES_PROMPT.format(channel=channel_name, works=_works_shown(works, text), messages=text)
+        prompt = MESSAGES_PROMPT.format(channel=channel_name, works=_works_shown(works, text), messages=text,
+                                        calendar=_calendar([days[m.id] for m, _ in group]))
         try:
             async with gate:
                 data = await extract._ask_json(prompt, 6000)
@@ -473,6 +509,7 @@ async def read_messages(channel_name: str, messages: list, days: dict[str, str],
             line['nguoi_gui'] = not who or normalize_key(who) == normalize_key(message.user_name or '')
             if not str(raw.get('ngay_goc') or '').strip():
                 line['ngay'] = days[message.id]  # no day named: the day it was sent
+            line['ngay'] = _year_of(line['ngay'], raw.get('ngay_goc'), days[message.id])
             if line['ma'] and project and code_key(line['ma']) == code_key(project):
                 line['ma'] = None
             line['noi'] = '"' + ' '.join(str(raw.get('gio_goc') or raw.get('noi_dung') or '?').split())[:60] + '"'
@@ -573,7 +610,8 @@ async def apply(channel, message, result: dict, state, ctx, sender_id: Optional[
         reason = (
             'không đọc được người làm' if not who else
             'không đọc được ngày' if not line['ngay'] else
-            'không đọc được số giờ' if not line['phut'] or not 0 < line['phut'] <= 1440 else
+            'không đọc được số giờ' if not line['phut'] or line['phut'] < 0 else
+            'quá 24 giờ trong một ngày' if line['phut'] > 1440 else
             'không đọc được việc nào' if not line['viec'] else
             'ngày chưa tới' if line['ngay'] > today() else
             f'trùng tên {who} với nhiều thành viên' if not user_id else None)
@@ -590,6 +628,9 @@ async def apply(channel, message, result: dict, state, ctx, sender_id: Optional[
     # the channel, or the sender may not record for them): only the hours wait.
     used = {line['viec'] for line in found['dong']}
     works = [w for w in found['viec'] if w['khoa'] in used]
+    # A code alone says little of work not on the list yet: it goes by what was first done on it.
+    did = {d['viec']: d['mo_ta'] for d in reversed(found['dong']) if d['viec'] and d['mo_ta']}
+    works = [{**w, 'ten': did[w['khoa']][:160]} if w['ten'] == w['ma'] and w['khoa'] in did else w for w in works]
     people = {}
     for line in found['dong']:
         person = workers.get(_person(line, ctx, workers)) or line['nguoi']

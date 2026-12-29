@@ -1181,7 +1181,7 @@ async def _read_typed_hours(channel, messages: list[PromptMessage], parents: dic
 
 async def _typed_hours(
     channel, messages: list[PromptMessage], typed: dict[str, dict], raw: dict, state, ctx, archive: list, pending: list,
-    hours: list, level: Optional[str], rights_checked: bool,
+    hours: list, level: Optional[str], rights_checked: bool, rebuilding: bool = False,
 ) -> None:
     """Put the hours typed in the messages on their work, once everything the messages say of the work is applied: the
     work a message (or one before it) made is there. New work their sender may not add waits, like any (permits), and its
@@ -1215,7 +1215,9 @@ async def _typed_hours(
                         ly_do='Việc chưa được duyệt. Duyệt việc trước, rồi duyệt giờ này.',
                         gio_cho={**source, 'boi': original.user_id, 'dong': held},
                     ).model_dump())
-        if message.edited and not message.deleted:
+        # An edited message says other hours, one read again (a rebuild) may be read otherwise: the new reading replaces
+        # the lines read from it before.
+        if message.edited and not message.deleted or rebuilding and found:
             if len(hours) == first:
                 hours.append({**source, 'boi': original.user_id if original else None, 'dong': []})
             hours[-1]['sua'] = True
@@ -2217,7 +2219,8 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 summaries.append(delta.tom_tat_lo)
 
         placing = time.monotonic()
-        await _typed_hours(channel, prompt_messages, typed, raw, state, ctx, row.archive or [], pending, hours, level, rights_checked)
+        await _typed_hours(channel, prompt_messages, typed, raw, state, ctx, row.archive or [], pending, hours, level, rights_checked,
+                           rebuilding)
         worklog.note(seen_sources, state)
         llm.note_time('dat_gio', time.monotonic() - placing)
 

@@ -295,7 +295,7 @@ async def test_the_files_of_the_test_channel(owner, monkeypatch, model, day, mis
                     spent = float(parts[4].split()[0]) / (60 if 'phút' in parts[4] else 1)
                     out.append({'nguoi': who, 'ngay_goc': parts[0], 'ngay': f'2026-12-{parts[0][:2]}', 'gio_goc': parts[4], 'gio': spent,
                                 'ma_viec': parts[1] if misread else f'{parts[1]}_{parts[2]}',
-                                'ten_viec': None if misread else parts[3], 'noi_dung': parts[3]})
+                                'ten_viec': None, 'noi_dung': parts[3]})
             return json.dumps({'dong': out})
         return '{"dong": []}' if 'TIN NHẮN:' in prompt else '{}'
 
@@ -318,6 +318,7 @@ async def test_the_files_of_the_test_channel(owner, monkeypatch, model, day, mis
         (f'{code}_004', binh.id, '2026-12-28', 360), (f'{code}_004', binh.id, '2026-12-29', 45),
         (f'{code}_005', chi.id, '2026-12-28', 60), (f'{code}_005', chi.id, '2026-12-28', 300),
         (f'{code}_005', chi.id, '2026-12-29', 120), (f'{code}_099', chi.id, '2026-12-29', 60)])
+    assert 'Hỗ trợ khách hàng cài VPN' in await _items(channel.id)
     only, = waiting
     assert 'ngày chưa tới' in only and 'Viết chương 3' in only
 
@@ -331,7 +332,7 @@ async def test_a_list_and_the_hours_on_it_read_together_and_again(owner, monkeyp
     channel, code = await _pm_list(owner, monkeypatch, an)
     model['lines'] = {'viết luật': [_line('2h', 2, None, None, f'{code}_004', None, 'viết luật')],
                       'viết mở đầu': [_line('1h', 1, 'hôm qua', '2026-12-28', f'{code}_005', None, 'viết mở đầu')]}
-    await _post(channel.id, an.id, f'{code}_004 viết luật 2h')
+    await _post(channel.id, an.id, f'{code}_004 viết luật 2h, từ thứ 2')
     await _post(channel.id, an.id, f'{code}_005 hôm qua viết mở đầu 1h')
     await _run(channel, {}, monkeypatch)
     expected = [(f'{code}_004', an.id, '2026-12-29', 120, 'viết luật'), (f'{code}_005', an.id, '2026-12-28', 60, 'viết mở đầu')]
@@ -345,6 +346,34 @@ async def test_a_list_and_the_hours_on_it_read_together_and_again(owner, monkeyp
     for _ in range(3):
         await _run(channel, first, monkeypatch)
     assert [e[3] for e in await _entries(channel)] == [120, 90] and len(await _items(channel.id)) == 2
+
+    # Read otherwise this time (another day): it moves there, instead of being there twice.
+    model['lines']['viết luật'] = [_line('2h', 2, 'thứ 2', '2026-12-28', f'{code}_004', None, 'viết luật')]
+    await files_admin.rebuild_channel(channel.id)
+    for _ in range(3):
+        await _run(channel, first, monkeypatch)
+    assert [e[2:4] for e in await _entries(channel)] == [('2026-12-28', 120), ('2026-12-28', 90)]
+
+
+async def test_the_days_words_name_are_of_the_year_the_message_was_sent(monkeypatch):
+    """On W the model counted "hôm qua" on the calendar of 2025: it is shown the days, and the year is the sent one's."""
+    from open_webui.tracker.prompts import PromptMessage
+
+    seen = []
+
+    async def ask(prompt, max_tokens):
+        seen.append(prompt)
+        line = {'gio_goc': '1h', 'gio': 1, 'ten_viec': 'x'}
+        return {'dong': [{**line, 'tin': 'm1', 'ngay_goc': 'hôm qua', 'ngay': '2025-12-28'},
+                         {**line, 'tin': 'm1', 'ngay_goc': '28/12/2025', 'ngay': '2025-12-28'},
+                         {**line, 'tin': 'm2', 'ngay_goc': 'hôm qua', 'ngay': '2025-12-31'}]}
+
+    monkeypatch.setattr(extract, '_ask_json', ask)
+    messages = [PromptMessage(id='a', created_at=0, user_name='An', content='hôm qua 1h; 28/12/2025 1h'),
+                PromptMessage(id='b', created_at=0, user_name='An', content='hôm qua 1h')]
+    found = await timelog.read_messages('k', messages, {'a': '2026-12-29', 'b': '2026-01-01'}, [])
+    assert [d['ngay'] for d in found['a']['dong']] == ['2026-12-28', '2025-12-28'] and found['b']['dong'][0]['ngay'] == '2025-12-31'
+    assert 'thứ Hai (hôm qua) = 2026-12-28' in seen[0] and 'tin gửi 2026-01-01: thứ Năm (hôm nay) = 2026-01-01' in seen[0]
 
 
 async def test_a_message_without_hours_changes_nothing(owner, monkeypatch, model, day):
