@@ -951,3 +951,27 @@ async def test_a_rebuild_reads_the_wrong_hours_and_their_correction_together(own
         await _run(channel, {'hang_muc_moi': [{'ten': 'Cấu hình cảnh báo tấn công', 'ma': f'{code}_004', 'nguon': ['m1']},
                                               {'ten': 'Viết báo cáo', 'ma': f'{code}_005', 'nguon': ['m1']}]}, monkeypatch)
     assert together == [False, True] and [e[:4] for e in await _entries(channel)] == expected
+
+
+async def test_hours_find_work_a_rebuild_named_again(monkeypatch):
+    """Read with the summary in use, "soạn slide" was on "Tạo mã công việc" (KTTS01-CV008, given by the register); the
+    rebuild names that work "Đào tạo người dùng", without a code until it is stored."""
+    from types import SimpleNamespace
+
+    from open_webui.tracker.schema import ProjectState, WorkItem
+
+    state = ProjectState(hang_muc=[WorkItem(id='new', ten='Đào tạo người dùng')])
+
+    async def ask(prompt, tokens):
+        return {'viec': {'t1': [_number(prompt, 'Đào tạo người dùng'), '-']}}
+
+    async def no_codes(typed, by_code):
+        assert not typed  # nobody typed the register's code
+        return {}
+
+    monkeypatch.setattr(extract, '_ask_json', ask)
+    monkeypatch.setattr(timelog, '_codes_meant', no_codes)
+    message = SimpleNamespace(content='Đào tạo người dùng: em bắt đầu soạn slide rồi, 29/12 2h', user_name='Chi')
+    line = {'viec_id': 'old', 'ma': 'KTTS01-CV008', 'ten': 'Tạo mã công việc', 'mo_ta': 'soạn slide', 'noi': '"2h"'}
+    found = await timelog._find_works(SimpleNamespace(name='c'), message, [line], state, [], [], '')
+    assert (found[0]['viec_id'], found[0]['ten']) == ('new', 'Đào tạo người dùng')

@@ -373,6 +373,15 @@ async def test_a_code_is_kept_only_as_the_message_writes_it():
     assert [e.ma for e in entries] == ['hd2026-17', None]
 
 
+async def test_work_made_earlier_in_the_same_run_shows_the_code_people_wrote():
+    # The register gives codes when the run is stored: "KTTS01_003 tạm dừng", read in a later call than the plan, was lost.
+    items = [WorkItem(id='a', ten='Cài đặt máy chủ', ma='KTTS01_003'), WorkItem(id='b', ten='Bước 1', ma='OPP1'),
+             WorkItem(id='c', ten='Bước 2', ma='OPP1')]
+    for detail in (None, 1):  # one list, and two tiers
+        text = state_for_prompt(ProjectState(hang_muc=items), 'KTTS01_003 tạm dừng', detail=detail)
+        assert 'mã KTTS01_003' in text and 'mã OPP1' not in text
+
+
 async def test_the_model_sees_codes_and_naming_one_gives_no_new_code():
     state = ProjectState(hang_muc=[WorkItem(id='a', ten='Ký hợp đồng', ma='OPP1', ma_viec='HD-17', ma_cu=['CV-004'])])
     assert 'mã HD-17 (trước là CV-004)' in state_for_prompt(state)

@@ -14,6 +14,7 @@ import datetime
 import re
 import unicodedata
 import uuid
+from collections import Counter
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -1043,10 +1044,13 @@ def _map_refs(refs: list[str], ref_map: dict[str, str]) -> list[str]:
 
 
 def codes_text(item: WorkItem) -> str:
-    """'mã HD2026-17 (trước là CV-004)', '' before the work has a code."""
-    if not item.ma_viec:
+    """'mã HD2026-17 (trước là CV-004)', '' before the work has a code. The register gives the code when the run is stored:
+    until then the code people wrote is shown, or the next messages of the same run ("KTTS01_003 tạm dừng", read in
+    another call than the plan) name a code no work seems to have."""
+    code = item.ma_viec or item.ma
+    if not code:
         return ''
-    return f'mã {item.ma_viec}' + (f' (trước là {", ".join(item.ma_cu[-3:])})' if item.ma_cu else '')
+    return f'mã {code}' + (f' (trước là {", ".join(item.ma_cu[-3:])})' if item.ma_cu else '')
 
 
 def table_places(item: WorkItem) -> list[str]:
@@ -1522,6 +1526,12 @@ def state_for_prompt(
     detail: a list longer than this many items is shown in two tiers (every item in a short line, then this many in
     full: the marked and pinned ones, the ones the messages are closest to, the most recently changed)."""
     marks, origins = marks or {}, origins or {}
+    stated = Counter(code_key(item.ma) for item in state.hang_muc if item.ma)
+
+    def code_of(item) -> str:
+        # A code several items state is their project's, not one's own (codes.sync).
+        return codes_text(item) if item.ma_viec or item.ma and stated[code_key(item.ma)] == 1 else ''
+
     lines = [f'tong_quan: {state.tong_quan}'] if state.tong_quan else []
 
     def full_line(item) -> str:
@@ -1540,8 +1550,8 @@ def state_for_prompt(
         places = table_places(item)
         if places:
             fields[-1] += '; ' + ', '.join(places[:3])
-        if item.ma_viec:  # "CV-012 xong": the message names the work by its code
-            fields[-1] += '; ' + codes_text(item)
+        if code := code_of(item):  # "CV-012 xong": the message names the work by its code
+            fields[-1] += '; ' + code
         if item.bat_dau:
             fields[-1] += f'; bắt đầu {item.bat_dau}'
         return '- ' + ' | '.join(fields) + (f' ← {marks[item.id]}' if item.id in marks else '')
@@ -1556,7 +1566,7 @@ def state_for_prompt(
             line = ' | '.join([
                 f'#{item.id}', item.ten[:90], ', '.join(item.phu_trach) or '-', item.trang_thai, item.han or '-',
                 (origins.get(item.id) or (places[0] if places else 'tin nhắn')),
-                *([codes_text(item)] if item.ma_viec else []),
+                *([code_of(item)] if code_of(item) else []),
             ]) + (f' ← {marks[item.id]}' if item.id in marks else '')
             if max_chars and used + len(line) > max_chars:
                 break

@@ -214,7 +214,7 @@ def build_update_messages(
     # Work a message names by its code is always shown in full.
     written = ''.join(focus.split()).casefold()
     pinned = set(pinned or ()) | {i.id for i in state.hang_muc
-                                  if any(code_key(c) in written for c in (i.ma_viec, *i.ma_cu) if c)}
+                                  if any(code_key(c) in written for c in (i.ma_viec or i.ma, *i.ma_cu) if c)}
     previous = state_for_prompt(
         state, focus, state_prompt_chars(focus), item_scores, closed, shown_ids, marks, pinned, origins,
         detail=two_tier_items(),

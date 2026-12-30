@@ -1185,6 +1185,8 @@ async def _find_works(channel, message, lines: list[dict], state, archive: list,
         work = there.get(line.get('viec_id')) or (by_code.get(code_key(line['ma'])) if line['ma'] else None)
         if not work and line.get('viec_id'):  # of the summary a rebuild replaces, under another id in the new one
             work = named.get(normalize_key(line['ten']))
+            if not work and line['ma'] and code_key(line['ma']) not in ''.join((message.content or '').split()).casefold():
+                line['ma'] = None  # the old summary's code, which nobody wrote: the work read again has none yet
         line['viec_id'] = work['id'] if work else None
         if not work:
             left.append(line)

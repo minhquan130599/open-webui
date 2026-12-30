@@ -51,8 +51,9 @@ EXTRACT_VERSION = 39
 DOC_VERSION = 6
 # What is read of a spreadsheet besides its work (timelog): a change here reads the file again, but the answers about its
 # work are those stored under EXTRACT_VERSION. 1: hours people spent, codes written with the name. 2: the day
-# work starts (its column is read by prompts of its own: the answers about the rows of other sheets are still used).
-TABLE_VERSION = 2
+# work starts (its column is read by prompts of its own: the answers about the rows of other sheets are still used). 3: the name of a
+# row without a code is its own, not "Tạo mã công việc" (fastrows.FIT_PROMPT).
+TABLE_VERSION = 3
 SEGMENT_CHARS = TRACKER_DOC_SEGMENT_CHARS
 QUOTE_CHARS = 240
 # Names this alike (trigrams) or sharing this share of the shorter name's words are shown to the model, which says
