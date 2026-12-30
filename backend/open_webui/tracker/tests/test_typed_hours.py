@@ -330,8 +330,9 @@ async def test_a_line_that_differs_only_in_hours_is_asked_about(monkeypatch):
 async def test_hours_that_are_none_when_looked_at_again_go(monkeypatch):
     first = {'tin': 'm1', 'gio': 2, 'gio_goc': '2h', 'da_lam': True}
     found, calls = await _read_two(monkeypatch, [
-        {'dong': [first, {'tin': 'm2', 'gio': 1, 'gio_goc': '1h', 'da_lam': False}], 'khong_gio': {}}, {'dong': [], 'khong_gio': {'m1': ['du_kien', '1h']}}])
-    assert len(calls) == 2 and found == {'a': [(120, None)]}
+        {'dong': [first, {'tin': 'm2', 'gio': 1, 'gio_goc': '1h', 'da_lam': False}], 'khong_gio': {}}, {},  # what the time is: no answer
+        {'dong': [], 'khong_gio': {'m1': ['du_kien', '1h']}}])
+    assert len(calls) == 3 and found == {'a': [(120, None)]}
     # Still "says no time" about words of a time: for people to see, not lost.
     found, calls = await _read_two(monkeypatch, [{'dong': [first], 'khong_gio': {'m2': ['khong_noi_da_lam_bao_lau', '1h']}},
                                                  {'dong': [], 'khong_gio': {'m1': ['khong_noi_da_lam_bao_lau', '1h']}}])

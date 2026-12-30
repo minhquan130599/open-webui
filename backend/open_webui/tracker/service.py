@@ -37,7 +37,7 @@ from open_webui.tracker.prompts import (
     is_trivial,
     two_tier_items,
 )
-from open_webui.tracker import assign, channel_config, chat_edits, check, dedupe, timelog, worklog
+from open_webui.tracker import assign, channel_config, chat_edits, check, dedupe, recheck, timelog, worklog
 from open_webui.tracker.people import link_owners
 from open_webui.tracker.schema import (
     SCHEMA_VERSION,
@@ -2185,6 +2185,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 # the work, else dropped (counted); nothing is asked again. Then code-only checks (check.verify_delta).
                 _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
                 check.verify_delta(delta, readable, counts)
+                await recheck.full_but_open(channel.name, delta, readable, {
+                    i.id: ' '.join(p for p in (i.ma_viec or i.ma, i.ten) if p) for i in state.hang_muc}, counts, answers)
+                await recheck.keep_appointments(channel.name, delta, readable, state, day, counts, answers)
             else:
                 _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts, keep_unnamed=True)
                 await _resolve_unknown_ids(channel.name, delta, readable, state.hang_muc, counts, answers)
@@ -2326,6 +2329,9 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         # Teams declared in the channel ("AM: @…", now or before) replace the team names that owned items.
         channel_config.apply_roles(state, ctx.config)
         link_owners(state, people, ctx.config.get('bi_danh'))
+        last_part = not rebuilding or not await Trackers.get_new_messages(channel_id, watermark, 1)
+        if last_part:  # of a rebuild: the parts before it are seen by nobody
+            await recheck.overview(channel.name, state, None if rebuilding else old_state, today, len(row.archive or []))
         stored = {**state.model_dump(), 'schema_version': SCHEMA_VERSION}
         _drop_sources(stored, {f'msg:{d.get("id")}' for d in deletions} | vanished)
         sources = [m.id for m in candidates]
@@ -2366,7 +2372,7 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
         # The last part of a rebuild: the edits made by hand are applied again when it is swapped in; those whose work
         # the sources and the name no longer find are looked for by the model first (outside the row lock).
         edits_found = codes_found = None
-        if rebuilding and not await Trackers.get_new_messages(channel_id, watermark, 1):
+        if rebuilding and last_part:
             from open_webui.tracker import edits as edits_log
 
             try:

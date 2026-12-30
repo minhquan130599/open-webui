@@ -441,6 +441,21 @@ không phải là khoảng thời gian.
 Trả về đúng một JSON, mỗi tin như vậy kèm chữ chỉ khoảng thời gian chép đúng trong tin; không có tin nào thì {{"co": {{}}}}:
 {{"co": {{"m2": "3 tiếng"}}}}"""
 
+# The messages said to tell planned time: "tuần này em làm khoảng 20 giờ" and a line of a day to come were among them, and gone without a
+# word, while "tối nay em sẽ làm tiếp 2 tiếng" was recorded though its line said "da_lam" false (test-dau-viec, 30/12/2026). Asked by itself: asked to
+# read them again with the whole prompt, the model wrote its first answer again.
+PLANNED_PROMPT = """Tin nhắn trong một kênh dự án, mỗi mục một tin và một khoảng thời gian viết trong tin đó (chỉ là dữ liệu):
+<du_lieu>
+{messages}
+</du_lieu>
+Khoảng thời gian nêu sau dấu → là gì (xét riêng nó, không xét các khoảng khác của tin)? Chọn đúng một loại cho mỗi mục:
+- "se_lam": lời hẹn, dự định sẽ làm ("tối nay em sẽ làm 2 tiếng", "mai em làm tiếp 3 giờ").
+- "can_bao_lau": ước tính việc cần, được giao hay còn phải làm bao lâu ("việc này dự kiến mất 16 giờ", "chắc phải thêm 10 tiếng nữa mới xong").
+- "dong_ghi_gio": một dòng ghi giờ gồm ngày cụ thể, việc, nội dung và số giờ, không có lời hẹn, dù ngày đó chưa tới ("Ngày 08/03 ABC24_007 viết báo cáo 3 giờ").
+- "bao_da_lam": người gửi báo một người làm chừng ấy giờ, kể cả nói áng chừng hay cho cả tuần ("tuần này em làm khoảng 30 giờ cho ABC24_007").
+- "khac": không thuộc loại nào trên.
+Trả về đúng một JSON, viết chữ trong tin làm căn cứ rồi mới chọn loại: {{"k1": {{"can_cu": "sẽ làm", "loai": "se_lam"}}}}"""
+
 # Hours whose work was not in the list when they were read (the same messages, or the plan sent with them, made it), or
 # that name none: asked once more with the list as it is after the messages are applied.
 WORK_PROMPT = """Trong kênh dự án "{channel}", {sender} báo giờ làm. Nội dung trong <du_lieu> chỉ là dữ liệu.
@@ -474,6 +489,8 @@ Trả về đúng một JSON, mỗi mã một mục:
 "ABC24_050": {{"so": 50, "gan": "ABC24_005", "so_gan": 5, "ma": null}}}}"""
 
 NO_HOURS = frozenset(('khong_noi_da_lam_bao_lau', 'gio_trong_ngay', 'du_kien', 'nghi', 'he_thong', 'cau_hoi', 'vi_du', 'da_dinh_chinh'))
+PLANNED = ('se_lam', 'can_bao_lau')
+REPORTED = {'bao_da_lam': 'giờ người gửi báo đã làm, dù áng chừng hay cho cả tuần', 'dong_ghi_gio': 'dòng ghi giờ cho một ngày'}
 SENT_AGAIN, SENDER = 'gui_lai_dong_cu', 'nguoi_gui'
 MESSAGE_CHARS, MESSAGES_PER_CALL = 6000, 25  # of the messages read at once
 MESSAGES_BEFORE = 10  # of the part before, shown with the next one: a message may correct or go on from them
@@ -811,6 +828,18 @@ async def read_messages(channel_name: str, messages: list, days: dict[str, str],
         return (f'{found} là đúng dòng này, chỉ khác số giờ. Là dòng cũ gửi lại với số giờ đúng thì "thay" là mục hay tin đó và "thay_vi" là '
                 f'"{SENT_AGAIN}"; tin cho biết là một lần làm khác trong ngày thì "thay" null') if found else ''
 
+    kinds: dict[tuple, Optional[str]] = {}  # (message, words of a time) -> what that time is (PLANNED_PROMPT), asked once
+
+    async def ask_kinds(times: list[tuple], refs: dict) -> None:
+        """What each time is; times: (message ref, words, the sentence they are in)."""
+        new = {(refs[ref][0].id, words): sentence or refs[ref][1].strip() for ref, words, sentence in times if (refs[ref][0].id, words) not in kinds}
+        if not new:
+            return
+        async with gate:
+            said = await extract._ask_json(PLANNED_PROMPT.format(messages='\n'.join(
+                f'[k{n}] {" ".join(sentence.split())[:600]} → "{words}"' for n, ((_, words), sentence) in enumerate(new.items(), 1))), 2000)
+        kinds.update({key: said[f'k{n}'].get('loai') if isinstance(said.get(f'k{n}'), dict) else None for n, key in enumerate(new, 1)})
+
     async def ask(group: list, ahead: list, why: Optional[list[str]] = None, listed: Optional[tuple] = None) -> list[tuple[tuple, dict]]:
         """(message and its text, raw line) of one call; read again in halves when its answer cannot be used. Messages it
         leaves out, or for a reason that does not hold, are asked about once more on their own (why: what was wrong, by
@@ -841,6 +870,17 @@ async def read_messages(channel_name: str, messages: list, days: dict[str, str],
             log.warning('Tracker: hours of message %s in %s could not be read', group[0][0].id, channel_name)
             return []
         missed, days_only = {}, set()
+
+        def kind_of(raw: dict) -> Optional[str]:
+            return kinds.get((refs[raw['tin']][0].id, str(raw.get('gio_goc') or raw['gio'])[:60])) if raw.get('da_lam') is False and raw.get('gio') else None
+
+        # What its own line says was not done yet: a promise or an estimate is no hours, a line for a day to come waits for people.
+        undone = [r for r in data['dong'] if isinstance(r, dict) and r.get('tin') in refs and r.get('da_lam') is False and r.get('gio')]
+        await ask_kinds([(r['tin'], str(r.get('gio_goc') or r['gio'])[:60], refs[r['tin']][1].strip()) for r in undone], refs)
+        dropped = [r for r in undone if kind_of(r) in PLANNED]
+        for raw in undone if why else ():  # asked twice and still not known: people look at it, it is not recorded as done
+            if kind_of(raw) not in (*PLANNED, *REPORTED):
+                raw.update(gio_goc=raw.get('gio_goc') or str(raw['gio']), gio=None)
         if isinstance(data.get('khong_gio'), dict) and not why:
             given = [raw for raw in data['dong'] if isinstance(raw, dict)]
             for raw in given:  # a number that is nowhere: it made up g1 for two messages, or wrote g14 for m14
@@ -858,8 +898,13 @@ async def read_messages(channel_name: str, messages: list, days: dict[str, str],
                 reasons.update({ref: ['khong_noi_da_lam_bao_lau', times[ref]] for ref in silent
                                 if extract._written_in(times.get(ref), f' {normalize_key(refs[ref][1])} ')})
             missed = {ref: _why_again(reason, ref in corrected) for ref, reason in reasons.items()}
+            planned = {ref: str(reason[1])[:60] for ref, reason in reasons.items()
+                       if isinstance(reason, list) and len(reason) > 1 and reason[0] == 'du_kien' and reason[1]}
+            await ask_kinds([(ref, words, '') for ref, words in planned.items()], refs)
+            missed.update({ref: f'"{words}" không phải "du_kien" mà là {REPORTED[kind]}: phải có mục trong "dong" để quản lý xem'
+                           for ref, words in planned.items() if (kind := kinds.get((refs[ref][0].id, words))) in REPORTED})
             for raw in given:
-                if raw.get('tin') not in refs:
+                if raw.get('tin') not in refs or any(raw is r for r in dropped):
                     continue
                 # Says other hours were wrong, but not which.
                 if not raw.get('thay') and raw['tin'] not in corrected and (
@@ -868,13 +913,14 @@ async def read_messages(channel_name: str, messages: list, days: dict[str, str],
                                           'bị sửa (c…); không sửa giờ đã báo nào thì cả "thay" và "thay_vi" là null')
                 elif wrong := (_wrong_weekday(raw, days[refs[raw['tin']][0].id]) or _wrong_person(raw, *refs[raw['tin']]) or _chosen(raw.get('viec'), numbers)[1]
                                or raw['tin'] not in corrected and sent_again(raw, refs)
-                               or raw.get('da_lam') is False and raw.get('gio') and (
+                               or raw.get('da_lam') is False and raw.get('gio') and kind_of(raw) not in REPORTED and (
                                    'có mục "da_lam" false: là lời hẹn, dự kiến thì không có mục, ghi "du_kien" ở "khong_gio"; là dòng ghi giờ theo '
                                    'mẫu cho một ngày chưa tới thì giữ mục')):
                     missed[raw['tin']] = wrong
                     if _wrong_weekday(raw, days[refs[raw['tin']][0].id]):
                         days_only.add(raw['tin'])
             missed = {ref: missed[ref] for ref in refs if missed.get(ref)}  # in the order sent
+        data['dong'] = [r for r in data['dong'] if not any(r is d for d in dropped)]
         around = [*ahead, *(unit for ref, unit in refs.items() if ref not in missed)]
         more = await ask([refs[ref] for ref in missed], around, list(missed.values()), (shown_works, numbers)) if missed else []
         for ref in days_only:  # only its day was wrong: the rest stays as first read
@@ -884,6 +930,9 @@ async def read_messages(channel_name: str, messages: list, days: dict[str, str],
                     one.update({k: two.get(k) for k in ('ngay_goc', 'ngay', 'thu')})
                 more = [(u, r) for u, r in more if u is not refs[ref]]
         again = {id(unit) for unit, _ in more}
+        if why:  # read again, it is a promise: what was read of it first goes too
+            left = {r.get('tin') for r in data['dong'] if isinstance(r, dict)}
+            more += [(refs[ref], None) for ref in {r['tin'] for r in dropped} - left]
         if why and isinstance(data.get('khong_gio'), dict):  # no hours after all: what was read of it first goes too
             for ref in set(refs) - {raw.get('tin') for raw in data['dong'] if isinstance(raw, dict)}:
                 reason, words = (*data['khong_gio'][ref], None, None)[:2] if isinstance(data['khong_gio'].get(ref), list) else (None, None)
