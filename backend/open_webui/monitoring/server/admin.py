@@ -165,12 +165,6 @@ SETTINGS: list[dict[str, Any]] = [
     {'key': 'tracker.reminder.email.owner_digest', 'label': 'Gửi email tổng hợp cho chủ kênh', 'type': 'bool', 'group': 'email',
      'default': True,
      'help': 'Chủ kênh dự án nhận một email mỗi ngày có việc đến hạn: các việc quá hạn, đến hạn hôm nay/ngày mai trong kênh, ai phụ trách, việc chưa gắn được tài khoản người phụ trách.'},
-    {'key': 'tracker.sla.enable', 'label': 'SLA việc quá hạn: gửi email và ghi nhận', 'type': 'bool', 'group': 'email', 'default': False,
-     'help': 'Luồng riêng, không phụ thuộc email nhắc việc: gửi email vào ngày làm việc thứ 1, 3, 5 sau hạn (kể cả người đã tắt email nhắc việc); hết 5 ngày làm việc chưa hoàn thành thì ghi "Không đạt SLA". Khi bật, thành viên đổi hạn việc đã quá hạn phải chờ quản lý kênh duyệt. Dùng chung hộp thư gửi bên dưới.'},
-    {'key': 'tracker.sla.start', 'label': 'SLA: tính việc có hạn từ ngày', 'type': 'text', 'group': 'email',
-     'help': 'Dạng 2027-01-04. Việc có hạn trước ngày này không tính SLA. Để trống = ngày bật.', 'show_if': {'tracker.sla.enable': [True]}},
-    {'key': 'tracker.sla.time', 'label': 'SLA: giờ gửi email', 'type': 'text', 'group': 'email', 'default': '08:30',
-     'help': 'Dạng 08:30, giờ Việt Nam. Bỏ thứ 7, Chủ nhật và ngày nghỉ khai báo ở Nhắc việc định kỳ.', 'show_if': {'tracker.sla.enable': [True]}},
     {'key': 'tracker.reminder.email.method', 'label': 'Cách gửi', 'type': 'select', 'group': 'email', 'default': 'graph',
      'options': [['graph', 'Microsoft 365 (Microsoft Graph)'], ['smtp', 'Máy chủ SMTP của công ty']]},
     {'key': 'tracker.reminder.email.sender', 'label': 'Địa chỉ gửi', 'type': 'text', 'group': 'email',
@@ -499,6 +493,24 @@ def _coerce(setting: dict, value: Any) -> Any:
     return value
 
 
+async def record_change(conn, name: str, label: str, group: str, old: Any, new: Any, client: str) -> None:
+    """One line of the change history ("Lịch sử thay đổi")."""
+    await conn.execute(
+        text(
+            """INSERT INTO perf_event (id, ts, kind, source, name, status, meta)
+               VALUES (:id, :ts, 'config_change', 'monitor', :name, 'ok', CAST(:meta AS json))"""
+        ),
+        {
+            'id': uuid.uuid4().hex,
+            'ts': int(time.time() * 1000),
+            'name': name,
+            'meta': json.dumps(
+                {'label': label, 'group': group, 'old': old, 'new': new, 'client': client}, ensure_ascii=False
+            ),
+        },
+    )
+
+
 class SaveForm(BaseModel):
     changes: dict[str, Any]
 
@@ -525,30 +537,17 @@ async def save_settings(form: SaveForm, request: Request, token: str = Depends(r
         if not changed:
             return {'changed': []}
         groups = sorted({BY_KEY[k]['group'] for k in changed})
-        now_ms = int(time.time() * 1000)
         for key in changed:
             await _store(conn, BY_KEY[key], changes[key], stored)
             secret = BY_KEY[key]['type'] == 'secret'
-            await conn.execute(
-                text(
-                    """INSERT INTO perf_event (id, ts, kind, source, name, status, meta)
-                       VALUES (:id, :ts, 'config_change', 'monitor', :name, 'ok', CAST(:meta AS json))"""
-                ),
-                {
-                    'id': uuid.uuid4().hex,
-                    'ts': now_ms,
-                    'name': key,
-                    'meta': json.dumps(
-                        {
-                            'label': BY_KEY[key]['label'],
-                            'group': BY_KEY[key]['group'],
-                            'old': '(khóa bí mật)' if secret else current.get(key),
-                            'new': '(đã đổi)' if secret else changes[key],
-                            'client': client,
-                        },
-                        ensure_ascii=False,
-                    ),
-                },
+            await record_change(
+                conn,
+                key,
+                BY_KEY[key]['label'],
+                BY_KEY[key]['group'],
+                '(khóa bí mật)' if secret else current.get(key),
+                '(đã đổi)' if secret else changes[key],
+                client,
             )
         version = current.get(VERSION_KEY) if isinstance(current.get(VERSION_KEY), dict) else {}
         await _put(

@@ -117,7 +117,7 @@
   .field { display: grid; gap: 3px; margin-bottom: 10px; }
   .field label { font-size: 12.5px; font-weight: 550; }
   .field small { color: var(--muted); font-size: 11.5px; }
-  .field input[type=text], .field input[type=number], .field input[type=password], .field select {
+  .field input[type=text], .field input[type=number], .field input[type=password], .field input[type=date], .field input[type=time], .field select {
     border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 6px 9px; font-size: 13px; width: 100%; }
   .field .check { display: flex; gap: 7px; align-items: center; font-size: 13px; font-weight: 400; }
   .conn-row { display: grid; grid-template-columns: 34px minmax(220px, 2fr) minmax(170px, 1.2fr) 120px auto; gap: 8px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); }
@@ -176,7 +176,7 @@
 (() => {
   const TABS = [
     ['overview', 'Tổng quan'], ['trace', 'Chi tiết lượt'], ['load', 'Người dùng & tải'], ['tokens', 'Token'], ['models', 'Tốc độ model'], ['tools', 'Function call'],
-    ['knowledge', 'Kiến thức'], ['files', 'Xử lý file'], ['tracker', 'Tracker'], ['channels', 'Kênh'], ['reports', 'Báo cáo định kỳ'], ['terminal', 'Terminal'], ['system', 'Thành phần & tài nguyên'],
+    ['knowledge', 'Kiến thức'], ['files', 'Xử lý file'], ['tracker', 'Tracker'], ['channels', 'Kênh'], ['timesheet', 'SLA & Timesheet'], ['groups', 'Nhóm quyền'], ['reports', 'Báo cáo định kỳ'], ['terminal', 'Terminal'], ['system', 'Thành phần & tài nguyên'],
   ];
   const RANGES = [['1h', '1 giờ'], ['24h', '24 giờ'], ['7d', '7 ngày'], ['30d', '30 ngày'], ['90d', '90 ngày']];
   const TASK_LABELS = {
@@ -2310,7 +2310,210 @@
     }, 40);
   }
 
-  const RENDER = { channels: renderChannels, files: renderFiles, trace: renderTrace, overview: renderOverview, load: renderLoad, tokens: renderTokens, models: renderModels, tools: renderTools, knowledge: renderKnowledge, tracker: renderTracker, reports: renderReports, terminal: renderTerminal, system: renderSystem };
+  // ---------- SLA, weekly timesheet reminder, user groups (admin edit session) ----------
+  const ac = { settings: null, form: null, pick: { sla: '', week: '' }, preview: null, testTo: '', groups: null, open: null, query: '', found: null, changes: { timesheet: [], groups: [] }, note: '', bad: false, creating: null };
+  const acSay = (note, bad = false) => { ac.note = note; ac.bad = bad; };
+  const acNote = () => (ac.note ? `<div class="${ac.bad ? 'error-box' : 'notice info'}" style="margin-bottom:10px">${esc(ac.note)}</div>` : '');
+  const acPost = (path, body) => api(`/api/admin/access${path}`, { method: 'POST', headers: editHeaders(), body: JSON.stringify(body) });
+  const acGet = (path) => api(`/api/admin/access${path}`, { headers: editHeaders() });
+  const acHours = (m) => [Math.floor(m / 60) ? `${Math.floor(m / 60)} giờ` : '', m % 60 ? `${m % 60} phút` : ''].filter(Boolean).join(' ') || '0 giờ';
+  const acValue = (v) => (v === null || v === undefined || v === '' ? '—' : v === true ? 'bật' : v === false ? 'tắt' : v === 'fri' ? 'Thứ Sáu' : v === 'mon' ? 'Thứ Hai' : Array.isArray(v) ? v.join(', ') : String(v));
+  const acHistory = (kind) => card('Lịch sử thay đổi', table([
+    { label: 'Lúc', render: (r) => when(r.ts) },
+    { label: 'Thay đổi', render: (r) => esc((r.meta || {}).label || r.name) },
+    { label: 'Cũ', render: (r) => esc(acValue((r.meta || {}).old)) },
+    { label: 'Mới', render: (r) => esc(acValue((r.meta || {}).new)) },
+    { label: 'Từ máy', render: (r) => esc((r.meta || {}).client || '') },
+  ], ac.changes[kind], 'Chưa có thay đổi nào từ trang này.'));
+  const acLocked = (title, text) => card(title, `<p class="muted" style="margin:0 0 10px">${text}</p><button class="btn primary" type="button" data-ac-unlock>Mở khóa để xem và sửa</button>${ac.note ? `<div style="margin-top:10px">${acNote()}</div>` : ''}`);
+
+  // part: only this card is read again, what is typed in the other one stays.
+  async function acLoad(kind, part = '') {
+    ac.changes[kind] = (await acGet(`/changes?group=${kind}`)).items || [];
+    if (kind === 'groups') {
+      ac.groups = await acGet('/groups');
+      if (ac.open) ac.open = await acGet(`/groups/${encodeURIComponent(ac.open.id)}/members`).catch(() => null);
+    } else {
+      ac.settings = await acGet('/settings');
+      if (!ac.form) ac.form = { some: {} };
+      (part ? [part] : ['sla', 'week']).forEach((k) => { ac.form[k] = { ...ac.settings[k] }; ac.form.some[k] = ac.settings[k].channels.length > 0; });
+    }
+  }
+
+  // What is typed stays when a part of the page is drawn again.
+  function acKeep() {
+    document.querySelectorAll('[data-ac-f]').forEach((el) => {
+      const [part, key] = el.dataset.acF.split('.');
+      if (key === 'some') ac.form.some[part] = el.value === '1';
+      else ac.form[part][key] = el.type === 'checkbox' ? el.checked : el.value;
+    });
+    const to = $('#ac-test-to'); if (to) ac.testTo = to.value;
+  }
+  const acField = (label, html, help = '') => `<div class="field"><label>${label}</label>${html}${help ? `<small>${help}</small>` : ''}</div>`;
+  function acChannels(part) {
+    const chosen = ac.form[part].channels, q = ac.pick[part].trim().toLowerCase();
+    const shown = ac.settings.known.filter((c) => !q || (c.name || '').toLowerCase().includes(q));
+    const label = part === 'sla' ? 'Áp dụng cho kênh' : 'Nhắc người của kênh';
+    return acField(label, `<select data-ac-f="${part}.some" data-ac-redraw aria-label="${label}"><option value="0" ${ac.form.some[part] ? '' : 'selected'}>Mọi dự án</option><option value="1" ${ac.form.some[part] ? 'selected' : ''}>Chỉ các kênh đã chọn (${chosen.length})</option></select>`)
+      + (ac.form.some[part] ? `<div class="field"><input type="text" id="ac-pick-${part}" data-ac-pick="${part}" value="${esc(ac.pick[part])}" placeholder="Tìm kênh" aria-label="Tìm kênh">
+        <div style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px">${shown.map((c) => `<label class="check" style="font-weight:400;padding:3px 0"><input type="checkbox" data-ac-channel="${part}" value="${esc(c.id)}" ${chosen.includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') || '<span class="muted">Không có kênh nào khớp.</span>'}</div></div>` : '');
+  }
+  const acSwitch = (part, label, help) => `<div class="field"><label class="check"><input type="checkbox" data-ac-f="${part}.enable" data-ac-redraw ${ac.form[part].enable ? 'checked' : ''}> ${label}</label><small>${help}</small></div>`;
+
+  function acSettingsHtml() {
+    const { sla, week } = ac.form, p = ac.preview;
+    const slaCard = card('SLA việc quá hạn <button class="btn primary" type="button" data-ac-save="sla">Lưu</button>', acSwitch('sla', 'Bật SLA', 'Gửi email vào ngày làm việc thứ 1, 3, 5 sau hạn, kể cả cho người đã tắt email nhắc việc. Hết 5 ngày làm việc chưa hoàn thành thì ghi "Không đạt SLA". Khi bật, thành viên đổi hạn việc đã quá hạn phải chờ quản lý kênh duyệt.')
+      + (sla.enable ? acField('Tính việc có hạn từ ngày', `<input type="date" data-ac-f="sla.start" value="${esc(sla.start || '')}" aria-label="Tính việc có hạn từ ngày">`, 'Việc có hạn trước ngày này không tính. Để trống = ngày bật.')
+        + acField('Giờ gửi email', `<input type="time" data-ac-f="sla.time" value="${esc(sla.time)}" aria-label="Giờ gửi email SLA">`, 'Giờ Việt Nam. Bỏ thứ Bảy, Chủ nhật và ngày nghỉ khai báo ở Nhắc việc định kỳ.') + acChannels('sla') : ''));
+    const weekCard = card('Nhắc timesheet hằng tuần <button class="btn primary" type="button" data-ac-save="week">Lưu</button>', acSwitch('week', 'Bật nhắc timesheet', 'Mỗi tuần gửi email cho người ghi thiếu giờ, nêu rõ ngày còn thiếu. Ngày lễ được trừ. Không gửi cho quản trị viên và người đã tắt email nhắc việc.')
+      + (week.enable ? acField('Số giờ mỗi tuần', `<input type="number" min="1" max="100" step="0.5" data-ac-f="week.hours" value="${esc(week.hours)}" aria-label="Số giờ mỗi tuần">`)
+        + acField('Ngày gửi', `<select data-ac-f="week.when" aria-label="Ngày gửi"><option value="fri" ${week.when === 'fri' ? 'selected' : ''}>Thứ Sáu, nhắc cho tuần này</option><option value="mon" ${week.when === 'mon' ? 'selected' : ''}>Thứ Hai, nhắc cho tuần trước</option></select>`, 'Trúng ngày nghỉ thì gửi vào ngày làm việc kế tiếp.')
+        + acField('Giờ gửi', `<input type="time" data-ac-f="week.time" value="${esc(week.time)}" aria-label="Giờ gửi nhắc timesheet">`) + acChannels('week') : '')
+      + `<div style="border-top:1px solid var(--line);padding-top:10px"><small class="muted">Hai nút dưới dùng cấu hình đã lưu.</small>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px"><button class="btn" type="button" data-ac-preview>Xem ai đang thiếu giờ</button>
+          <input class="btn" id="ac-test-to" type="email" value="${esc(ac.testTo)}" placeholder="Email một tài khoản NCS AI" aria-label="Email nhận thử" style="min-width:210px"><button class="btn" type="button" data-ac-test>Gửi thử</button></div></div>`
+      + (p ? `<p style="margin:12px 0 6px">Tuần từ ${esc(p.tuan.split('-').reverse().join('/'))}: <b>${p.thieu.length}</b> trên ${p.so_nguoi} người thiếu giờ.</p>${table([
+        { label: 'Người', render: (r) => `<b>${esc(r.ten)}</b><div class="muted">${esc(r.email)}</div>` },
+        { label: 'Đã ghi', num: true, render: (r) => esc(acHours(r.da)) },
+        { label: 'Còn thiếu', num: true, render: (r) => esc(acHours(r.thieu)) },
+        { label: '', render: (r) => (r.tat_email ? '<span class="pill warn">đã tắt email</span>' : '') },
+      ], p.thieu, 'Không ai thiếu giờ.')}` : ''));
+    return `${acNote()}<div class="cols">${slaCard}${weekCard}</div>${acHistory('timesheet')}`;
+  }
+
+  function acMembersHtml() {
+    const g = ac.open, inside = new Set(g.members.map((m) => m.id));
+    const who = (u) => `<b>${esc(u.name)}</b>${u.role === 'admin' ? ' <span class="pill info">quản trị viên</span>' : ''}<div class="muted">${esc(u.email)}</div>`;
+    const found = ac.found ? table([
+      { label: 'Kết quả tìm', render: who },
+      { label: '', num: true, render: (u) => (inside.has(u.id) ? '<span class="muted">đã trong nhóm</span>' : `<button class="btn" type="button" data-ac-add="${esc(u.id)}" data-ac-name="${esc(u.name)}">Thêm</button>`) },
+    ], ac.found.users, 'Không tìm thấy ai.') + (ac.found.total > ac.found.users.length ? `<p class="muted">Còn ${ac.found.total - ac.found.users.length} người khác khớp, gõ thêm để thu hẹp.</p>` : '') : '';
+    return card(`Người trong nhóm ${esc(g.name)} (${g.members.length}) <button class="btn" type="button" data-ac-close>Đóng</button>`, `
+      <form id="ac-find" style="display:flex;gap:6px;margin-bottom:10px"><input class="btn" id="ac-q" value="${esc(ac.query)}" placeholder="Tìm người theo tên hoặc email để thêm" aria-label="Tìm người" style="flex:1;text-align:left"><button class="btn primary" type="submit">Tìm</button></form>
+      ${found}<div style="margin-top:12px">${table([
+        { label: 'Đang trong nhóm', render: who },
+        { label: '', num: true, render: (u) => `<button class="btn" type="button" data-ac-remove="${esc(u.id)}" data-ac-name="${esc(u.name)}">Bớt ra</button>` },
+      ], g.members, 'Nhóm chưa có ai.')}</div>`);
+  }
+  function acGroupsHtml() {
+    const d = ac.groups;
+    const create = ac.creating ? `<form id="ac-create" class="card" style="box-shadow:none;margin-bottom:12px">
+        ${acField('Tên nhóm', `<input type="text" id="ac-name" maxlength="200" required aria-label="Tên nhóm" value="${esc(ac.creating.name)}">`)}
+        ${acField('Mô tả', `<input type="text" id="ac-desc" maxlength="1000" aria-label="Mô tả" value="${esc(ac.creating.description)}">`)}
+        <div class="field"><label class="check"><input type="checkbox" id="ac-see" ${ac.creating.timesheet_all ? 'checked' : ''}> Xem bảng giờ mọi dự án</label></div>
+        <div style="display:flex;gap:6px"><button class="btn primary" type="submit">Tạo nhóm</button><button class="btn" type="button" data-ac-cancel>Hủy</button></div></form>` : '';
+    return `${acNote()}${d.everyone ? '<div class="notice warn" style="margin-bottom:10px">Quyền mặc định đang cho mọi người dùng xem bảng giờ mọi dự án, nên tắt ở từng nhóm không có tác dụng. Đổi ở NCS AI → Người dùng → Nhóm → Quyền mặc định.</div>' : ''}
+      ${card(`Nhóm (${d.groups.length}) ${ac.creating ? '' : '<button class="btn primary" type="button" data-ac-new>Tạo nhóm</button>'}`, `<p class="muted" style="margin:-4px 0 10px">Người trong nhóm nhận mọi quyền của nhóm, không chỉ quyền xem bảng giờ. Các quyền khác, đổi tên và xóa nhóm: NCS AI → Người dùng → Nhóm.</p>${create}${table([
+        { label: 'Nhóm', render: (g) => `<b>${esc(g.name)}</b>${g.description ? `<div class="muted">${esc(g.description)}</div>` : ''}` },
+        { label: 'Xem bảng giờ mọi dự án', render: (g) => `<label class="check" style="display:flex;gap:6px"><input type="checkbox" data-ac-see="${esc(g.id)}" data-ac-name="${esc(g.name)}" ${g.timesheet_all ? 'checked' : ''}> ${g.timesheet_all ? 'Có' : 'Không'}</label>${g.timesheet_from ? `<div class="muted">Vẫn có, theo nhóm cha ${esc(g.timesheet_from)}</div>` : ''}` },
+        { label: 'Số người', num: true, render: (g) => n(g.members) },
+        { label: '', num: true, render: (g) => `<button class="btn" type="button" data-ac-open="${esc(g.id)}">Thêm, bớt người</button>` },
+      ], d.groups, 'Chưa có nhóm nào.')}`)}
+      ${ac.open ? `<div id="ac-members">${acMembersHtml()}</div>` : ''}${acHistory('groups')}`;
+  }
+
+  // Everything here is read with the edit session: once it is over, nothing stays on the page.
+  async function acRender(kind, title, text, html) {
+    if (!sessionValid()) { ac.settings = ac.form = ac.groups = ac.open = ac.found = ac.preview = null; return acLocked(title, text); }
+    if (kind === 'groups' ? !ac.groups : !ac.form) await acLoad(kind);
+    return html();
+  }
+  const renderTimesheet = () => acRender('timesheet', 'SLA và timesheet', 'Bật tắt và chỉnh SLA việc quá hạn, email nhắc timesheet hằng tuần, xem ai đang thiếu giờ. Cần khóa truy xuất và mã Google Authenticator.', acSettingsHtml);
+  const renderGroups = () => acRender('groups', 'Nhóm quyền', 'Tạo nhóm, thêm bớt người, cho nhóm xem bảng giờ mọi dự án. Cần khóa truy xuất và mã Google Authenticator.', acGroupsHtml);
+
+  // One action: session, call, reload, message. A refusal is shown and leaves what was typed.
+  async function acDo(kind, action, call, part = '') {
+    if (!(await ensureSession(action))) { load(); return; }
+    try { acSay(await call()); await acLoad(kind, part); }
+    catch (err) { acSay(err.message, true); }
+    await load();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  async function acSave(part) {
+    acKeep();
+    const f = ac.form[part], was = ac.settings[part], channels = ac.form.some[part] ? f.channels : [];
+    const name = part === 'sla' ? 'SLA' : 'Nhắc timesheet';
+    const refuse = (text) => { acSay(text, true); load(); };
+    if (ac.form.some[part] && !channels.length) return refuse(`${name}: chọn ít nhất một kênh.`);
+    if (!f.time) return refuse(`${name}: nhập giờ gửi.`);
+    const hours = Number(f.hours);
+    if (part === 'week' && !(hours > 0 && hours <= 100)) return refuse('Số giờ mỗi tuần phải từ 1 đến 100.');
+    const where = channels.length ? `${channels.length} kênh đã chọn` : 'mọi dự án';
+    if (f.enable && !was.enable && !confirm(`Bật ${name} cho ${where}? Hệ thống sẽ tự gửi email tới người thật khi đến giờ.`)) return;
+    const body = part === 'sla' ? { enable: f.enable, start: f.start || null, time: f.time, channels } : { enable: f.enable, hours, when: f.when, time: f.time, channels };
+    await acDo('timesheet', `lưu ${name}`, async () => ((await acPost(`/${part}`, body)).changed ? `Đã lưu ${name}.` : 'Không có gì thay đổi.'), part);
+  }
+  async function acClick(b) {
+    const d = b.dataset;
+    if (d.acUnlock !== undefined) { acSay(''); if (await ensureSession(tab === 'groups' ? 'quản lý nhóm quyền' : 'chỉnh SLA và timesheet')) await load(); return; }
+    if (d.acSave) { await acSave(d.acSave); return; }
+    if (d.acPreview !== undefined || d.acTest !== undefined) {
+      acKeep();
+      if (d.acTest !== undefined && !ac.testTo.trim()) { acSay('Nhập email nhận thử.', true); await load(); return; }
+      if (!(await ensureSession('xem và gửi thử nhắc timesheet'))) return;
+      b.disabled = true;
+      try {
+        if (d.acPreview !== undefined) { ac.preview = await acGet('/week/preview'); acSay(''); }
+        else acSay(`Đã gửi email thử tới ${(await acPost('/week/test', { email: ac.testTo.trim() })).email}.`);
+      } catch (err) { acSay(err.message, true); }
+      await load(); return;
+    }
+    if (d.acNew !== undefined || d.acCancel !== undefined) { ac.creating = d.acNew !== undefined ? { name: '', description: '', timesheet_all: false } : null; acSay(''); await load(); $('#ac-name')?.focus(); return; }
+    if (d.acClose !== undefined) { ac.open = null; await load(); return; }
+    if (d.acOpen) {
+      if (!(await ensureSession('xem người trong nhóm'))) return;
+      ac.query = ''; ac.found = null; acSay('');
+      try { ac.open = await acGet(`/groups/${encodeURIComponent(d.acOpen)}/members`); } catch (err) { acSay(err.message, true); }
+      await load(); $('#ac-members')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); return;
+    }
+    const person = d.acAdd || d.acRemove;
+    if (person && ac.open) {
+      const add = Boolean(d.acAdd), g = ac.open;
+      if (!confirm(add ? `Thêm ${d.acName} vào nhóm "${g.name}"? Người này nhận mọi quyền của nhóm.` : `Bớt ${d.acName} khỏi nhóm "${g.name}"?`)) return;
+      await acDo('groups', 'thêm bớt người trong nhóm', async () => { await acPost(`/groups/${encodeURIComponent(g.id)}/members`, { user_id: person, member: add }); return add ? `Đã thêm ${d.acName} vào nhóm "${g.name}".` : `Đã bớt ${d.acName} khỏi nhóm "${g.name}".`; });
+    }
+  }
+  document.addEventListener('change', async (e) => {
+    const el = e.target, d = el.dataset || {};
+    if (d.acChannel) {
+      const list = ac.form[d.acChannel].channels.filter((c) => c !== el.value);
+      ac.form[d.acChannel].channels = el.checked ? [...list, el.value] : list;
+      const opt = document.querySelector(`[data-ac-f="${d.acChannel}.some"] option[value="1"]`); if (opt) opt.textContent = `Chỉ các kênh đã chọn (${ac.form[d.acChannel].channels.length})`;
+    } else if (d.acRedraw !== undefined) { acKeep(); await load(); }
+    else if (d.acSee) {
+      const on = el.checked;
+      if (!confirm(on ? `Cho mọi người trong nhóm "${d.acName}" xem bảng giờ của tất cả dự án?` : `Bỏ quyền xem bảng giờ mọi dự án của nhóm "${d.acName}"?`)) { el.checked = !on; return; }
+      await acDo('groups', 'đổi quyền của nhóm', async () => { await acPost(`/groups/${encodeURIComponent(d.acSee)}/timesheet`, { on }); return on ? `Nhóm "${d.acName}" đã xem được bảng giờ mọi dự án.` : `Đã bỏ quyền xem bảng giờ mọi dự án của nhóm "${d.acName}".`; });
+    }
+  });
+  document.addEventListener('input', async (e) => {
+    const part = e.target.dataset && e.target.dataset.acPick;
+    if (!part) return;
+    const at = e.target.selectionStart;
+    acKeep(); ac.pick[part] = e.target.value; await load();
+    const el = $(`#ac-pick-${part}`); if (el) { el.focus(); el.setSelectionRange(at, at); }
+  });
+  document.addEventListener('submit', async (e) => {
+    if (e.target.id === 'ac-find') {
+      e.preventDefault();
+      ac.query = $('#ac-q').value.trim();
+      if (!(await ensureSession('tìm người'))) return;
+      try { ac.found = ac.query ? await acGet(`/users?q=${encodeURIComponent(ac.query)}`) : null; acSay(''); } catch (err) { acSay(err.message, true); }
+      await load(); $('#ac-q')?.focus();
+    } else if (e.target.id === 'ac-create') {
+      e.preventDefault();
+      const body = { name: $('#ac-name').value.trim(), description: $('#ac-desc').value.trim(), timesheet_all: $('#ac-see').checked };
+      if (!body.name) return;
+      ac.creating = body;
+      await acDo('groups', 'tạo nhóm', async () => {
+        const made = await acPost('/groups', body);
+        ac.creating = null; ac.query = ''; ac.found = null; ac.open = { id: made.id };
+        return `Đã tạo nhóm "${body.name}". Tìm và thêm người ở khung bên dưới.`;
+      });
+    }
+  });
+
+  const RENDER = { channels: renderChannels, timesheet: renderTimesheet, groups: renderGroups, files: renderFiles, trace: renderTrace, overview: renderOverview, load: renderLoad, tokens: renderTokens, models: renderModels, tools: renderTools, knowledge: renderKnowledge, tracker: renderTracker, reports: renderReports, terminal: renderTerminal, system: renderSystem };
 
   async function load() {
     const main = $('#main');
@@ -2336,7 +2539,7 @@
   function schedule() {
     clearInterval(timer);
     // Skip a refresh while the viewer is typing (search, reveal key), so the input is not wiped.
-    if ($('#auto').checked) timer = setInterval(() => document.visibilityState === 'visible' && !document.activeElement?.matches('input, select') && !(tab === 'system' && editor.open) && !(tab === 'knowledge' && filePanels.tab.viewer) && !(tab === 'files' && fp.view) && !(tab === 'channels' && ch.id) && !(tab === 'reports' && (rp.edit || rp.settings)) && !(tab === 'terminal' && tm.egress) && load(), 30000);
+    if ($('#auto').checked) timer = setInterval(() => document.visibilityState === 'visible' && !document.activeElement?.matches('input, select') && !(tab === 'system' && editor.open) && !(tab === 'knowledge' && filePanels.tab.viewer) && !(tab === 'files' && fp.view) && !(tab === 'channels' && ch.id) && !(tab === 'reports' && (rp.edit || rp.settings)) && !(tab === 'terminal' && tm.egress) && !(['timesheet', 'groups'].includes(tab) && sessionValid()) && load(), 30000);
   }
 
   document.addEventListener('input', (e) => {
@@ -2379,6 +2582,7 @@
     if (tab === 'reports' && Object.keys(b.dataset).some((k) => k.startsWith('rp')) && (await rpClick(b))) return;
     if (tab === 'reports' && Object.keys(b.dataset).some((k) => k.startsWith('tg')) && (await tgClick(b))) return;
     if (tab === 'terminal' && Object.keys(b.dataset).some((k) => k.startsWith('tm')) && (await tmClick(b))) return;
+    if (Object.keys(b.dataset).some((k) => /^ac[A-Z]/.test(k))) { await acClick(b); return; }
     if (b.dataset.txTeam) {
       if (!(await ensureSession('quản lý chủ kênh / người quản lý'))) return;
       try { tx.team = { ...(await api(`/api/admin/tracker/channels/${encodeURIComponent(b.dataset.txTeam)}/team`, { headers: editHeaders() })), id: b.dataset.txTeam }; }

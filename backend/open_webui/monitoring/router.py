@@ -1013,3 +1013,159 @@ async def telegram_unlink(user_id: str, x_monitor_key: Optional[str] = Header(No
     from open_webui.telegram.router import admin_unlink
 
     return await admin_unlink(user_id, user=None)
+
+
+# ---------------------------------------------------------------- SLA, weekly timesheet reminder, user groups
+
+
+class AccessSlaForm(BaseModel):
+    enable: bool
+    start: Optional[str] = None
+    time: str
+    channels: list[str] = []
+
+
+class AccessWeekForm(BaseModel):
+    enable: bool
+    hours: float
+    when: str
+    time: str
+    channels: list[str] = []
+
+
+class AccessEmailForm(BaseModel):
+    email: str
+
+
+class AccessGroupForm(BaseModel):
+    name: str
+    description: str = ''
+    timesheet_all: bool = False
+
+
+class AccessMemberForm(BaseModel):
+    user_id: str
+    member: bool
+
+
+class AccessPermissionForm(BaseModel):
+    on: bool
+
+
+async def _access(call):
+    """Refusals of the admin pages' own rules reach the monitor as 400 with their text."""
+    from open_webui.models.groups import GroupHierarchyError
+    from open_webui.monitoring.access_admin import AccessError
+    from open_webui.tracker.mailer import MailError
+    from open_webui.tracker.sla import SlaError
+    from open_webui.tracker.timesheet_week import WeekError
+
+    try:
+        return await call
+    except (AccessError, SlaError, WeekError, GroupHierarchyError, MailError) as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+async def _group_event(request: Request, event, group, change: list, data: dict) -> dict:
+    """The events the admin pages send for the same action; there is no NCS AI account behind it."""
+    from open_webui.events import publish_event
+
+    if change:
+        await publish_event(request, event, subject_id=group.id, source='monitor', data=data)
+    return {'id': group.id, 'change': change}
+
+
+@router.get('/access/settings')
+async def access_settings(x_monitor_key: Optional[str] = Header(None)):
+    _check(x_monitor_key)
+    from open_webui.monitoring import access_admin
+
+    return await access_admin.settings()
+
+
+@router.post('/access/sla')
+async def access_save_sla(form: AccessSlaForm, x_monitor_key: Optional[str] = Header(None)):
+    _check(x_monitor_key)
+    from open_webui.monitoring import access_admin
+
+    return await _access(access_admin.save_sla(form.enable, form.start, form.time, form.channels))
+
+
+@router.post('/access/week')
+async def access_save_week(form: AccessWeekForm, x_monitor_key: Optional[str] = Header(None)):
+    _check(x_monitor_key)
+    from open_webui.monitoring import access_admin
+
+    return await _access(access_admin.save_week(form.enable, form.hours, form.when, form.time, form.channels))
+
+
+@router.get('/access/week/preview')
+async def access_week_preview(x_monitor_key: Optional[str] = Header(None)):
+    """Who is short of hours now and would be emailed. Sends nothing."""
+    _check(x_monitor_key)
+    from open_webui.tracker import timesheet_week
+
+    return await timesheet_week.preview()
+
+
+@router.post('/access/week/test')
+async def access_week_test(form: AccessEmailForm, x_monitor_key: Optional[str] = Header(None)):
+    _check(x_monitor_key)
+    from open_webui.monitoring import access_admin
+
+    return await _access(access_admin.send_week_sample(form.email))
+
+
+@router.get('/access/groups')
+async def access_groups(x_monitor_key: Optional[str] = Header(None)):
+    _check(x_monitor_key)
+    from open_webui.monitoring import access_admin
+
+    return await access_admin.groups()
+
+
+@router.post('/access/groups')
+async def access_create_group(form: AccessGroupForm, request: Request, x_monitor_key: Optional[str] = Header(None)):
+    _check(x_monitor_key)
+    from open_webui.events import EVENTS
+    from open_webui.monitoring import access_admin
+
+    group, change = await _access(access_admin.create_group(form.name, form.description, form.timesheet_all))
+    return await _group_event(request, EVENTS.GROUP_CREATED, group, change, {'name': group.name})
+
+
+@router.get('/access/groups/{group_id}/members')
+async def access_group_members(group_id: str, x_monitor_key: Optional[str] = Header(None)):
+    _check(x_monitor_key)
+    from open_webui.monitoring import access_admin
+
+    return await _access(access_admin.members(group_id))
+
+
+@router.post('/access/groups/{group_id}/members')
+async def access_set_member(group_id: str, form: AccessMemberForm, request: Request, x_monitor_key: Optional[str] = Header(None)):
+    _check(x_monitor_key)
+    from open_webui.events import EVENTS
+    from open_webui.monitoring import access_admin
+
+    group, change = await _access(access_admin.set_member(group_id, form.user_id, form.member))
+    event = EVENTS.GROUP_MEMBER_ADDED if form.member else EVENTS.GROUP_MEMBER_REMOVED
+    return await _group_event(request, event, group, change, {'user_ids': [form.user_id]})
+
+
+@router.post('/access/groups/{group_id}/timesheet')
+async def access_set_timesheet_all(group_id: str, form: AccessPermissionForm, request: Request, x_monitor_key: Optional[str] = Header(None)):
+    _check(x_monitor_key)
+    from open_webui.events import EVENTS
+    from open_webui.monitoring import access_admin
+
+    group, change = await _access(access_admin.set_timesheet_all(group_id, form.on))
+    return await _group_event(request, EVENTS.GROUP_UPDATED, group, change, {'name': group.name})
+
+
+@router.get('/access/users')
+async def access_users(q: str = '', x_monitor_key: Optional[str] = Header(None)):
+    _check(x_monitor_key)
+    from open_webui.monitoring import access_admin
+
+    return await access_admin.find_users(q)
