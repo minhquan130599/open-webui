@@ -441,6 +441,15 @@ không phải là khoảng thời gian.
 Trả về đúng một JSON, mỗi tin như vậy kèm chữ chỉ khoảng thời gian chép đúng trong tin; không có tin nào thì {{"co": {{}}}}:
 {{"co": {{"m2": "3 tiếng"}}}}"""
 
+# "50%" was quoted as the time of a message said to tell none, and went to the waiting list as hours nobody could read (pentest-bộ-tài-chính).
+# Only an answer that says it is no time clears it.
+NO_TIME_PROMPT = """Mỗi mục dưới đây là một tin nhắn và một cụm chữ trong tin đó (chỉ là dữ liệu):
+<du_lieu>
+{messages}
+</du_lieu>
+Cụm chữ sau dấu → có chỉ một khoảng thời gian (số giờ, tiếng, phút, buổi, ngày công) không, hay là thứ khác (phần trăm, số lượng, ngày tháng, hạn)?
+Trả về đúng một JSON, true khi là khoảng thời gian: {{"k1": true}}"""
+
 # The messages said to tell planned time: "tuần này em làm khoảng 20 giờ" and a line of a day to come were among them, and gone without a
 # word, while "tối nay em sẽ làm tiếp 2 tiếng" was recorded though its line said "da_lam" false (test-dau-viec, 30/12/2026). Asked by itself: asked to
 # read them again with the whole prompt, the model wrote its first answer again.
@@ -840,6 +849,17 @@ async def read_messages(channel_name: str, messages: list, days: dict[str, str],
                 f'[k{n}] {" ".join(sentence.split())[:600]} → "{words}"' for n, ((_, words), sentence) in enumerate(new.items(), 1))), 2000)
         kinds.update({key: said[f'k{n}'].get('loai') if isinstance(said.get(f'k{n}'), dict) else None for n, key in enumerate(new, 1)})
 
+    async def no_times(given: dict, refs: dict) -> None:
+        """given: {ref: reason} of the messages without hours. Words quoted next to "says no time" that are none ("50%") are taken out."""
+        quoted = {ref: reason for ref, reason in given.items()
+                  if isinstance(reason, list) and reason[:1] == ['khong_noi_da_lam_bao_lau'] and len(reason) > 1 and reason[1]}
+        if not quoted:
+            return
+        async with gate:
+            said = await extract._ask_json(NO_TIME_PROMPT.format(messages='\n'.join(
+                f'[k{n}] {" ".join(refs[ref][1].split())[:600]} → "{str(reason[1])[:60]}"' for n, (ref, reason) in enumerate(quoted.items(), 1))), 1000)
+        given.update({ref: ['khong_noi_da_lam_bao_lau', None] for n, ref in enumerate(quoted, 1) if said.get(f'k{n}') is False})
+
     async def ask(group: list, ahead: list, why: Optional[list[str]] = None, listed: Optional[tuple] = None) -> list[tuple[tuple, dict]]:
         """(message and its text, raw line) of one call; read again in halves when its answer cannot be used. Messages it
         leaves out, or for a reason that does not hold, are asked about once more on their own (why: what was wrong, by
@@ -889,6 +909,7 @@ async def read_messages(channel_name: str, messages: list, days: dict[str, str],
             corrected = {raw.get('thay') for raw in given}
             said = {raw.get('tin') for raw in given}
             reasons = {ref: data['khong_gio'].get(ref) for ref in refs if ref not in said}
+            await no_times(reasons, refs)
             silent = [ref for ref, reason in reasons.items() if reason in ('khong_noi_da_lam_bao_lau', ['khong_noi_da_lam_bao_lau', None])]
             if silent:
                 async with gate:
@@ -934,8 +955,11 @@ async def read_messages(channel_name: str, messages: list, days: dict[str, str],
             left = {r.get('tin') for r in data['dong'] if isinstance(r, dict)}
             more += [(refs[ref], None) for ref in {r['tin'] for r in dropped} - left]
         if why and isinstance(data.get('khong_gio'), dict):  # no hours after all: what was read of it first goes too
-            for ref in set(refs) - {raw.get('tin') for raw in data['dong'] if isinstance(raw, dict)}:
-                reason, words = (*data['khong_gio'][ref], None, None)[:2] if isinstance(data['khong_gio'].get(ref), list) else (None, None)
+            left = {raw.get('tin') for raw in data['dong'] if isinstance(raw, dict)}
+            none = {ref: data['khong_gio'].get(ref) for ref in refs if ref not in left}
+            await no_times(none, refs)
+            for ref, given in none.items():
+                reason, words = (*given, None, None)[:2] if isinstance(given, list) else (None, None)
                 if reason in NO_HOURS and reason != 'khong_noi_da_lam_bao_lau' or reason and not words:
                     more.append((refs[ref], None))
                 elif words:  # still "says no time" next to the words of a time: people look at it, it is not lost

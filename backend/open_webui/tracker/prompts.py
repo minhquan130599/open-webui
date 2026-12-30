@@ -197,11 +197,14 @@ def build_update_messages(
             elif m.parent_id and f'msg:{m.parent_id}' in sources and item.id not in marks:
                 marks[item.id] = f'việc của luồng mà {ref} trả lời'
     # Items made from a message of this batch (its first message source; a file's rows are read before the batch's
-    # messages): "từ m2", so a message sent before m2 is not taken to be about them.
+    # messages): "từ m2", so a message sent before m2 is not taken to be about them. An item keeps its latest sources only: one made
+    # on an earlier day than its first source left is not from that message (work of the 01/12 plan was shown as "từ" the file of 11/12,
+    # and "đã hoàn thành" of 09/12 was put aside, org_sys_kehoachduan).
     origins: dict[str, str] = {}
+    sent_day = {m.id: format_time(m.created_at, tz)[:10] for m in messages}
     for item in state.hang_muc:
         first = next((s[4:] for s in item.nguon if s.startswith('msg:')), None)
-        if first in ref_by_id:
+        if first in ref_by_id and not (item.tao_luc and item.tao_luc < sent_day[first]):
             origin = f'từ {ref_by_id[first]}'
             origins[item.id] = origin + (' (tệp đính kèm)' if any(s.startswith('file:') for s in item.nguon) else '')
     # A closed item made from a message of this batch (the batch read again: an edit, a re-run) says so too: told

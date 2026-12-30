@@ -584,6 +584,7 @@ async def choose_rows(
     if TRACKER_RECONCILE:
         # Every open item was in view and several rows may be one item: no second questions about rows that share
         # an item, nor about rows close to work written from messages.
+        await _dropped_or_new(results, by_id, name, channel, sender, message)
         return results
     clashes = _clashes(results, by_id)
     if clashes:
@@ -636,6 +637,41 @@ Trả về đúng một JSON: {{"chinh_la": true|false, "ly_do": "một câu"}}"
 SAME_QUESTION_MANY = 'Với từng mục Q: dòng trong tệp có CHÍNH LÀ việc đang có của mục đó không ' + SAME_RULES + ' Xét riêng từng mục.'
 SAME_SHAPE = '{"chinh_la": true|false, "ly_do": "dưới 15 từ"}'
 SAME_MAX = 24  # pairs asked, BLOCKS_PER_CALL per call
+
+# An answer that says an item is no longer in the file and, next to it, that rows are new work: maybe the item is one of these rows
+# ("Triển khai thu thập log 150-300 server tại CA Ninh Bình" went to the waiting list beside a new item of that name, org_sys_kehoachduan).
+RENEWED_PROMPT = FILE_HEAD + """
+Tệp này là bản mới của một kế hoạch đã gửi. Các việc ở CŨ được cho là không còn trong bản mới, các dòng ở MỚI được cho là việc mới:
+<du_lieu>
+CŨ:
+{items}
+MỚI:
+{rows}
+</du_lieu>
+Việc cũ nào CHÍNH LÀ một dòng mới """ + SAME_RULES + """
+Trả về đúng một JSON, chỉ gồm các việc cũ có dòng mới là chính nó, không có thì {{}}: {{"o1": "r2"}}"""
+
+
+async def _dropped_or_new(results: list[dict], by_id: dict, name: str, channel: str, sender: str, message: str) -> None:
+    taken = {value for r in results for kind, value in r['decided'].values() if kind == 'existing'}
+    old = {f'o{n}': i for n, i in enumerate(dict.fromkeys(i for r in results for i in r['dropped'] if i not in taken), 1)}
+    new = {f'r{n}': place for n, place in enumerate(
+        ((i, ref) for i, r in enumerate(results) for ref, (kind, _) in r['decided'].items() if kind == 'new'), 1)}
+    if not old or not new:
+        return
+    answer = await _ask(RENEWED_PROMPT.format(
+        name=name, channel=channel, sender=sender, message=_clip(message, 300) or '(không có chữ)',
+        items='\n'.join(f'{o} | {_item_detail_line(by_id[i])}' for o, i in old.items()),
+        rows='\n'.join(row_line(r, results[i]['refs'][ref]) for r, (i, ref) in new.items())), 1000)
+    given = [str(v) for v in answer.values()] if isinstance(answer, dict) else []
+    for o, item_id in old.items():
+        row = str(answer.get(o) or '') if isinstance(answer, dict) else ''
+        if row in new and given.count(row) == 1:
+            i, ref = new[row]
+            results[i]['decided'][ref] = ('existing', item_id)
+            for result in results:
+                result['dropped'] = [d for d in result['dropped'] if d != item_id]
+            results[i].setdefault('verify', []).append({'kieu': 'viec_bo_voi_dong_moi', 'viec': item_id, 'dong': ref})
 
 
 def _item_detail_line(item: WorkItem) -> str:

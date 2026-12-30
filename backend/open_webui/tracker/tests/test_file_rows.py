@@ -1,6 +1,8 @@
 """The answer in English keys read into the internal delta; file rows chosen by the model by ref and made into items
 from the file reading; items dated by their own message; owners only from the channel's members."""
 
+import asyncio
+
 import pytest
 
 from open_webui.tracker import assign, filerows, service
@@ -541,6 +543,9 @@ def test_items_show_where_they_come_from():
     chat, _ = build_update_messages('c', state, [early, late], dt.UTC, 500, late.created_at)
     text = chat[1]['content']
     assert '#plan' in text and 'từ m2 (tệp đính kèm)' in text and 'tạo 2026-11-20' in text
+    state.hang_muc[0].tao_luc = '2023-11-01'  # made before: its older sources are gone
+    text = build_update_messages('c', state, [early, late], dt.UTC, 500, late.created_at)[0][1]['content']
+    assert '#plan' in text and 'từ m2 (tệp đính kèm)' not in text
 
 
 def test_a_closed_item_made_from_a_message_of_the_batch_says_so():
@@ -814,3 +819,38 @@ def test_the_object_label_of_an_item_stays_when_a_newer_version_of_its_table_ren
     newer = {**row, 'ten': 'Lập báo cáo khảo sát (bổ sung)', 'key': 'table:Master plan 2609:11#1', 'file_id': 'f2'}
     filerows._update_from_row(item, newer, 'msg2', '2026-12-03')
     assert item.ten == 'Lập báo cáo khảo sát (bổ sung) – Lạng Sơn'
+
+
+def test_an_item_said_dropped_that_is_one_of_the_new_rows_keeps_going(monkeypatch):
+    asked = []
+
+    async def fake(prompt, max_tokens):
+        asked.append(prompt)
+        return {'o1': 'r1'}
+
+    monkeypatch.setattr(filerows, '_ask', fake)
+    item = WorkItem(id='a', ten='Thu thập log 150-300 server tại CA Ninh Bình')
+
+    def run(kind):
+        result = {'refs': {'f1': {'ten': 'Thu thập log 150-300 server CA Ninh Bình', 'key': 'k'}}, 'decided': {'f1': kind}, 'dropped': ['a']}
+        asyncio.run(filerows._dropped_or_new([result], {'a': item}, 'KH.xlsx', 'c', 's', 'm'))
+        return result
+
+    result = run(('new', ''))
+    assert result['decided'] == {'f1': ('existing', 'a')} and result['dropped'] == []
+    assert run(('skip', ''))['dropped'] == ['a'] and len(asked) == 1
+
+
+def test_a_message_may_change_work_made_on_an_earlier_day_whose_first_sources_are_gone():
+    from types import SimpleNamespace
+
+    day = 86400 * 10**9
+    group = [SimpleNamespace(id='a', created_at=20000 * day), SimpleNamespace(id='b', created_at=20002 * day)]
+
+    def kept(made):
+        delta = StateDelta.model_validate({'tasks': [{'id': 'i', 'status': 'done', 'source': ['m1']}]})
+        state = ProjectState(hang_muc=[WorkItem(id='i', ten='x', nguon=['msg:b'], tao_luc=made)])
+        service._changes_before_their_items(delta, state, {'m1': 'msg:a', 'm2': 'msg:b'}, group, {})
+        return len(delta.cap_nhat)
+
+    assert (kept('2024-10-01'), kept('2024-10-06')) == (1, 0)  # sent on 2024-10-04

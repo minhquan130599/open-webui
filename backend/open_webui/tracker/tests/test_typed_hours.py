@@ -32,6 +32,8 @@ def model(monkeypatch):
             return json.dumps({'viec': said['choose'](prompt)})
         if 'Người ta báo giờ làm ngay trong tin' not in prompt:
             return '{}'
+        if 'VIỆC ĐANG GHI' in prompt:  # messages put aside, looked at again (recheck.left_out)
+            return {}
         shown = prompt.split('TIN NHẮN:\n')[1].split('</du_lieu>')[0]
         out = []
         for part in shown.split('\n[m')[0:] if shown.startswith('[m') else []:
@@ -334,8 +336,8 @@ async def test_hours_that_are_none_when_looked_at_again_go(monkeypatch):
         {'dong': [], 'khong_gio': {'m1': ['du_kien', '1h']}}])
     assert len(calls) == 3 and found == {'a': [(120, None)]}
     # Still "says no time" about words of a time: for people to see, not lost.
-    found, calls = await _read_two(monkeypatch, [{'dong': [first], 'khong_gio': {'m2': ['khong_noi_da_lam_bao_lau', '1h']}},
-                                                 {'dong': [], 'khong_gio': {'m1': ['khong_noi_da_lam_bao_lau', '1h']}}])
+    found, calls = await _read_two(monkeypatch, [{'dong': [first], 'khong_gio': {'m2': ['khong_noi_da_lam_bao_lau', '1h']}}, {'k1': True},
+                                                 {'dong': [], 'khong_gio': {'m1': ['khong_noi_da_lam_bao_lau', '1h']}}, {'k1': True}])
     assert found == {'a': [(120, None)], 'b': [(None, None)]}
 
 
@@ -393,6 +395,8 @@ async def test_an_unusable_answer_is_asked_in_halves(monkeypatch):
     calls = []
 
     async def ask(prompt, max_tokens):
+        if 'VIỆC ĐANG GHI' in prompt:  # messages put aside, looked at again (recheck.left_out)
+            return {}
         shown = prompt.split('TIN NHẮN:\n')[1].split('</du_lieu>')[0]
         calls.append(shown.count('gửi thứ Ba 2026-12-29'))
         return {} if calls[-1] > 1 else {'dong': [{'tin': 'm1', 'gio_goc': '1h', 'gio': 1, 'ten_viec': 'x'}]}
@@ -637,7 +641,7 @@ async def test_a_correction_takes_the_place_of_the_hours_told_before(owner, monk
         return message
 
     second = await say(an, 'nhầm, 3h15 chứ không phải 2h15', '3h15', 3.25)
-    assert 'g1 | Trần An | 2026-12-29 | 2,25 giờ' in next(p for p in model['seen'] if 'nhầm, 3h15' in p)
+    assert 'g1 | Trần An | 2026-12-29 | 2,25 giờ' in next(p for p in model['seen'] if 'nhầm, 3h15' in p and 'VIỆC ĐANG GHI' not in p)
     assert [e[:4] for e in await _entries(channel)] == [(f'{code}_004', an.id, '2026-12-29', 195)]
     # A rebuild reads both again: the same.
     from open_webui.tracker import files_admin
@@ -683,6 +687,8 @@ async def test_a_correction_read_together_with_what_it_corrects(owner, monkeypat
     channel, code = await _pm_list(owner, monkeypatch, an, binh)
 
     async def answer(prompt, max_tokens):
+        if 'VIỆC ĐANG GHI' in prompt:  # messages put aside, looked at again (recheck.left_out)
+            return {}
         shown = prompt.split('TIN NHẮN:\n')[1].split('</du_lieu>')[0]
         ref = {w: next(p.split(']')[0] for p in shown.split('[')[1:] if w in p) for w in ('lần một', 'lần hai', 'chen vào')}
         return {'khong_gio': {}, 'dong': [
@@ -817,6 +823,8 @@ async def test_a_rebuild_that_reads_only_the_correction_takes_the_wrong_hours_aw
     async def answer(prompt, max_tokens):
         if 'TIN NHẮN:\n' not in prompt:
             return {}
+        if 'VIỆC ĐANG GHI' in prompt:  # messages put aside, looked at again (recheck.left_out)
+            return {}
         shown = prompt.split('TIN NHẮN:\n')[1].split('</du_lieu>')[0]
         ref = {w: next(p.split(']')[0] for p in shown.split('[')[1:] if w in p) for w in ('từ 14h', 'tới 17h')}
         return {'khong_gio': {ref['từ 14h']: ['da_dinh_chinh', 'từ 14h đến 16h']},
@@ -835,6 +843,8 @@ async def test_a_manager_corrects_a_members_hours_in_one_read_without_the_name(o
     channel, code = await _pm_list(owner, monkeypatch, an, binh)
 
     async def answer(prompt, max_tokens):
+        if 'VIỆC ĐANG GHI' in prompt:  # messages put aside, looked at again (recheck.left_out)
+            return {}
         shown = prompt.split('TIN NHẮN:\n')[1].split('</du_lieu>')[0]
         ref = {w: next(p.split(']')[0] for p in shown.split('[')[1:] if w in p) for w in ('ghi giờ', 'chỉ 1h', 'của em')}
         work = {'ma': f'{code}_004'}
@@ -896,6 +906,8 @@ async def test_short_codes_short_names_and_replies(owner, monkeypatch, model, da
         if 'Mỗi mục giờ' in prompt:
             assert 'TIN ĐƯỢC TRẢ LỜI:\nViệc báo cáo' in prompt
             return {'viec': {'t1': works['005']}}
+        if 'VIỆC ĐANG GHI' in prompt:  # messages put aside, looked at again (recheck.left_out)
+            return {}
         shown = prompt.split('TIN NHẮN:\n')[1].split('</du_lieu>')[0]
         if 'làm thêm' in shown:
             return {'dong': [{'tin': shown.split('làm thêm')[0].rsplit('[', 1)[1].split(']')[0], **_line('2 giờ', 2)}]}
@@ -932,6 +944,8 @@ async def test_a_rebuild_reads_the_wrong_hours_and_their_correction_together(own
             asked = prompt.split('TIN CỦA')[1]
             return {'viec': {'t1': _number(prompt, 'Cấu hình'), 't2': _number(prompt, 'Viết báo cáo')} if 'cả hai' in asked else
                     {'t1': _number(prompt, 'Cấu hình')}}
+        if 'VIỆC ĐANG GHI' in prompt:  # messages put aside, looked at again (recheck.left_out)
+            return {}
         shown = prompt.split('TIN NHẮN:\n')[1].split('</du_lieu>')[0]
         ref = {w: next((p.split(']')[0] for p in shown.split('[')[1:] if w in p), None) for w in ('cả hai', 'nhầm')}
         out = [{'tin': ref['cả hai'], **_line('2h', 2)}, {'tin': ref['cả hai'], **_line('1h30', 1.5)}] if ref['cả hai'] else []
@@ -976,3 +990,13 @@ async def test_hours_find_work_a_rebuild_named_again(monkeypatch):
     line = {'viec_id': 'old', 'ma': 'KTTS01-CV008', 'ten': 'Tạo mã công việc', 'mo_ta': 'soạn slide', 'noi': '"2h"'}
     found = await timelog._find_works(SimpleNamespace(name='c'), message, [line], state, [], [], '')
     assert (found[0]['viec_id'], found[0]['ten']) == ('new', 'Đào tạo người dùng')
+
+
+async def test_a_percentage_quoted_as_a_time_is_no_hours(monkeypatch):
+    first = {'tin': 'm1', 'gio': 2, 'gio_goc': '2h', 'da_lam': True}
+    found, calls = await _read_two(monkeypatch, [{'dong': [first], 'khong_gio': {'m2': ['khong_noi_da_lam_bao_lau', '50%']}}, {'k1': False}, {'co': {}}])
+    assert '"50%"' in calls[1] and len(calls) == 3 and found == {'a': [(120, None)]}
+    # Quoted again when it is read once more on its own.
+    found, calls = await _read_two(monkeypatch, [{'dong': [first], 'khong_gio': {}}, {'dong': [], 'khong_gio': {
+        'm1': ['khong_noi_da_lam_bao_lau', '50%']}}, {'k1': False}])
+    assert found == {'a': [(120, None)]}

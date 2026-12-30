@@ -544,7 +544,9 @@ Với từng tin này: ghi việc tin tạo ra hoặc thay đổi (task có sour
 def _changes_before_their_items(delta, state, ref_map: dict[str, str], group: list, counts: dict) -> None:
     """A change written from a message for an item that was made from messages sent after it (a file of the same
     batch is read before the batch's messages): the message cannot be about that item, so the change is dropped and
-    the message is asked about again (_cover_messages). Only the order of the messages is checked."""
+    the message is asked about again (_cover_messages). Only the order of the messages is checked. An item keeps its latest sources
+    only (MAX_SOURCES): one made on an earlier day (tao_luc) was there, whatever newer versions of its file left in its sources
+    ("đã hoàn thành" of 09/12 was dropped from work of the 01/12 plan, org_sys_kehoachduan)."""
     sent = {f'msg:{m.id}': m.created_at for m in group}
     items = {item.id: item for item in state.hang_muc}
     kept = []
@@ -552,7 +554,8 @@ def _changes_before_their_items(delta, state, ref_map: dict[str, str], group: li
         item = items.get(change.id)
         said = [sent[ref_map[r]] for r in change.nguon if ref_map.get(r) in sent]
         made = [s for s in (item.nguon if item else []) if s.startswith('msg:')]
-        if said and made and all(s in sent for s in made) and max(said) < min(sent[s] for s in made):
+        there = bool(said and item and item.tao_luc and item.tao_luc < format_time(max(said), TZ)[:10])
+        if said and made and not there and all(s in sent for s in made) and max(said) < min(sent[s] for s in made):
             counts['cap_nhat_truoc_khi_co_viec'] = counts.get('cap_nhat_truoc_khi_co_viec', 0) + 1
             log.info('Tracker: change for "%s" dropped, its message was sent before the item was made', item.ten)
             continue
@@ -2141,6 +2144,15 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 chat_messages, delta, list(readable), {r: m.content for r, m in readable.items()}, refs, shown_ids,
                 counts, answers, screen,
             )
+            if TRACKER_RECONCILE:
+                await recheck.left_out(
+                    channel.name, delta, readable, state,
+                    [*(str(e.get('ten') or '') for e in archive_by_id.values()), *(e.ten for e in state.cho_xac_nhan),
+                     *(str(p.get('ten') or '') for p in pending)],
+                    day, {ref: format_time(m.created_at, TZ)[:10] for ref, m in readable.items()},
+                    {ref for ref, m in readable.items() if m.id in typed}, unread, counts, answers)
+                screen(delta)
+                unread = [ref for ref in unread if ref not in _covered_refs(delta, list(readable))]
             for ref in unread:
                 message = readable[ref]
                 if message.id in typed or any(h['msg'] == message.id for h in [*hours, *(p['gio_cho'] for p in pending if p.get('gio_cho'))]):
@@ -2185,8 +2197,10 @@ async def process_channel(channel_id: str, lease_id: str) -> None:
                 # the work, else dropped (counted); nothing is asked again. Then code-only checks (check.verify_delta).
                 _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts)
                 check.verify_delta(delta, readable, counts)
-                await recheck.full_but_open(channel.name, delta, readable, {
-                    i.id: ' '.join(p for p in (i.ma_viec or i.ma, i.ten) if p) for i in state.hang_muc}, counts, answers)
+                names = {i.id: ' '.join(p for p in (i.ma_viec or i.ma, i.ten) if p) for i in state.hang_muc}
+                await recheck.full_but_open(channel.name, delta, readable, names, counts, answers,
+                                            {i.id: i.trang_thai for i in state.hang_muc})
+                await recheck.done_with_a_rest(channel.name, delta, readable, names, counts, answers)
                 await recheck.keep_appointments(channel.name, delta, readable, state, day, counts, answers)
             else:
                 _unknown_ids_as_new(delta, {i.id for i in state.hang_muc}, counts, keep_unnamed=True)

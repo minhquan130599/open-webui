@@ -180,3 +180,109 @@ def test_a_line_not_done_whose_time_stays_unknown_waits(monkeypatch):
     message = SimpleNamespace(id='x', created_at=1, user_name='An', content='KTTS01_002 2 tiếng')
     line, = asyncio.run(timelog.read_messages('Kênh', [message], {'x': '2026-12-29'}, []))['x']['dong']
     assert line['phut'] is None and '2 tiếng' in line['noi']
+
+
+# Contradictions other than 100%, done work with a rest, and messages put aside
+
+
+@pytest.mark.parametrize('change, now', [({'trang_thai': 'todo', 'tien_do': 50}, None), ({'tien_do': 50}, 'chua_bat_dau')])
+def test_part_done_but_not_started_is_asked_again(monkeypatch, change, now):
+    prompts = _asked(monkeypatch, {'v1': {'tin_cuoi': '003 lên 75%', 'ca_viec': True, 'trang_thai': 'doing'}})
+    delta = _delta(**change)
+    asyncio.run(recheck.full_but_open('Kênh', delta, READABLE, {'a': 'KTTS01_004'}, {}, [], {'a': now}))
+    assert 'ghi 50% nhưng chưa bắt đầu' in prompts[0]
+    state, _ = apply_delta(ProjectState(hang_muc=[WorkItem(id='a', ten='Cảnh báo')]), delta, {}, '2026-12-29')
+    assert (state.hang_muc[0].trang_thai, state.hang_muc[0].tien_do) == ('dang_lam', 50)
+
+
+LOGS = {'m1': _message(1, 'Đã gửi danh sách mất log'), 'm2': _message(2, 'Đã lấy lại log. Chưa lấy log: 5 máy')}
+
+
+def _done(monkeypatch, answer, refs=('m1', 'm2')):
+    prompts = _asked(monkeypatch, answer)
+    delta = StateDelta.model_validate({'hang_muc_moi': [{'ten': 'Rà soát mất log', 'trang_thai': 'hoan_thanh', 'nguon': list(refs)}]})
+    asyncio.run(recheck.done_with_a_rest('Kênh', delta, LOGS, {}, {}, []))
+    return prompts, delta.hang_muc_moi[0].trang_thai
+
+
+def test_new_work_part_done_without_a_status_is_asked(monkeypatch):
+    prompts = _asked(monkeypatch, {'v1': {'ca_viec': True, 'trang_thai': 'doing'}})
+    delta = StateDelta.model_validate({'hang_muc_moi': [{'ten': 'x', 'tien_do': 50, 'nguon': ['m1']}]})
+    asyncio.run(recheck.full_but_open('Kênh', delta, READABLE, {}, {}, []))
+    assert prompts and delta.hang_muc_moi[0].trang_thai == 'dang_lam'
+
+
+def test_done_work_with_a_part_left_stays_open(monkeypatch):
+    assert _done(monkeypatch, {'v1': {'con_lai': 'Chưa lấy log: 5 máy', 'trang_thai': 'doing'}})[1] == 'dang_lam'
+
+
+def test_done_work_stays_done_without_a_sentence_of_the_messages(monkeypatch):
+    assert _done(monkeypatch, {'v1': {'con_lai': None, 'trang_thai': 'done'}})[1] == 'hoan_thanh'
+    assert _done(monkeypatch, {'v1': {'con_lai': 'còn 9 máy hỏng', 'trang_thai': 'doing'}})[1] == 'hoan_thanh'
+
+
+def test_done_work_of_one_message_is_not_asked(monkeypatch):
+    assert not _done(monkeypatch, {}, ('m2',))[0]
+
+
+ASIDE = {'m1': _message(1, 'Task Nghiệm thu đào tạo đã hoàn thành ngày 07/12. Bổ sung task Tuning nguồn log, Đạt làm'),
+         'm2': _message(2, 'xóa bỏ nội dung Báo cáo Lào Cai'), 'm3': _message(3, 'Tóm tắt giúp tôi')}
+
+
+def _aside(monkeypatch, found, skip=frozenset(), drop=None, right=True):
+    prompts = _asked(monkeypatch, {'muc': found, 'yeu_cau_bo': drop or {}, **{f'c{n}': {'dung': right} for n in range(1, 9)}})
+    delta = StateDelta.model_validate({'khong_viec': dict.fromkeys(ASIDE, 'đã có')})
+    state = ProjectState(hang_muc=[WorkItem(id='a', ten='Nghiệm thu đào tạo', trang_thai='dang_lam'), WorkItem(id='b', ten='Báo cáo Lào Cai')])
+    asyncio.run(recheck.left_out('Kênh', delta, ASIDE, state, ['Việc cũ'], '2026-12-09', dict.fromkeys(ASIDE, '2026-12-09'), skip, [], {}, []))
+    return prompts, delta, apply_delta(state, delta, {}, '2026-12-09')[0]
+
+
+def test_a_message_wrongly_put_aside_changes_its_work_and_adds_the_new_one(monkeypatch):
+    prompts, delta, state = _aside(monkeypatch, [
+        {'tin': 'm1', 'cau': 'Nghiệm thu đào tạo đã hoàn thành ngày 07/12', 'loai': 'sua', 'viec': 'w1', 'trang_thai': 'done'},
+        {'tin': 'm1', 'cau': 'Bổ sung task Tuning nguồn log', 'loai': 'moi', 'viec': None, 'ten': 'Tuning nguồn log', 'nguoi': ['Đạt']}])
+    assert 'Việc cũ' in prompts[0] and 'đang làm' in prompts[0]
+    assert [(i.ten, i.trang_thai) for i in state.hang_muc] == [
+        ('Nghiệm thu đào tạo', 'hoan_thanh'), ('Báo cáo Lào Cai', 'dang_lam'), ('Tuning nguồn log', 'chua_bat_dau')]
+    assert delta.hang_muc_moi[0].giao_cho.ten == ['Đạt'] and set(delta.khong_viec) == {'m2', 'm3'}
+
+
+def test_a_removal_put_aside_is_a_request_for_the_manager(monkeypatch):
+    _, delta, state = _aside(monkeypatch, [], drop={'m2': 'w2', 'm9': 'w1'})
+    assert delta.huy[0]['id'] == 'b' and len(state.hang_muc) == 2
+
+
+def test_nothing_is_taken_from_words_no_message_has_and_time_sheets_are_not_asked(monkeypatch):
+    prompts, delta, _ = _aside(monkeypatch, [{'tin': 'm1', 'cau': 'đã hủy', 'loai': 'sua', 'viec': 'w1', 'trang_thai': 'done'}], {'m3'})
+    assert not delta.cap_nhat and len(delta.khong_viec) == 3 and '[m3]' not in prompts[0]
+    _, delta, _ = _aside(monkeypatch, [{'tin': 'm1', 'cau': 'Bổ sung task', 'loai': 'sua', 'viec': 'w9', 'trang_thai': 'done'}])
+    assert not delta.cap_nhat  # no such work
+
+
+def test_what_does_not_hold_by_itself_or_is_closed_work_is_left(monkeypatch):
+    new = {'tin': 'm1', 'cau': 'Bổ sung task Tuning nguồn log', 'loai': 'moi', 'viec': None, 'ten': 'Tuning nguồn log'}
+    done = {'tin': 'm1', 'cau': 'đã hoàn thành ngày 07/12', 'loai': 'sua', 'viec': 'w1', 'trang_thai': 'done'}
+    _, delta, _ = _aside(monkeypatch, [new, done], right=False)
+    assert not delta.cap_nhat and not delta.hang_muc_moi
+    assert not _aside(monkeypatch, [{**new, 'ten': 'Việc cũ'}])[1].hang_muc_moi
+    assert not _aside(monkeypatch, [], set(ASIDE))[0]
+
+
+def test_an_older_message_does_not_undo_a_later_one_and_a_missing_deadline_is_filled(monkeypatch):
+    messages = {'m1': _message(1, 'Tư vấn: chưa bắt đầu, xong giữa tháng 1/2027'), 'm2': _message(2, 'Tư vấn hoàn thiện 50%')}
+    _asked(monkeypatch, {'muc': [{'tin': 'm1', 'cau': 'chưa bắt đầu', 'loai': 'sua', 'viec': 'w1', 'trang_thai': 'todo', 'han': '2027-01-15'}]})
+    delta = StateDelta.model_validate({'hang_muc_moi': [{'ten': 'Tư vấn', 'trang_thai': 'dang_lam', 'tien_do': 50, 'nguon': ['m1', 'm2']}]})
+    days = {'m1': '2026-11-17', 'm2': '2026-12-01'}
+    asyncio.run(recheck.left_out('Kênh', delta, messages, ProjectState(), [], '2026-12-01', days, set(), ['m1'], {}, []))
+    assert (delta.hang_muc_moi[0].trang_thai, delta.hang_muc_moi[0].han) == ('dang_lam', '2027-01-15')
+
+
+def test_a_result_told_of_work_not_started_is_asked_again(monkeypatch):
+    prompts = _asked(monkeypatch, {'v1': {'ca_viec': True, 'trang_thai': 'done'}})
+    delta = _delta(trang_thai='todo', ket_qua='Đã mở thầu từ 1/12')
+    _run(delta)
+    assert 'Đã mở thầu từ 1/12' in prompts[0] and delta.cap_nhat[0].trang_thai == 'hoan_thanh'
+    _asked(monkeypatch, {'v1': {'ca_viec': False, 'trang_thai': 'done'}})
+    delta = _delta(trang_thai='todo', ket_qua='Đã xong phần 1')
+    _run(delta)
+    assert delta.cap_nhat[0].trang_thai == 'dang_lam'
